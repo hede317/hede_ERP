@@ -1,0 +1,2639 @@
+{
+  "a11y": {
+    "images_without_alt": 1,
+    "landmarks": {
+      "banner": 1,
+      "contentinfo": 1
+    },
+    "lang": "",
+    "unnamed_controls": 1,
+    "unnamed_examples": [
+      "input.el-select__input"
+    ]
+  },
+  "assets": {
+    "background_images": [],
+    "fonts": [],
+    "images": [
+      {
+        "alt": "",
+        "h": 0,
+        "src": "http://127.0.0.1:5173/login?redirect=/index",
+        "w": 0
+      }
+    ],
+    "inline_scripts": 0,
+    "requests": [
+      {
+        "bytes": 179308,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/@vite/client"
+      },
+      {
+        "bytes": 3826,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/main.ts"
+      },
+      {
+        "bytes": 24052,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/vue.js"
+      },
+      {
+        "bytes": 9097,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/__uno.css"
+      },
+      {
+        "bytes": 3825,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/element-plus/theme-chalk/dark/css-vars.css"
+      },
+      {
+        "bytes": 352635,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/element-plus/dist/index.css"
+      },
+      {
+        "bytes": 52204,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/assets/styles/index.scss"
+      },
+      {
+        "bytes": 782,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/index.ts"
+      },
+      {
+        "bytes": 1304,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/directive/index.ts"
+      },
+      {
+        "bytes": 81138,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/router/index.ts"
+      },
+      {
+        "bytes": 2273,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/highlight.js/styles/atom-one-dark.css"
+      },
+      {
+        "bytes": 4931,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/plugins/index.ts"
+      },
+      {
+        "bytes": 2276,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/@highlightjs_vue-plugin.js"
+      },
+      {
+        "bytes": 320161,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_common.js"
+      },
+      {
+        "bytes": 4293,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/App.vue"
+      },
+      {
+        "bytes": 1301,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/plugins/svgicon.ts"
+      },
+      {
+        "bytes": 10456,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/permission.ts"
+      },
+      {
+        "bytes": 81146,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/element-plus.js"
+      },
+      {
+        "bytes": 987934,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/@id/__x00__virtual:svg-icons-register"
+      },
+      {
+        "bytes": 4195,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/vite/dist/client/env.mjs"
+      },
+      {
+        "bytes": 382954,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-KBRN6E2J.js"
+      },
+      {
+        "bytes": 17889,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-MSFXBLHD.js"
+      },
+      {
+        "bytes": 171733,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/pinia.js"
+      },
+      {
+        "bytes": 5773,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/directive/common/copyText.ts"
+      },
+      {
+        "bytes": 4588,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/directive/permission/index.ts"
+      },
+      {
+        "bytes": 1103,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/ai/engineering/navigation.ts"
+      },
+      {
+        "bytes": 24150,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/index.vue"
+      },
+      {
+        "bytes": 199855,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/vue-router.js"
+      },
+      {
+        "bytes": 7660,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/plugins/modal.ts"
+      },
+      {
+        "bytes": 14827,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/plugins/tab.ts"
+      },
+      {
+        "bytes": 9928,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/plugins/download.ts"
+      },
+      {
+        "bytes": 5689,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/plugins/cache.ts"
+      },
+      {
+        "bytes": 4406,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/animate.ts"
+      },
+      {
+        "bytes": 5638,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/plugins/auth.ts"
+      },
+      {
+        "bytes": 4935,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/system/config/index.ts"
+      },
+      {
+        "bytes": 44927,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/request.ts"
+      },
+      {
+        "bytes": 24044,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/dict.ts"
+      },
+      {
+        "bytes": 20136,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/ruoyi.ts"
+      },
+      {
+        "bytes": 681,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-V4AYQ356.js"
+      },
+      {
+        "bytes": 51535,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-TLTMNHEE.js"
+      },
+      {
+        "bytes": 64322,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/@element-plus_icons-vue.js"
+      },
+      {
+        "bytes": 4904,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/app.ts"
+      },
+      {
+        "bytes": 81150,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/element-plus_es.js"
+      },
+      {
+        "bytes": 5589,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/element-plus_es_locale_lang_zh-cn.js"
+      },
+      {
+        "bytes": 26743,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/theme.ts"
+      },
+      {
+        "bytes": 1374,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/@id/__x00__plugin-vue:export-helper"
+      },
+      {
+        "bytes": 766,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/await-to-js.js"
+      },
+      {
+        "bytes": 9951,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/nprogress.js"
+      },
+      {
+        "bytes": 2039,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/nprogress/nprogress.css"
+      },
+      {
+        "bytes": 1557,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/auth.ts"
+      },
+      {
+        "bytes": 2717,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/settings.ts"
+      },
+      {
+        "bytes": 7772,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/validate.ts"
+      },
+      {
+        "bytes": 22977,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/user.ts"
+      },
+      {
+        "bytes": 84729,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/permission.ts"
+      },
+      {
+        "bytes": 9050,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-YC24F7VU.js"
+      },
+      {
+        "bytes": 237972,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-ACIIBSJX.js"
+      },
+      {
+        "bytes": 1870541,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-7B7URTNM.js"
+      },
+      {
+        "bytes": 4162,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-KRMKP6KL.js"
+      },
+      {
+        "bytes": 36050,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-BX2O3WWS.js"
+      },
+      {
+        "bytes": 239294,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-7D3JJ7B3.js"
+      },
+      {
+        "bytes": 13024,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-QN2MRLLQ.js"
+      },
+      {
+        "bytes": 6349,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-WX6LVJOK.js"
+      },
+      {
+        "bytes": 23594,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/tagsView.ts"
+      },
+      {
+        "bytes": 4326,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/business-leave.ts"
+      },
+      {
+        "bytes": 16116,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/Sidebar/index.vue"
+      },
+      {
+        "bytes": 1211,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/index.ts"
+      },
+      {
+        "bytes": 1126,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/enums/NavTypeEnum.ts"
+      },
+      {
+        "bytes": 8127,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/websocket.ts"
+      },
+      {
+        "bytes": 11942,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/sse.ts"
+      },
+      {
+        "bytes": 780,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/im.ts"
+      },
+      {
+        "bytes": 7092,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/notice.ts"
+      },
+      {
+        "bytes": 3653,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/im/notification.ts"
+      },
+      {
+        "bytes": 5568,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/composables/useModuleNavigation.ts"
+      },
+      {
+        "bytes": 9489,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/index.vue"
+      },
+      {
+        "bytes": 303586,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/@vueuse_core.js"
+      },
+      {
+        "bytes": 1154,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/errorCode.ts"
+      },
+      {
+        "bytes": 4496,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/file-saver.js"
+      },
+      {
+        "bytes": 87506,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/axios.js"
+      },
+      {
+        "bytes": 4851,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/enums/RespEnum.ts"
+      },
+      {
+        "bytes": 5511,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/report-response-error.ts"
+      },
+      {
+        "bytes": 6953,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/crypto.ts"
+      },
+      {
+        "bytes": 4089,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/jsencrypt.ts"
+      },
+      {
+        "bytes": 3825,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/system/dict/data/index.ts"
+      },
+      {
+        "bytes": 7384,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/dict.ts"
+      },
+      {
+        "bytes": 5989,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/theme.ts"
+      },
+      {
+        "bytes": 4192,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/enums/ThemeEnum.ts"
+      },
+      {
+        "bytes": 923,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/enums/SideThemeEnum.ts"
+      },
+      {
+        "bytes": 5235,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/settings.ts"
+      },
+      {
+        "bytes": 3472,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/dynamicTitle.ts"
+      },
+      {
+        "bytes": 8549,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/login.ts"
+      },
+      {
+        "bytes": 18454,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/im/im-cache.ts"
+      },
+      {
+        "bytes": 694,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/assets/images/profile.jpg"
+      },
+      {
+        "bytes": 17675,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/campus.ts"
+      },
+      {
+        "bytes": 1140,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/menu.ts"
+      },
+      {
+        "bytes": 2017,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ParentView/index.vue"
+      },
+      {
+        "bytes": 3895,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/InnerLink/index.vue"
+      },
+      {
+        "bytes": 15381,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/module-navigation.ts"
+      },
+      {
+        "bytes": 6622,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/createCustomNameComponent.tsx"
+      },
+      {
+        "bytes": 2254,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/menu-icons/index.ts"
+      },
+      {
+        "bytes": 8847,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/iot-navigation.ts"
+      },
+      {
+        "bytes": 7090,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/business-editing.ts"
+      },
+      {
+        "bytes": 9332,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/AppMain.vue"
+      },
+      {
+        "bytes": 72089,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/Navbar.vue"
+      },
+      {
+        "bytes": 40189,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/TagsView/index.vue"
+      },
+      {
+        "bytes": 83559,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/ThemeSettings/index.vue"
+      },
+      {
+        "bytes": 14286,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/Sidebar/Logo.vue"
+      },
+      {
+        "bytes": 14939,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/Sidebar/SidebarItem.vue"
+      },
+      {
+        "bytes": 9798,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/assets/styles/variables.module.scss"
+      },
+      {
+        "bytes": 1317,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/Sidebar/index.vue"
+      },
+      {
+        "bytes": 15280,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/realtimeDispatch.ts"
+      },
+      {
+        "bytes": 2372,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/im/transport-state.ts"
+      },
+      {
+        "bytes": 3002,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/im/sse-parser.ts"
+      },
+      {
+        "bytes": 133772,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/im/index.ts"
+      },
+      {
+        "bytes": 112515,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/jsencrypt.js"
+      },
+      {
+        "bytes": 215273,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/crypto-js.js"
+      },
+      {
+        "bytes": 63150,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/erp/wm/campus/layout.ts"
+      },
+      {
+        "bytes": 1727,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/erp/wm/campus/entity-id.ts"
+      },
+      {
+        "bytes": 41205,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/erp/wm/campus/live/model.ts"
+      },
+      {
+        "bytes": 11418,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/erp/wm/campus/navigation.ts"
+      },
+      {
+        "bytes": 30153,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/IconSelect/requireIcons.ts"
+      },
+      {
+        "bytes": 20466,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/menu-icons/catalog/erp.json"
+      },
+      {
+        "bytes": 15507,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/menu-icons/catalog/mes-iot.json"
+      },
+      {
+        "bytes": 15264,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/menu-icons/catalog/ai-work-settings.json"
+      },
+      {
+        "bytes": 11889,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/menu-icons/resolve.ts"
+      },
+      {
+        "bytes": 2272,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/propTypes.ts"
+      },
+      {
+        "bytes": 5154,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/IframeToggle/index.vue"
+      },
+      {
+        "bytes": 1220,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/AppMain.vue"
+      },
+      {
+        "bytes": 1257,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/AppMain.vue"
+      },
+      {
+        "bytes": 4867,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/SvgIcon/index.vue"
+      },
+      {
+        "bytes": 4867,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/Sidebar/Link.vue"
+      },
+      {
+        "bytes": 14108,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/TopNav/index.vue"
+      },
+      {
+        "bytes": 16812,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/Breadcrumb/index.vue"
+      },
+      {
+        "bytes": 16242,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/TopBar/search.vue"
+      },
+      {
+        "bytes": 6839,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/system/tenant/index.ts"
+      },
+      {
+        "bytes": 54145,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/notice/index.vue"
+      },
+      {
+        "bytes": 7777,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/TopBar/index.vue"
+      },
+      {
+        "bytes": 5109,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/Navbar.vue"
+      },
+      {
+        "bytes": 147264,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/AiChatDrawer.vue"
+      },
+      {
+        "bytes": 1490,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/Navbar.vue"
+      },
+      {
+        "bytes": 5241,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/TagsView/index.vue"
+      },
+      {
+        "bytes": 12954,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/TagsView/ScrollPane.vue"
+      },
+      {
+        "bytes": 9785,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/iotAlert.ts"
+      },
+      {
+        "bytes": 2289,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/Sidebar/Logo.vue"
+      },
+      {
+        "bytes": 10724,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/assets/logo/logo.svg"
+      },
+      {
+        "bytes": 10607,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/ThemeSettings/index.vue"
+      },
+      {
+        "bytes": 1109,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/ThemeSettings/index.vue"
+      },
+      {
+        "bytes": 33227,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/erp/wm/campus/site.ts"
+      },
+      {
+        "bytes": 3705,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/im/sync.ts"
+      },
+      {
+        "bytes": 25724,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/im/model.ts"
+      },
+      {
+        "bytes": 13633,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/im/chat.ts"
+      },
+      {
+        "bytes": 2491,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/store/modules/im/queue.ts"
+      },
+      {
+        "bytes": 4434,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/erp/wm/campus/live/types.ts"
+      },
+      {
+        "bytes": 17408,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/vue-types.js"
+      },
+      {
+        "bytes": 1259,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/SvgIcon/index.vue"
+      },
+      {
+        "bytes": 1826,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/TopNav/index.vue"
+      },
+      {
+        "bytes": 16863,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/composables/useHorizontalMenuKeyboard.ts"
+      },
+      {
+        "bytes": 4125,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/TopNav/index.vue"
+      },
+      {
+        "bytes": 2478,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/Breadcrumb/index.vue"
+      },
+      {
+        "bytes": 1620,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/TopBar/search.vue"
+      },
+      {
+        "bytes": 12722,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/aiRenderers.ts"
+      },
+      {
+        "bytes": 5853,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/notice/index.vue"
+      },
+      {
+        "bytes": 1693,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/TopBar/index.vue"
+      },
+      {
+        "bytes": 1475,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/layout/components/TagsView/ScrollPane.vue"
+      },
+      {
+        "bytes": 19194,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/AiWorkbenchComposer.vue"
+      },
+      {
+        "bytes": 20090,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiSourcesPanel.vue"
+      },
+      {
+        "bytes": 27973,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/preferences.ts"
+      },
+      {
+        "bytes": 9189,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/interactions.ts"
+      },
+      {
+        "bytes": 16475,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiMessageContent.vue"
+      },
+      {
+        "bytes": 14642,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/AiSources.vue"
+      },
+      {
+        "bytes": 6655,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/model-switch.ts"
+      },
+      {
+        "bytes": 6897,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/branch-selection.ts"
+      },
+      {
+        "bytes": 5342,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/sources.ts"
+      },
+      {
+        "bytes": 4346,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/permission.ts"
+      },
+      {
+        "bytes": 5288,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/chat-capabilities.ts"
+      },
+      {
+        "bytes": 18846,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/AiRequestCancel.vue"
+      },
+      {
+        "bytes": 25470,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/ai/chat.ts"
+      },
+      {
+        "bytes": 21997,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/ai-chat-stream.ts"
+      },
+      {
+        "bytes": 20516,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/ModelSelect.vue"
+      },
+      {
+        "bytes": 18376,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/ai/knowledge.ts"
+      },
+      {
+        "bytes": 7307,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/ai/assistant/knowledgeSelection.ts"
+      },
+      {
+        "bytes": 52367,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiApplicationToolbar.vue"
+      },
+      {
+        "bytes": 15422,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiApplicationMessage.vue"
+      },
+      {
+        "bytes": 6447,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/AiEngineeringSection.vue"
+      },
+      {
+        "bytes": 2615,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/message-feedback.ts"
+      },
+      {
+        "bytes": 26348,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/engineering/useEngineeringChat.ts"
+      },
+      {
+        "bytes": 9473,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/AiLegacyToolProcess.vue"
+      },
+      {
+        "bytes": 27122,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiMessageActions.vue"
+      },
+      {
+        "bytes": 15182,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/conversation-state.ts"
+      },
+      {
+        "bytes": 20990,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/ai/application.ts"
+      },
+      {
+        "bytes": 33345,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/github-markdown-css/github-markdown.css"
+      },
+      {
+        "bytes": 4408,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/AiChatDrawer.vue"
+      },
+      {
+        "bytes": 3121,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/system/oss/index.ts"
+      },
+      {
+        "bytes": 1341,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/dompurify.js"
+      },
+      {
+        "bytes": 54694,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/marked.js"
+      },
+      {
+        "bytes": 3071,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/AiWorkbenchComposer.vue"
+      },
+      {
+        "bytes": 2726,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiSourcesPanel.vue"
+      },
+      {
+        "bytes": 20045,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/rich-content.ts"
+      },
+      {
+        "bytes": 18709,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiMermaidDiagram.vue"
+      },
+      {
+        "bytes": 3186,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/highlight.js/styles/github-dark-dimmed.css"
+      },
+      {
+        "bytes": 2314,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiMessageContent.vue"
+      },
+      {
+        "bytes": 25867,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/katex/dist/katex.min.css"
+      },
+      {
+        "bytes": 1975,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/AiSources.vue"
+      },
+      {
+        "bytes": 12001,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/ai-sources.ts"
+      },
+      {
+        "bytes": 1212,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/AiRequestCancel.vue"
+      },
+      {
+        "bytes": 7315,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/model-capabilities.ts"
+      },
+      {
+        "bytes": 14841,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/ai/model.ts"
+      },
+      {
+        "bytes": 1351,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/ModelSelect.vue"
+      },
+      {
+        "bytes": 76280,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiChatAttachments.vue"
+      },
+      {
+        "bytes": 22866,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiVoiceInput.vue"
+      },
+      {
+        "bytes": 2920,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiApplicationToolbar.vue"
+      },
+      {
+        "bytes": 7660,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiWebSourceCard.vue"
+      },
+      {
+        "bytes": 7814,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiMessageBranchSwitch.vue"
+      },
+      {
+        "bytes": 5865,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiSearchSteps.vue"
+      },
+      {
+        "bytes": 11457,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiReadAloudButton.vue"
+      },
+      {
+        "bytes": 13010,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/engineering/EngineeringChatPanel.vue"
+      },
+      {
+        "bytes": 1588,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/AiEngineeringSection.vue"
+      },
+      {
+        "bytes": 3241,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/ai/engineering/engineering-config.ts"
+      },
+      {
+        "bytes": 22251,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/api/ai/engineering.ts"
+      },
+      {
+        "bytes": 36217,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/ai/engineering/model.ts"
+      },
+      {
+        "bytes": 4739,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/ai/engineering/useEngineeringPolling.ts"
+      },
+      {
+        "bytes": 9470,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/engineering/engineering-events.ts"
+      },
+      {
+        "bytes": 2771,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/application-cancellation.ts"
+      },
+      {
+        "bytes": 1160,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/ai/assistant/toolDuration.ts"
+      },
+      {
+        "bytes": 1773,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/workbench/AiLegacyToolProcess.vue"
+      },
+      {
+        "bytes": 3220,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiMessageActions.vue"
+      },
+      {
+        "bytes": 68462,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/chunk-P33YOTNK.js"
+      },
+      {
+        "bytes": 2079,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_core.js"
+      },
+      {
+        "bytes": 16583,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_languages_javascript.js"
+      },
+      {
+        "bytes": 19361,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_languages_typescript.js"
+      },
+      {
+        "bytes": 489735,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/katex.js"
+      },
+      {
+        "bytes": 1219,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_languages_json.js"
+      },
+      {
+        "bytes": 8935,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_languages_python.js"
+      },
+      {
+        "bytes": 6151,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_languages_java.js"
+      },
+      {
+        "bytes": 11241,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_languages_sql.js"
+      },
+      {
+        "bytes": 6659,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_languages_bash.js"
+      },
+      {
+        "bytes": 5531,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_languages_xml.js"
+      },
+      {
+        "bytes": 18840,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/node_modules/.vite/deps/highlight__js_lib_languages_css.js"
+      },
+      {
+        "bytes": 6334,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/utils/ai-citations.ts"
+      },
+      {
+        "bytes": 1893,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiMermaidDiagram.vue"
+      },
+      {
+        "bytes": 18108,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/mermaid-render.ts"
+      },
+      {
+        "bytes": 1644,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiChatAttachments.vue"
+      },
+      {
+        "bytes": 19364,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiAttachmentPreview.vue"
+      },
+      {
+        "bytes": 1397,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/speech-playback.ts"
+      },
+      {
+        "bytes": 4998,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/speech-recording.ts"
+      },
+      {
+        "bytes": 24356,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/ai/engineering/artifact-model.ts"
+      },
+      {
+        "bytes": 9620,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/views/ai/engineering/task-presentation.ts"
+      },
+      {
+        "bytes": 1217,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/engineering/EngineeringChatPanel.vue"
+      },
+      {
+        "bytes": 22109,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/engineering/EngineeringTaskCard.vue"
+      },
+      {
+        "bytes": 1615,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/chat/AiAttachmentPreview.vue"
+      },
+      {
+        "bytes": 1727,
+        "type": "script",
+        "url": "http://127.0.0.1:5173/src/components/ai/engineering/EngineeringTaskCard.vue"
+      }
+    ],
+    "scripts": [
+      "http://127.0.0.1:5173/@vite/client",
+      "http://127.0.0.1:5173/src/main.ts"
+    ],
+    "stylesheets": []
+  },
+  "breakpoints": [
+    {
+      "count": 1,
+      "px": 420,
+      "query": "max-width 420px"
+    },
+    {
+      "count": 1,
+      "px": 480,
+      "query": "max-width 480px"
+    },
+    {
+      "count": 1,
+      "px": 600,
+      "query": "max-width 600px"
+    },
+    {
+      "count": 1,
+      "px": 640,
+      "query": "min-width 640px"
+    },
+    {
+      "count": 1,
+      "px": 640,
+      "query": "max-width 640px"
+    },
+    {
+      "count": 3,
+      "px": 767,
+      "query": "max-width 767px"
+    },
+    {
+      "count": 2,
+      "px": 768,
+      "query": "min-width 768px"
+    },
+    {
+      "count": 2,
+      "px": 768,
+      "query": "max-width 768px"
+    },
+    {
+      "count": 1,
+      "px": 879,
+      "query": "max-width 879px"
+    },
+    {
+      "count": 1,
+      "px": 992,
+      "query": "min-width 992px"
+    },
+    {
+      "count": 1,
+      "px": 1024,
+      "query": "min-width 1024px"
+    },
+    {
+      "count": 1,
+      "px": 1199,
+      "query": "max-width 1199px"
+    },
+    {
+      "count": 1,
+      "px": 1200,
+      "query": "min-width 1200px"
+    },
+    {
+      "count": 1,
+      "px": 1280,
+      "query": "min-width 1280px"
+    },
+    {
+      "count": 1,
+      "px": 1536,
+      "query": "min-width 1536px"
+    },
+    {
+      "count": 1,
+      "px": 1920,
+      "query": "min-width 1920px"
+    }
+  ],
+  "design": {
+    "backgrounds": [
+      {
+        "count": 11,
+        "value": "#ffffff0a"
+      },
+      {
+        "count": 2,
+        "value": "#fef0f0"
+      },
+      {
+        "count": 1,
+        "value": "#f5f7fb"
+      },
+      {
+        "count": 1,
+        "value": "#0f172a8c"
+      },
+      {
+        "count": 1,
+        "value": "#409eff1a"
+      },
+      {
+        "count": 1,
+        "value": "#22d3ee1a"
+      },
+      {
+        "count": 1,
+        "value": "#8b5cf61a"
+      },
+      {
+        "count": 1,
+        "value": "#34d3991a"
+      }
+    ],
+    "css_variables": {
+      "--app-density-card-padding": "20px",
+      "--app-density-font-size-base": "14px",
+      "--app-density-font-size-small": "13px",
+      "--app-density-form-item-margin-bottom": "18px",
+      "--app-density-gap": "16px",
+      "--app-density-line-height": "1.5",
+      "--app-density-page-padding": "20px",
+      "--app-density-table-row-height": "48px",
+      "--app-hc-border-width": "2px",
+      "--app-hc-focus-ring": "none",
+      "--app-hc-outline-width": "0px",
+      "--app-radius-lg": "14px",
+      "--app-radius-md": "10px",
+      "--app-radius-sm": "6px",
+      "--app-shadow-lg": "0 12px 32px rgba(15, 23, 42, 0.16)",
+      "--app-shadow-md": "0 8px 24px rgba(15, 23, 42, 0.12)",
+      "--app-shadow-sm": "0 1px 2px rgba(15, 23, 42, 0.08), 0 6px 16px rgba(15, 23, 42, 0.08)",
+      "--app-surface-bg": "#ffffff",
+      "--app-surface-border": "var(--el-border-color-lighter)",
+      "--brder-color": "#e8e8e8",
+      "--el-bg-color": "#fff",
+      "--el-bg-color-overlay": "#fff",
+      "--el-bg-color-page": "#f5f7fb",
+      "--el-border": "var(--el-border-width) var(--el-border-style) var(--el-border-color)",
+      "--el-border-color": "#dcdfe6",
+      "--el-border-color-dark": "#d4d7de",
+      "--el-border-color-darker": "#cdd0d6",
+      "--el-border-color-extra-light": "#f2f6fc",
+      "--el-border-color-hover": "var(--el-text-color-disabled)",
+      "--el-border-color-light": "#e4e7ed",
+      "--el-border-color-lighter": "#ebeef5",
+      "--el-border-radius-base": "var(--app-radius-md)",
+      "--el-border-radius-circle": "100%",
+      "--el-border-radius-round": "999px",
+      "--el-border-radius-small": "var(--app-radius-sm)",
+      "--el-border-style": "solid",
+      "--el-border-width": "1px",
+      "--el-box-shadow": "var(--app-shadow-md)",
+      "--el-box-shadow-dark": "0px 16px 48px 16px #00000014, 0px 12px 32px #0000001f, 0px 8px 16px -8px #00000029",
+      "--el-box-shadow-light": "var(--app-shadow-sm)",
+      "--el-box-shadow-lighter": "0px 0px 6px #0000001f",
+      "--el-color-black": "#000",
+      "--el-color-danger": "#f56c6c",
+      "--el-color-danger-dark-2": "#c45656",
+      "--el-color-danger-light-3": "#f89898",
+      "--el-color-danger-light-5": "#fab6b6",
+      "--el-color-danger-light-7": "#fcd3d3",
+      "--el-color-danger-light-8": "#fde2e2",
+      "--el-color-danger-light-9": "#fef0f0",
+      "--el-color-danger-rgb": "245, 108, 108",
+      "--el-color-error": "#f56c6c",
+      "--el-color-error-dark-2": "#c45656",
+      "--el-color-error-light-3": "#f89898",
+      "--el-color-error-light-5": "#fab6b6",
+      "--el-color-error-light-7": "#fcd3d3",
+      "--el-color-error-light-8": "#fde2e2",
+      "--el-color-error-light-9": "#fef0f0",
+      "--el-color-error-rgb": "245, 108, 108",
+      "--el-color-info": "#909399",
+      "--el-color-info-dark-2": "#73767a",
+      "--el-color-info-light-3": "#b1b3b8",
+      "--el-color-info-light-5": "#c8c9cc",
+      "--el-color-info-light-7": "#dedfe0",
+      "--el-color-info-light-8": "#e9e9eb",
+      "--el-color-info-light-9": "#f4f4f5",
+      "--el-color-info-rgb": "144, 147, 153",
+      "--el-color-primary": "#409eff",
+      "--el-color-primary-dark-2": "#337ecc",
+      "--el-color-primary-light-3": "#79bbff",
+      "--el-color-primary-light-5": "#a0cfff",
+      "--el-color-primary-light-7": "#c6e2ff",
+      "--el-color-primary-light-8": "#d9ecff",
+      "--el-color-primary-light-9": "#ecf5ff",
+      "--el-color-primary-rgb": "64, 158, 255",
+      "--el-color-success": "#67c23a",
+      "--el-color-success-dark-2": "#529b2e",
+      "--el-color-success-light-3": "#95d475",
+      "--el-color-success-light-5": "#b3e19d",
+      "--el-color-success-light-7": "#d1edc4",
+      "--el-color-success-light-8": "#e1f3d8",
+      "--el-color-success-light-9": "#f0f9eb",
+      "--el-color-success-rgb": "103, 194, 58",
+      "--el-color-warning": "#e6a23c",
+      "--el-color-warning-dark-2": "#b88230",
+      "--el-color-warning-light-3": "#eebe77",
+      "--el-color-warning-light-5": "#f3d19e",
+      "--el-color-warning-light-7": "#f8e3c5",
+      "--el-color-warning-light-8": "#faecd8",
+      "--el-color-warning-light-9": "#fdf6ec",
+      "--el-color-warning-rgb": "230, 162, 60",
+      "--el-color-white": "#fff",
+      "--el-component-size": "32px",
+      "--el-component-size-large": "40px",
+      "--el-component-size-small": "24px",
+      "--el-disabled-bg-color": "var(--el-fill-color-light)",
+      "--el-disabled-border-color": "var(--el-border-color-light)",
+      "--el-disabled-text-color": "var(--el-text-color-placeholder)",
+      "--el-fill-color": "#f0f2f5",
+      "--el-fill-color-blank": "#fff",
+      "--el-fill-color-dark": "#ebedf0",
+      "--el-fill-color-darker": "#e6e8eb",
+      "--el-fill-color-extra-light": "#fafcff",
+      "--el-fill-color-light": "#f5f7fa",
+      "--el-fill-color-lighter": "#fafafa",
+      "--el-font-family": "\"Helvetica Neue\", Helvetica, \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", \"微软雅黑\", Arial, sans-serif",
+      "--el-font-line-height-primary": "24px",
+      "--el-font-size-base": "14px",
+      "--el-font-size-extra-large": "20px",
+      "--el-font-size-extra-small": "12px",
+      "--el-font-size-large": "18px",
+      "--el-font-size-medium": "16px",
+      "--el-font-size-small": "13px",
+      "--el-font-weight-primary": "500",
+      "--el-index-normal": "1",
+      "--el-index-popper": "2000",
+      "--el-index-top": "1000",
+      "--el-loading-fullscreen-spinner-size": "50px",
+      "--el-loading-spinner-size": "42px",
+      "--el-mask-color": "#ffffffe6",
+      "--el-mask-color-extra-light": "#ffffff4d",
+      "--el-menu-active-color": "var(--el-color-primary)",
+      "--el-menu-base-level-padding": "12px",
+      "--el-menu-bg-color": "var(--el-fill-color-blank)",
+      "--el-menu-border-color": "var(--el-border-color)",
+      "--el-menu-horizontal-height": "60px",
+      "--el-menu-horizontal-sub-item-height": "36px",
+      "--el-menu-hover-bg-color": "var(--el-color-primary-light-9)",
+      "--el-menu-hover-text-color": "var(--el-color-primary)",
+      "--el-menu-icon-width": "24px",
+      "--el-menu-item-font-size": "var(--el-font-size-base)",
+      "--el-menu-item-height": "50px",
+      "--el-menu-item-hover-fill": "var(--el-color-primary-light-9)",
+      "--el-menu-level-padding": "8px",
+      "--el-menu-sub-item-height": "calc(var(--el-menu-item-height) - 6px)",
+      "--el-menu-text-color": "var(--el-text-color-primary)",
+      "--el-overlay-color": "#000c",
+      "--el-overlay-color-light": "#000000b3",
+      "--el-overlay-color-lighter": "#00000080",
+      "--el-popup-modal-bg-color": "var(--el-color-black)",
+      "--el-popup-modal-opacity": ".5",
+      "--el-svg-monochrome-grey": "var(--el-border-color)",
+      "--el-text-color-disabled": "#c0c4cc",
+      "--el-text-color-placeholder": "#a8abb2",
+      "--el-text-color-primary": "#303133",
+      "--el-text-color-regular": "#606266",
+      "--el-text-color-secondary": "#909399",
+      "--el-transition-all": "all var(--el-transition-duration) var(--el-transition-function-ease-in-out-bezier)",
+      "--el-transition-border": "border-color var(--el-transition-duration-fast) var(--el-transition-function-ease-in-out-bezier)",
+      "--el-transition-box-shadow": "box-shadow var(--el-transition-duration-fast) var(--el-transition-function-ease-in-out-bezier)",
+      "--el-transition-color": "color var(--el-transition-duration-fast) var(--el-transition-function-ease-in-out-bezier)",
+      "--el-transition-duration": ".3s",
+      "--el-transition-duration-fast": ".2s",
+      "--el-transition-fade": "opacity var(--el-transition-duration) var(--el-transition-function-fast-bezier)",
+      "--el-transition-fade-linear": "opacity var(--el-transition-duration-fast) linear",
+      "--el-transition-function-ease-in-out-bezier": "cubic-bezier(.645, .045, .355, 1)",
+      "--el-transition-function-fast-bezier": "cubic-bezier(.23, 1, .32, 1)",
+      "--el-transition-md-fade": "transform var(--el-transition-duration) var(--el-transition-function-fast-bezier), opacity var(--el-transition-duration)",
+      "--fixedHeaderBg": "#ffffff",
+      "--lightningcss-dark": "",
+      "--lightningcss-light": "initial",
+      "--menuActiveText": "#f4f4f5",
+      "--menuBg": "#1f2d3d",
+      "--menuColor": "#bfcbd9",
+      "--menuHover": "#263445",
+      "--subMenuActiveText": "#f4f4f5",
+      "--subMenuBg": "#1f2d3d",
+      "--subMenuHover": "#001528",
+      "--subMenuTitleHover": "#293444",
+      "--tableHeaderBg": "#f8f8f9",
+      "--tableHeaderTextColor": "#515a6e",
+      "--tags-view-active-bg": "var(--el-color-primary)",
+      "--tags-view-active-border-color": "var(--el-color-primary)"
+    },
+    "font_faces": [
+      {
+        "family": "KaTeX_AMS",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Caligraphic",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "700"
+      },
+      {
+        "family": "KaTeX_Caligraphic",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Fraktur",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "700"
+      },
+      {
+        "family": "KaTeX_Fraktur",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Main",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "700"
+      },
+      {
+        "family": "KaTeX_Main",
+        "status": "unloaded",
+        "style": "italic",
+        "weight": "700"
+      },
+      {
+        "family": "KaTeX_Main",
+        "status": "unloaded",
+        "style": "italic",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Main",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Math",
+        "status": "unloaded",
+        "style": "italic",
+        "weight": "700"
+      },
+      {
+        "family": "KaTeX_Math",
+        "status": "unloaded",
+        "style": "italic",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_SansSerif",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "700"
+      },
+      {
+        "family": "KaTeX_SansSerif",
+        "status": "unloaded",
+        "style": "italic",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_SansSerif",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Script",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Size1",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Size2",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Size3",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Size4",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "KaTeX_Typewriter",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "rbicon",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "400"
+      },
+      {
+        "family": "feedback-iconfont",
+        "status": "unloaded",
+        "style": "normal",
+        "weight": "normal"
+      }
+    ],
+    "font_sizes": [
+      {
+        "count": 6,
+        "value": "12.5px"
+      },
+      {
+        "count": 3,
+        "value": "13px"
+      },
+      {
+        "count": 3,
+        "value": "14px"
+      },
+      {
+        "count": 1,
+        "value": "32px"
+      },
+      {
+        "count": 1,
+        "value": "22px"
+      },
+      {
+        "count": 1,
+        "value": "15px"
+      },
+      {
+        "count": 1,
+        "value": "12px"
+      }
+    ],
+    "font_weights": [
+      {
+        "count": 8,
+        "value": "400"
+      },
+      {
+        "count": 5,
+        "value": "600"
+      },
+      {
+        "count": 2,
+        "value": "700"
+      },
+      {
+        "count": 1,
+        "value": "500"
+      }
+    ],
+    "fonts": [
+      {
+        "count": 15,
+        "value": "MiSans, \"HarmonyOS Sans SC\", \"PingFang SC\", \"Source Han Sans SC\", \"Noto Sans SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif"
+      },
+      {
+        "count": 1,
+        "value": "Arial"
+      }
+    ],
+    "max_widths": [
+      {
+        "count": 1,
+        "value": "440px"
+      }
+    ],
+    "radii": [
+      {
+        "count": 8,
+        "value": "50%"
+      },
+      {
+        "count": 8,
+        "value": "10px"
+      },
+      {
+        "count": 4,
+        "value": "999px"
+      },
+      {
+        "count": 1,
+        "value": "14px"
+      },
+      {
+        "count": 1,
+        "value": "6px"
+      }
+    ],
+    "shadows": [
+      {
+        "count": 2,
+        "value": "rgba(15, 23, 42, 0.08) 0px 1px 2px 0px, rgba(15, 23, 42, 0.08) 0px 6px 16px 0px"
+      },
+      {
+        "count": 1,
+        "value": "rgba(0, 0, 0, 0.5) 0px 8px 40px 0px, rgba(64, 158, 255, 0.08) 0px 0px 80px 0px"
+      },
+      {
+        "count": 1,
+        "value": "rgba(64, 158, 255, 0.35) 0px 6px 20px 0px"
+      },
+      {
+        "count": 1,
+        "value": "rgba(64, 158, 255, 0.227) 0px 0px 16.2417px 0px"
+      },
+      {
+        "count": 1,
+        "value": "rgba(34, 211, 238, 0.282) 0px 0px 19.1126px 0px"
+      },
+      {
+        "count": 1,
+        "value": "rgba(139, 92, 246, 0.3) 0px 0px 19.9979px 0px"
+      },
+      {
+        "count": 1,
+        "value": "rgba(52, 211, 153, 0.28) 0px 0px 18.9188px 0px"
+      }
+    ],
+    "spacing": [
+      {
+        "count": 16,
+        "value": "7px"
+      },
+      {
+        "count": 12,
+        "value": "12px"
+      },
+      {
+        "count": 12,
+        "value": "15px"
+      },
+      {
+        "count": 7,
+        "value": "6px"
+      },
+      {
+        "count": 6,
+        "value": "8px"
+      },
+      {
+        "count": 5,
+        "value": "18px"
+      },
+      {
+        "count": 4,
+        "value": "26px"
+      },
+      {
+        "count": 4,
+        "value": "11px"
+      },
+      {
+        "count": 3,
+        "value": "10px"
+      },
+      {
+        "count": 3,
+        "value": "34px"
+      },
+      {
+        "count": 3,
+        "value": "14px"
+      },
+      {
+        "count": 2,
+        "value": "24px"
+      },
+      {
+        "count": 2,
+        "value": "16px"
+      },
+      {
+        "count": 2,
+        "value": "19px"
+      },
+      {
+        "count": 1,
+        "value": "56px"
+      },
+      {
+        "count": 1,
+        "value": "88px"
+      },
+      {
+        "count": 1,
+        "value": "28px"
+      },
+      {
+        "count": 1,
+        "value": "5px"
+      },
+      {
+        "count": 1,
+        "value": "20px"
+      }
+    ],
+    "text_colors": [
+      {
+        "count": 2,
+        "value": "#8b98ad"
+      },
+      {
+        "count": 2,
+        "value": "#e8eef7"
+      },
+      {
+        "count": 2,
+        "value": "#5b6678"
+      },
+      {
+        "count": 2,
+        "value": "#f56c6c"
+      },
+      {
+        "count": 1,
+        "value": "#00000000"
+      },
+      {
+        "count": 1,
+        "value": "#ffffff"
+      },
+      {
+        "count": 1,
+        "value": "#409eff"
+      },
+      {
+        "count": 1,
+        "value": "#22d3ee"
+      },
+      {
+        "count": 1,
+        "value": "#8b5cf6"
+      },
+      {
+        "count": 1,
+        "value": "#34d399"
+      },
+      {
+        "count": 1,
+        "value": "#7c8aa0"
+      },
+      {
+        "count": 1,
+        "value": "#4b5563"
+      }
+    ]
+  },
+  "forms": [
+    {
+      "action": "",
+      "fields": [
+        {
+          "label": "",
+          "name": "",
+          "placeholder": "",
+          "required": false,
+          "tag": "input",
+          "type": "text"
+        },
+        {
+          "label": "",
+          "name": "",
+          "placeholder": "用户名 / 手机号",
+          "required": false,
+          "tag": "input",
+          "type": "text"
+        },
+        {
+          "label": "",
+          "name": "",
+          "placeholder": "密码",
+          "required": false,
+          "tag": "input",
+          "type": "password"
+        },
+        {
+          "label": "",
+          "name": "",
+          "placeholder": "验证码",
+          "required": false,
+          "tag": "input",
+          "type": "text"
+        },
+        {
+          "label": "记住我",
+          "name": "",
+          "placeholder": "",
+          "required": false,
+          "tag": "input",
+          "type": "checkbox"
+        },
+        {
+          "label": "",
+          "name": "",
+          "placeholder": "",
+          "required": false,
+          "tag": "button",
+          "type": "button"
+        }
+      ],
+      "method": "get"
+    }
+  ],
+  "headings": [
+    {
+      "level": 1,
+      "text": "NexusERP"
+    },
+    {
+      "level": 2,
+      "text": "欢迎登录"
+    }
+  ],
+  "health": {
+    "errors": [
+      {
+        "kind": "script",
+        "text": "AxiosError: Request failed with status code 404",
+        "url": "http://127.0.0.1:5173/src/views/login.vue"
+      }
+    ],
+    "failed_requests": [
+      {
+        "status": 404,
+        "type": "XHR",
+        "url": "http://127.0.0.1:5173/dev-api/auth/tenant/list"
+      },
+      {
+        "status": 404,
+        "type": "XHR",
+        "url": "http://127.0.0.1:5173/dev-api/auth/code"
+      }
+    ]
+  },
+  "lang": "",
+  "layouts": [
+    {
+      "blocks": [
+        {
+          "h": 146,
+          "heading": "NexusERP",
+          "pad": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "per_row": 1,
+          "tag": "header",
+          "w": 341,
+          "y": 56
+        }
+      ],
+      "page_h": 1012,
+      "page_w": 1434,
+      "type": {
+        "body": 13,
+        "h1": 32,
+        "h2": 22,
+        "h3": 0
+      },
+      "width": 1440
+    },
+    {
+      "blocks": [
+        {
+          "h": 129,
+          "heading": "NexusERP",
+          "pad": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "per_row": 1,
+          "tag": "header",
+          "w": 291,
+          "y": 40
+        }
+      ],
+      "page_h": 949,
+      "page_w": 762,
+      "type": {
+        "body": 12,
+        "h1": 26,
+        "h2": 22,
+        "h3": 0
+      },
+      "width": 768
+    },
+    {
+      "blocks": [
+        {
+          "h": 129,
+          "heading": "NexusERP",
+          "pad": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "per_row": 1,
+          "tag": "header",
+          "w": 291,
+          "y": 40
+        }
+      ],
+      "page_h": 949,
+      "page_w": 390,
+      "type": {
+        "body": 12,
+        "h1": 26,
+        "h2": 22,
+        "h3": 0
+      },
+      "width": 390
+    }
+  ],
+  "links": [],
+  "meta": {
+    "description": "",
+    "icons": [
+      "http://127.0.0.1:5173/favicon.ico",
+      "http://127.0.0.1:5173/favicon.svg"
+    ],
+    "og_image": "",
+    "og_title": "",
+    "theme_color": ""
+  },
+  "outline": [
+    {
+      "box": {
+        "h": 146,
+        "w": 341,
+        "x": 547,
+        "y": 56
+      },
+      "class": "brand",
+      "color": "#000000",
+      "depth": 5,
+      "display": "flex",
+      "flex": "column",
+      "font": "16px 400",
+      "tag": "header"
+    },
+    {
+      "box": {
+        "h": 62,
+        "w": 62,
+        "x": 686,
+        "y": 56
+      },
+      "color": "#000000",
+      "depth": 7,
+      "font": "16px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 35,
+        "w": 174,
+        "x": 630,
+        "y": 139
+      },
+      "class": "brand-name",
+      "color": "#00000000",
+      "depth": 6,
+      "font": "32px 700",
+      "tag": "h1",
+      "text": "NexusERP"
+    },
+    {
+      "box": {
+        "h": 18,
+        "w": 341,
+        "x": 547,
+        "y": 184
+      },
+      "class": "brand-tagline",
+      "color": "#8b98ad",
+      "depth": 6,
+      "font": "13px 400",
+      "tag": "p",
+      "text": "ERP · MES · IoT · AI 一体化智能工业平台"
+    },
+    {
+      "box": {
+        "h": 24,
+        "w": 350,
+        "x": 542,
+        "y": 273
+      },
+      "class": "form-title",
+      "color": "#e8eef7",
+      "depth": 7,
+      "font": "22px 700",
+      "tag": "h2",
+      "text": "欢迎登录"
+    },
+    {
+      "box": {
+        "h": 18,
+        "w": 350,
+        "x": 542,
+        "y": 303
+      },
+      "class": "form-subtitle",
+      "color": "#5b6678",
+      "depth": 7,
+      "font": "13px 400",
+      "tag": "p",
+      "text": "NexusERP多租户管理系统"
+    },
+    {
+      "box": {
+        "h": 354,
+        "w": 370,
+        "x": 532,
+        "y": 353
+      },
+      "class": "el-form el-form--large el-form--label-right login-form",
+      "color": "#000000",
+      "depth": 6,
+      "display": "block",
+      "font": "16px 400",
+      "tag": "form"
+    },
+    {
+      "box": {
+        "h": 16,
+        "w": 16,
+        "x": 545,
+        "y": 367
+      },
+      "color": "#8b98ad",
+      "depth": 12,
+      "font": "14px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 24,
+        "w": 151,
+        "x": 567,
+        "y": 363
+      },
+      "class": "el-select__input is-large",
+      "color": "#606266",
+      "depth": 13,
+      "font": "14px 400",
+      "id": "el-id-5885-7",
+      "name": "",
+      "placeholder": "",
+      "role": "combobox",
+      "tag": "input",
+      "type": "text"
+    },
+    {
+      "box": {
+        "h": 14,
+        "w": 14,
+        "x": 875,
+        "y": 368
+      },
+      "color": "#8b98ad",
+      "depth": 13,
+      "font": "14px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 16,
+        "w": 16,
+        "x": 545,
+        "y": 429
+      },
+      "color": "#8b98ad",
+      "depth": 13,
+      "font": "14px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 38,
+        "w": 320,
+        "x": 569,
+        "y": 418
+      },
+      "class": "el-input__inner",
+      "color": "#e8eef7",
+      "depth": 11,
+      "font": "14px 400",
+      "id": "el-id-5885-8",
+      "name": "",
+      "placeholder": "用户名 / 手机号",
+      "tag": "input",
+      "type": "text"
+    },
+    {
+      "box": {
+        "h": 16,
+        "w": 16,
+        "x": 545,
+        "y": 491
+      },
+      "color": "#8b98ad",
+      "depth": 13,
+      "font": "14px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 38,
+        "w": 298,
+        "x": 569,
+        "y": 480
+      },
+      "class": "el-input__inner",
+      "color": "#e8eef7",
+      "depth": 11,
+      "font": "14px 400",
+      "id": "el-id-5885-9",
+      "name": "",
+      "placeholder": "密码",
+      "tag": "input",
+      "type": "password"
+    },
+    {
+      "box": {
+        "h": 14,
+        "w": 14,
+        "x": 875,
+        "y": 492
+      },
+      "color": "#a8abb2",
+      "depth": 14,
+      "font": "14px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 16,
+        "w": 16,
+        "x": 545,
+        "y": 553
+      },
+      "color": "#8b98ad",
+      "depth": 13,
+      "font": "14px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 38,
+        "w": 198,
+        "x": 569,
+        "y": 542
+      },
+      "class": "el-input__inner",
+      "color": "#e8eef7",
+      "depth": 11,
+      "font": "14px 400",
+      "id": "el-id-5885-10",
+      "name": "",
+      "placeholder": "验证码",
+      "tag": "input",
+      "type": "text"
+    },
+    {
+      "alt": "",
+      "box": {
+        "h": 42,
+        "w": 110,
+        "x": 791,
+        "y": 540
+      },
+      "class": "captcha-img",
+      "color": "#000000",
+      "depth": 10,
+      "font": "14px 400",
+      "src": "http://127.0.0.1:5173/login?redirect=/index",
+      "tag": "img"
+    },
+    {
+      "box": {
+        "h": 46,
+        "w": 370,
+        "x": 532,
+        "y": 661
+      },
+      "class": "el-button el-button--primary el-button--large login-btn",
+      "color": "#ffffff",
+      "depth": 9,
+      "font": "15px 600",
+      "tag": "button",
+      "text": "登 录"
+    },
+    {
+      "box": {
+        "h": 18,
+        "w": 18,
+        "x": 600,
+        "y": 777
+      },
+      "color": "#8b98ad",
+      "depth": 9,
+      "font": "18px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 18,
+        "w": 18,
+        "x": 654,
+        "y": 777
+      },
+      "color": "#8b98ad",
+      "depth": 9,
+      "font": "18px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 18,
+        "w": 18,
+        "x": 708,
+        "y": 777
+      },
+      "color": "#8b98ad",
+      "depth": 9,
+      "font": "18px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 18,
+        "w": 18,
+        "x": 762,
+        "y": 777
+      },
+      "color": "#8b98ad",
+      "depth": 9,
+      "font": "18px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 18,
+        "w": 18,
+        "x": 816,
+        "y": 777
+      },
+      "color": "#8b98ad",
+      "depth": 9,
+      "font": "18px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 15,
+        "w": 15,
+        "x": 563,
+        "y": 868
+      },
+      "color": "#409eff",
+      "depth": 8,
+      "font": "12.5px 600",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 15,
+        "w": 15,
+        "x": 655,
+        "y": 868
+      },
+      "color": "#22d3ee",
+      "depth": 8,
+      "font": "12.5px 600",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 15,
+        "w": 15,
+        "x": 750,
+        "y": 868
+      },
+      "color": "#8b5cf6",
+      "depth": 8,
+      "font": "12.5px 600",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 15,
+        "w": 15,
+        "x": 835,
+        "y": 868
+      },
+      "color": "#34d399",
+      "depth": 8,
+      "font": "12.5px 600",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 18,
+        "w": 211,
+        "x": 612,
+        "y": 906
+      },
+      "class": "module-caption",
+      "color": "#7c8aa0",
+      "depth": 5,
+      "font": "12.5px 400",
+      "tag": "p",
+      "text": "数据贯通 · 智能协同 · 一体化运营"
+    },
+    {
+      "box": {
+        "h": 17,
+        "w": 1434,
+        "x": 0,
+        "y": 975
+      },
+      "class": "login-footer",
+      "color": "#4b5563",
+      "depth": 4,
+      "display": "block",
+      "font": "12px 400",
+      "tag": "footer"
+    },
+    {
+      "background": "#fef0f0",
+      "box": {
+        "h": 40,
+        "w": 165,
+        "x": 634,
+        "y": 16
+      },
+      "class": "el-message el-message--error is-center",
+      "color": "#000000",
+      "depth": 2,
+      "font": "16px 400",
+      "id": "message_1",
+      "role": "alert",
+      "tag": "div",
+      "text": "系统接口404异常"
+    },
+    {
+      "box": {
+        "h": 16,
+        "w": 16,
+        "x": 650,
+        "y": 28
+      },
+      "color": "#f56c6c",
+      "depth": 4,
+      "font": "16px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 14,
+        "w": 109,
+        "x": 674,
+        "y": 29
+      },
+      "class": "el-message__content",
+      "color": "#f56c6c",
+      "depth": 3,
+      "font": "14px 400",
+      "tag": "p",
+      "text": "系统接口404异常"
+    },
+    {
+      "background": "#fef0f0",
+      "box": {
+        "h": 40,
+        "w": 165,
+        "x": 634,
+        "y": 72
+      },
+      "class": "el-message el-message--error is-center",
+      "color": "#000000",
+      "depth": 2,
+      "font": "16px 400",
+      "id": "message_2",
+      "role": "alert",
+      "tag": "div",
+      "text": "系统接口404异常"
+    },
+    {
+      "box": {
+        "h": 16,
+        "w": 16,
+        "x": 650,
+        "y": 84
+      },
+      "color": "#f56c6c",
+      "depth": 4,
+      "font": "16px 400",
+      "tag": "svg"
+    },
+    {
+      "box": {
+        "h": 14,
+        "w": 109,
+        "x": 674,
+        "y": 85
+      },
+      "class": "el-message__content",
+      "color": "#f56c6c",
+      "depth": 3,
+      "font": "14px 400",
+      "tag": "p",
+      "text": "系统接口404异常"
+    }
+  ],
+  "page": {
+    "h": 1012,
+    "w": 1434
+  },
+  "text": "NexusERP ERP · MES · IoT · AI 一体化智能工业平台 欢迎登录 NexusERP多租户管理系统 000000 记住我 登 录 其他登录方式 ERP MES IoT AI 数据贯通 · 智能协同 · 一体化运营 Copyright © 2025-2026 WangHuan All Rights Reserved. 系统接口404异常 系统接口404异常",
+  "title": "NexusERP多租户管理系统",
+  "unreadable_stylesheets": 0,
+  "url": "http://127.0.0.1:5173/login?redirect=/index",
+  "viewport": {
+    "h": 900,
+    "w": 1440
+  }
+}

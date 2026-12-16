@@ -1,0 +1,12 @@
+[package]
+name = "hede-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+sqlx.workspace = true
+chrono.workspace = true
+rust_decimal.workspace = true
+thiserror.workspace = true

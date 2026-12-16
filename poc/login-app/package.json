@@ -1,0 +1,9 @@
+{
+  "name": "nexus-login-static",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Static rebuild of the NexusERP login page",
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

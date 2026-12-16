@@ -1,0 +1,365 @@
+use axum::extract::{Query, Request, State};
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use hede_common::{ApiEnvelope, AppError};
+use hede_infra::repositories::integration as repo;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::error::{ApiError, ApiResult};
+use crate::routes::AppState;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/webhooks", get(list_webhooks).post(create_webhook))
+        .route("/webhooks/deliveries", get(list_deliveries))
+        .route("/iot/telemetry", get(list_telemetry).post(ingest_telemetry))
+        .route("/iot/bridge", get(iot_bridge))
+        .route(
+            "/ai/knowledge/documents",
+            get(list_knowledge).post(create_knowledge),
+        )
+        .route("/ai/knowledge/search", get(search_knowledge))
+        .route("/ai/chat", post(chat))
+        .route("/mcp/tools", get(list_mcp_tools).post(create_mcp_tool))
+        .route("/mcp/rpc", post(mcp_rpc))
+        .layer(middleware::from_fn(require_api_key))
+}
+
+async fn require_api_key(req: Request, next: Next) -> Response {
+    if let Ok(expected) = std::env::var("HEDE_API_KEY") {
+        let expected = expected.trim();
+        if !expected.is_empty() {
+            let provided = req
+                .headers()
+                .get("x-api-key")
+                .and_then(|value| value.to_str().ok());
+            if provided != Some(expected) {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(ApiEnvelope::<()>::err("invalid or missing x-api-key")),
+                )
+                    .into_response();
+            }
+        }
+    }
+    next.run(req).await
+}
+
+async fn create_webhook(
+    State(state): State<AppState>,
+    Json(payload): Json<repo::WebhookCreate>,
+) -> Result<(StatusCode, Json<ApiEnvelope<repo::WebhookSubscription>>), ApiError> {
+    let item = repo::create_webhook(&state.pool, payload).await?;
+    Ok((StatusCode::CREATED, Json(ApiEnvelope::ok(item))))
+}
+
+async fn list_webhooks(
+    State(state): State<AppState>,
+) -> ApiResult<Vec<repo::WebhookSubscription>> {
+    let items = repo::list_webhooks(&state.pool).await?;
+    Ok(Json(ApiEnvelope::ok(items)))
+}
+
+#[derive(Debug, Deserialize)]
+struct DeliveryQuery {
+    limit: Option<i64>,
+}
+
+async fn list_deliveries(
+    State(state): State<AppState>,
+    Query(query): Query<DeliveryQuery>,
+) -> ApiResult<Vec<repo::WebhookDelivery>> {
+    let items = repo::list_deliveries(&state.pool, query.limit.unwrap_or(50)).await?;
+    Ok(Json(ApiEnvelope::ok(items)))
+}
+
+async fn ingest_telemetry(
+    State(state): State<AppState>,
+    Json(payload): Json<repo::IotIngest>,
+) -> Result<(StatusCode, Json<ApiEnvelope<repo::IotTelemetry>>), ApiError> {
+    let item = repo::insert_telemetry(&state.pool, payload, "HTTP").await?;
+    let _ = repo::enqueue_event(
+        &state.pool,
+        "iot.telemetry.received",
+        json!({
+            "id": item.id,
+            "deviceCode": &item.device_code,
+            "metric": &item.metric,
+            "value": item.value,
+        }),
+    )
+    .await;
+    Ok((StatusCode::CREATED, Json(ApiEnvelope::ok(item))))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TelemetryQuery {
+    device_code: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn list_telemetry(
+    State(state): State<AppState>,
+    Query(query): Query<TelemetryQuery>,
+) -> ApiResult<Vec<repo::IotTelemetry>> {
+    let items = repo::list_telemetry(
+        &state.pool,
+        query.device_code.as_deref(),
+        query.limit.unwrap_or(100),
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(items)))
+}
+
+async fn iot_bridge() -> Json<ApiEnvelope<Value>> {
+    let enabled = std::env::var("MQTT_ENABLED")
+        .map(|value| matches!(value.as_str(), "1" | "true" | "TRUE"))
+        .unwrap_or(false);
+    Json(ApiEnvelope::ok(json!({
+        "mqttEnabled": enabled,
+        "brokerUrl": std::env::var("MQTT_BROKER_URL").unwrap_or_else(|_| "tcp://127.0.0.1:18883".to_string()),
+        "topic": std::env::var("MQTT_TOPIC").unwrap_or_else(|_| "hede/iot/#".to_string()),
+        "httpIngest": "/api/v1/integration/iot/telemetry",
+    })))
+}
+
+async fn create_knowledge(
+    State(state): State<AppState>,
+    Json(payload): Json<repo::KnowledgeCreate>,
+) -> Result<(StatusCode, Json<ApiEnvelope<repo::KnowledgeDocument>>), ApiError> {
+    let item = repo::create_knowledge(&state.pool, payload).await?;
+    Ok((StatusCode::CREATED, Json(ApiEnvelope::ok(item))))
+}
+
+#[derive(Debug, Deserialize)]
+struct KnowledgeQuery {
+    keyword: Option<String>,
+}
+
+async fn list_knowledge(
+    State(state): State<AppState>,
+    Query(query): Query<KnowledgeQuery>,
+) -> ApiResult<Vec<repo::KnowledgeDocument>> {
+    let items = repo::list_knowledge(&state.pool, query.keyword.as_deref()).await?;
+    Ok(Json(ApiEnvelope::ok(items)))
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchQuery {
+    q: Option<String>,
+    keyword: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn search_knowledge(
+    State(state): State<AppState>,
+    Query(query): Query<SearchQuery>,
+) -> ApiResult<Vec<repo::KnowledgeDocument>> {
+    let q = query.q.or(query.keyword).unwrap_or_default();
+    let items = repo::search_knowledge(&state.pool, &q, query.limit.unwrap_or(5)).await?;
+    Ok(Json(ApiEnvelope::ok(items)))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatRequest {
+    message: String,
+    system_prompt: Option<String>,
+}
+
+async fn chat(
+    State(state): State<AppState>,
+    Json(payload): Json<ChatRequest>,
+) -> ApiResult<Value> {
+    let message = payload.message.trim().to_string();
+    if message.is_empty() {
+        return Err(AppError::BadRequest("message 不能为空".into()).into());
+    }
+
+    let mut docs = repo::search_knowledge(&state.pool, &message, 3)
+        .await
+        .unwrap_or_default();
+    if docs.is_empty() {
+        docs = repo::list_knowledge(&state.pool, None)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .take(3)
+            .collect();
+    }
+
+    let base = std::env::var("LLM_BASE_URL").unwrap_or_default();
+    let key = std::env::var("LLM_API_KEY").unwrap_or_default();
+    let model = std::env::var("LLM_MODEL").unwrap_or_else(|_| "deepseek-chat".to_string());
+    if base.trim().is_empty() || key.trim().is_empty() {
+        return Err(AppError::Unavailable(
+            "LLM 未配置：请设置 LLM_BASE_URL、LLM_API_KEY、LLM_MODEL".into(),
+        )
+        .into());
+    }
+
+    let context = docs
+        .iter()
+        .map(|doc| format!("[{}] {}", doc.title, doc.content))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let base_prompt = payload
+        .system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("你是 hede-ERP 助手。优先依据以下企业知识库回答；资料不足时直接说明。");
+    let system = format!(
+        "{base_prompt}\n{}",
+        if context.is_empty() {
+            "（暂无知识库内容）".to_string()
+        } else {
+            context
+        }
+    );
+
+    let url = format!("{}/chat/completions", base.trim().trim_end_matches('/'));
+    let client = reqwest::Client::new();
+    let response = client
+        .post(&url)
+        .bearer_auth(key.trim())
+        .json(&json!({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": message},
+            ],
+            "stream": false,
+        }))
+        .send()
+        .await
+        .map_err(|err| AppError::Unavailable(format!("LLM 调用失败: {err}")))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        return Err(AppError::Unavailable(format!("LLM 返回 {status}: {text}")).into());
+    }
+
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|err| AppError::Unavailable(format!("LLM 响应解析失败: {err}")))?;
+    let answer = body["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let references: Vec<Value> = docs
+        .iter()
+        .map(|doc| json!({"id": doc.id, "title": doc.title}))
+        .collect();
+
+    Ok(Json(ApiEnvelope::ok(json!({
+        "answer": answer,
+        "model": model,
+        "references": references,
+    }))))
+}
+
+async fn list_mcp_tools(State(state): State<AppState>) -> ApiResult<Vec<repo::McpTool>> {
+    let items = repo::list_mcp_tools(&state.pool).await?;
+    Ok(Json(ApiEnvelope::ok(items)))
+}
+
+async fn create_mcp_tool(
+    State(state): State<AppState>,
+    Json(payload): Json<repo::McpToolCreate>,
+) -> Result<(StatusCode, Json<ApiEnvelope<repo::McpTool>>), ApiError> {
+    let item = repo::create_mcp_tool(&state.pool, payload).await?;
+    Ok((StatusCode::CREATED, Json(ApiEnvelope::ok(item))))
+}
+
+async fn mcp_rpc(State(state): State<AppState>, Json(body): Json<Value>) -> Json<Value> {
+    let id = body.get("id").cloned().unwrap_or(Value::Null);
+    let method = body.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = body.get("params").cloned().unwrap_or_else(|| json!({}));
+
+    let outcome: Result<Value, (i64, String)> = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "hede-ERP", "version": "0.1.0"},
+        })),
+        "notifications/initialized" | "ping" => Ok(json!({})),
+        "tools/list" => match repo::list_mcp_tools(&state.pool).await {
+            Ok(tools) => Ok(json!({
+                "tools": tools
+                    .into_iter()
+                    .filter(|tool| tool.enabled)
+                    .map(|tool| json!({
+                        "name": tool.name,
+                        "description": tool.description,
+                        "inputSchema": tool.input_schema.unwrap_or_else(|| json!({"type": "object"})),
+                    }))
+                    .collect::<Vec<_>>()
+            })),
+            Err(err) => Err((-32603, err.to_string())),
+        },
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let arguments = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            match repo::get_mcp_tool(&state.pool, name).await {
+                Ok(Some(tool)) => match tool.endpoint {
+                    Some(endpoint) => {
+                        call_mcp_tool(&endpoint, &arguments).await.map_err(|err| (-32603, err))
+                    }
+                    None => Err((-32602, "该工具未配置 endpoint".into())),
+                },
+                Ok(None) => Err((-32602, format!("工具不存在: {name}"))),
+                Err(err) => Err((-32603, err.to_string())),
+            }
+        }
+        other => Err((-32601, format!("Method not found: {other}"))),
+    };
+
+    match outcome {
+        Ok(result) => Json(json!({"jsonrpc": "2.0", "id": id, "result": result})),
+        Err((code, message)) => {
+            Json(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}))
+        }
+    }
+}
+
+async fn call_mcp_tool(endpoint: &str, arguments: &Value) -> Result<Value, String> {
+    let base = std::env::var("HEDE_SELF_BASE_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string());
+    let url = format!("{}{}", base.trim_end_matches('/'), endpoint);
+    let client = reqwest::Client::new();
+    let args = if arguments.is_object() {
+        arguments.clone()
+    } else {
+        json!({})
+    };
+
+    let mut request = if endpoint.contains("telemetry") {
+        client.post(&url).json(&args)
+    } else {
+        client.get(&url).query(&args)
+    };
+    if let Ok(key) = std::env::var("HEDE_API_KEY") {
+        if !key.trim().is_empty() {
+            request = request.header("x-api-key", key.trim());
+        }
+    }
+
+    let response = request.send().await.map_err(|err| err.to_string())?;
+    let ok = response.status().is_success();
+    let text = response.text().await.map_err(|err| err.to_string())?;
+    Ok(json!({
+        "content": [{"type": "text", "text": text}],
+        "isError": !ok,
+    }))
+}

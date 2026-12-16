@@ -1,0 +1,640 @@
+use std::collections::{HashMap, HashSet};
+
+use chrono::Utc;
+use hede_common::AppError;
+use hede_domain::amounts::{self, LineAmount, LineInput};
+use hede_domain::erp::{
+    SalesOrderCreate, SalesOrderDetail, SalesOrderHeader, SalesOrderLine, SalesOrderLineInput,
+    SalesOrderUpdate,
+};
+use rust_decimal::Decimal;
+use sqlx::{PgConnection, PgPool};
+
+const HEADER_COLS: &str = "so_id, tenant_id, so_no, co_id, client_id, client_name, sales_rep_id, \
+    sales_rep_name, order_date, promise_date, requested_date, delivery_address, invoice_address, \
+    payment_terms, currency, exchange_rate, total_amount, tax_amount, discount_amount, discount_rate, \
+    credit_status, credit_check_time, order_status, confirmed_time, fulfilled_time, closed_time, \
+    cancelled_time, cancelled_reason, close_reason, select_flow_id, draft_revision, remark, \
+    create_time, del_flag";
+
+const LINE_COLS: &str = "line_id, tenant_id, so_id, line_no, material_id, material_code, \
+    material_name, material_spec, ordered_qty, delivered_qty, invoiced_qty, returned_qty, unit, \
+    unit_price, line_amount, tax_rate, tax_amount, discount_percent, discount_amount, \
+    requested_date, promise_date, fulfilled_qty, production_qty, purchase_qty, reserved_qty, \
+    line_status, linked_mo_id, warehouse_id, sort_order, remark, create_time, del_flag";
+
+const HEADER_LIST_FILTER: &str = "del_flag = '0' \
+    AND ($1::text IS NULL OR so_no ILIKE '%' || $1 || '%' OR COALESCE(client_name,'') ILIKE '%' || $1 || '%') \
+    AND ($2::text IS NULL OR order_status = $2)";
+
+fn amount_inputs(lines: &[SalesOrderLineInput]) -> Vec<LineInput> {
+    lines
+        .iter()
+        .map(|line| LineInput {
+            quantity: line.ordered_qty,
+            unit_price: line.unit_price,
+            discount_percent: line.discount_percent,
+            tax_rate: line.tax_rate,
+        })
+        .collect()
+}
+
+fn default_line_no(index: usize) -> String {
+    format!("{:04}", (index + 1) * 10)
+}
+
+pub async fn list(
+    pool: &PgPool,
+    keyword: Option<String>,
+    status: Option<String>,
+    page: i64,
+    page_size: i64,
+) -> Result<(Vec<SalesOrderHeader>, i64), sqlx::Error> {
+    let offset = (page - 1) * page_size;
+    let sql = format!(
+        "SELECT {HEADER_COLS} FROM so_sales_order_header WHERE {HEADER_LIST_FILTER} \
+         ORDER BY so_id DESC LIMIT $3 OFFSET $4"
+    );
+    let items = sqlx::query_as::<_, SalesOrderHeader>(sqlx::AssertSqlSafe(sql))
+        .bind(keyword.clone())
+        .bind(status.clone())
+        .bind(page_size)
+        .bind(offset)
+        .fetch_all(pool)
+        .await?;
+
+    let count_sql =
+        format!("SELECT COUNT(*) FROM so_sales_order_header WHERE {HEADER_LIST_FILTER}");
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql))
+        .bind(keyword)
+        .bind(status)
+        .fetch_one(pool)
+        .await?;
+    Ok((items, total))
+}
+
+async fn fetch_header(
+    pool: &PgPool,
+    so_id: i64,
+) -> Result<Option<SalesOrderHeader>, sqlx::Error> {
+    let sql = format!(
+        "SELECT {HEADER_COLS} FROM so_sales_order_header WHERE so_id = $1 AND del_flag = '0'"
+    );
+    sqlx::query_as::<_, SalesOrderHeader>(sqlx::AssertSqlSafe(sql))
+        .bind(so_id)
+        .fetch_optional(pool)
+        .await
+}
+
+async fn lock_header(
+    conn: &mut PgConnection,
+    so_id: i64,
+) -> Result<Option<SalesOrderHeader>, sqlx::Error> {
+    let sql = format!(
+        "SELECT {HEADER_COLS} FROM so_sales_order_header \
+         WHERE so_id = $1 AND del_flag = '0' FOR UPDATE"
+    );
+    sqlx::query_as::<_, SalesOrderHeader>(sqlx::AssertSqlSafe(sql))
+        .bind(so_id)
+        .fetch_optional(&mut *conn)
+        .await
+}
+
+async fn fetch_lines(pool: &PgPool, so_id: i64) -> Result<Vec<SalesOrderLine>, sqlx::Error> {
+    let sql = format!(
+        "SELECT {LINE_COLS} FROM so_sales_order_line \
+         WHERE so_id = $1 AND del_flag = '0' ORDER BY COALESCE(sort_order, line_id), line_id"
+    );
+    sqlx::query_as::<_, SalesOrderLine>(sqlx::AssertSqlSafe(sql))
+        .bind(so_id)
+        .fetch_all(pool)
+        .await
+}
+
+async fn lock_lines(
+    conn: &mut PgConnection,
+    so_id: i64,
+) -> Result<Vec<SalesOrderLine>, sqlx::Error> {
+    let sql = format!(
+        "SELECT {LINE_COLS} FROM so_sales_order_line \
+         WHERE so_id = $1 AND del_flag = '0' ORDER BY COALESCE(sort_order, line_id), line_id FOR UPDATE"
+    );
+    sqlx::query_as::<_, SalesOrderLine>(sqlx::AssertSqlSafe(sql))
+        .bind(so_id)
+        .fetch_all(&mut *conn)
+        .await
+}
+
+pub async fn detail(pool: &PgPool, so_id: i64) -> Result<SalesOrderDetail, AppError> {
+    let header = fetch_header(pool, so_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("销售订单 {so_id} 不存在")))?;
+    let lines = fetch_lines(pool, so_id).await?;
+    Ok(SalesOrderDetail { header, lines })
+}
+
+pub async fn get_line(
+    pool: &PgPool,
+    line_id: i64,
+) -> Result<Option<SalesOrderLine>, sqlx::Error> {
+    let sql = format!(
+        "SELECT {LINE_COLS} FROM so_sales_order_line WHERE line_id = $1 AND del_flag = '0'"
+    );
+    sqlx::query_as::<_, SalesOrderLine>(sqlx::AssertSqlSafe(sql))
+        .bind(line_id)
+        .fetch_optional(pool)
+        .await
+}
+
+pub async fn list_lines_by_so_no(
+    pool: &PgPool,
+    so_no: &str,
+) -> Result<Vec<SalesOrderLine>, AppError> {
+    let so_id: Option<i64> = sqlx::query_scalar(
+        "SELECT so_id FROM so_sales_order_header WHERE so_no = $1 AND del_flag = '0'",
+    )
+    .bind(so_no)
+    .fetch_optional(pool)
+    .await?;
+    let so_id = so_id.ok_or_else(|| AppError::NotFound(format!("销售订单 {so_no} 不存在")))?;
+    Ok(fetch_lines(pool, so_id).await?)
+}
+
+pub async fn create_order(
+    pool: &PgPool,
+    input: SalesOrderCreate,
+) -> Result<SalesOrderDetail, AppError> {
+    let lines = input.so_sales_order_line_list.clone().unwrap_or_default();
+    let discount_rate = input.discount_rate.unwrap_or(Decimal::ZERO);
+    let calc = amounts::calculate(&amount_inputs(&lines), discount_rate)
+        .map_err(|err| AppError::BadRequest(err.to_string()))?;
+
+    let mut tx = pool.begin().await?;
+    let so_id: i64 = sqlx::query_scalar(
+        "SELECT nextval(pg_get_serial_sequence('so_sales_order_header','so_id'))",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let so_no = match input.so_no.as_deref().map(str::trim) {
+        Some(value) if !value.is_empty() => value.to_string(),
+        _ => format!("SO-{so_id:06}"),
+    };
+    let currency = input
+        .currency
+        .as_deref()
+        .unwrap_or("CNY")
+        .trim()
+        .to_uppercase();
+    let exchange_rate = input.exchange_rate.or(if currency == "CNY" {
+        Some(Decimal::ONE)
+    } else {
+        None
+    });
+    let order_date = input.order_date.unwrap_or_else(Utc::now);
+
+    let insert_header = "INSERT INTO so_sales_order_header \
+        (so_id, tenant_id, so_no, co_id, client_id, client_name, sales_rep_id, sales_rep_name, \
+         order_date, promise_date, requested_date, delivery_address, invoice_address, payment_terms, \
+         currency, exchange_rate, total_amount, tax_amount, discount_amount, discount_rate, \
+         credit_status, order_status, select_flow_id, remark, draft_revision) \
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20, \
+                'NOT_CHECKED','DRAFT',$21,$22,0)";
+
+    let result = sqlx::query(insert_header)
+        .bind(so_id)
+        .bind("000000")
+        .bind(&so_no)
+        .bind(input.co_id)
+        .bind(input.client_id)
+        .bind(&input.client_name)
+        .bind(input.sales_rep_id)
+        .bind(&input.sales_rep_name)
+        .bind(order_date)
+        .bind(input.promise_date)
+        .bind(input.requested_date)
+        .bind(&input.delivery_address)
+        .bind(&input.invoice_address)
+        .bind(&input.payment_terms)
+        .bind(&currency)
+        .bind(exchange_rate)
+        .bind(calc.total_amount)
+        .bind(calc.tax_amount)
+        .bind(calc.order_discount_amount)
+        .bind(discount_rate)
+        .bind(input.select_flow_id)
+        .bind(&input.remark)
+        .execute(&mut *tx)
+        .await;
+
+    match result {
+        Ok(_) => {}
+        Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23505") => {
+            return Err(AppError::BadRequest("销售订单编号已存在".into()));
+        }
+        Err(err) => return Err(err.into()),
+    }
+
+    for (index, line) in lines.iter().enumerate() {
+        let line_no = line
+            .line_no
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| default_line_no(index));
+        insert_line(
+            &mut tx,
+            so_id,
+            &line_no,
+            line,
+            &calc.lines[index],
+            ((index as i64) + 1) * 10,
+        )
+        .await?;
+    }
+
+    tx.commit().await?;
+    detail(pool, so_id).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_line(
+    conn: &mut PgConnection,
+    so_id: i64,
+    line_no: &str,
+    line: &SalesOrderLineInput,
+    amount: &LineAmount,
+    sort_order: i64,
+) -> Result<(), sqlx::Error> {
+    let line_id: i64 = sqlx::query_scalar(
+        "SELECT nextval(pg_get_serial_sequence('so_sales_order_line','line_id'))",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+
+    let sql = "INSERT INTO so_sales_order_line \
+        (line_id, tenant_id, so_id, line_no, material_id, material_code, material_name, material_spec, \
+         ordered_qty, delivered_qty, invoiced_qty, returned_qty, unit, unit_price, line_amount, tax_rate, \
+         tax_amount, discount_percent, discount_amount, requested_date, promise_date, fulfilled_qty, \
+         production_qty, purchase_qty, reserved_qty, line_status, sort_order, remark) \
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,0,0,$10,$11,$12,$13,$14,$15,$16,$17,$18,0,0,0,0, \
+                'PENDING',$19,$20)";
+
+    sqlx::query(sql)
+        .bind(line_id)
+        .bind("000000")
+        .bind(so_id)
+        .bind(line_no)
+        .bind(line.material_id)
+        .bind(&line.material_code)
+        .bind(&line.material_name)
+        .bind(&line.material_spec)
+        .bind(line.ordered_qty.unwrap_or(Decimal::ZERO))
+        .bind(&line.unit)
+        .bind(line.unit_price.unwrap_or(Decimal::ZERO))
+        .bind(amount.original_amount)
+        .bind(line.tax_rate)
+        .bind(amount.tax_amount)
+        .bind(line.discount_percent)
+        .bind(amount.line_discount_amount)
+        .bind(line.requested_date)
+        .bind(line.promise_date)
+        .bind(sort_order)
+        .bind(&line.remark)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn update_line(
+    conn: &mut PgConnection,
+    so_id: i64,
+    existing: &SalesOrderLine,
+    line: &SalesOrderLineInput,
+    amount: &LineAmount,
+    line_no: &str,
+) -> Result<(), sqlx::Error> {
+    let sql = "UPDATE so_sales_order_line SET \
+        line_no=$2, material_id=$3, material_code=$4, material_name=$5, material_spec=$6, \
+        ordered_qty=$7, unit=$8, unit_price=$9, line_amount=$10, tax_rate=$11, tax_amount=$12, \
+        discount_percent=$13, discount_amount=$14, requested_date=$15, promise_date=$16, remark=$17, \
+        update_time=now() \
+        WHERE line_id=$1 AND so_id=$18 AND del_flag='0'";
+
+    sqlx::query(sql)
+        .bind(existing.line_id)
+        .bind(line_no)
+        .bind(line.material_id.or(existing.material_id))
+        .bind(line.material_code.clone().or_else(|| existing.material_code.clone()))
+        .bind(line.material_name.clone().or_else(|| existing.material_name.clone()))
+        .bind(line.material_spec.clone().or_else(|| existing.material_spec.clone()))
+        .bind(line.ordered_qty.or(existing.ordered_qty).unwrap_or(Decimal::ZERO))
+        .bind(line.unit.clone().or_else(|| existing.unit.clone()))
+        .bind(line.unit_price.or(existing.unit_price).unwrap_or(Decimal::ZERO))
+        .bind(amount.original_amount)
+        .bind(line.tax_rate.or(existing.tax_rate))
+        .bind(amount.tax_amount)
+        .bind(line.discount_percent.or(existing.discount_percent))
+        .bind(amount.line_discount_amount)
+        .bind(line.requested_date.or(existing.requested_date))
+        .bind(line.promise_date.or(existing.promise_date))
+        .bind(line.remark.clone().or_else(|| existing.remark.clone()))
+        .bind(so_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+pub async fn update_order(
+    pool: &PgPool,
+    input: SalesOrderUpdate,
+) -> Result<SalesOrderDetail, AppError> {
+    let mut tx = pool.begin().await?;
+    let existing = lock_header(&mut tx, input.so_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("销售订单 {} 不存在", input.so_id)))?;
+    let status = existing.order_status.clone().unwrap_or_default();
+    if status != "DRAFT" && status != "REJECTED" {
+        return Err(AppError::BadRequest(format!(
+            "只有草稿或已驳回销售订单可以修改，当前状态：{status}"
+        )));
+    }
+
+    let client_id = input.client_id.or(existing.client_id);
+    let client_name = input.client_name.or_else(|| existing.client_name.clone());
+    let co_id = input.co_id.or(existing.co_id);
+    let sales_rep_id = input.sales_rep_id.or(existing.sales_rep_id);
+    let sales_rep_name = input.sales_rep_name.or_else(|| existing.sales_rep_name.clone());
+    let order_date = input.order_date.or(existing.order_date);
+    let promise_date = input.promise_date.or(existing.promise_date);
+    let requested_date = input.requested_date.or(existing.requested_date);
+    let delivery_address = input.delivery_address.or_else(|| existing.delivery_address.clone());
+    let invoice_address = input.invoice_address.or_else(|| existing.invoice_address.clone());
+    let payment_terms = input.payment_terms.or_else(|| existing.payment_terms.clone());
+    let currency = input
+        .currency
+        .map(|value| value.trim().to_uppercase())
+        .or_else(|| existing.currency.clone())
+        .unwrap_or_else(|| "CNY".to_string());
+    let exchange_rate = input
+        .exchange_rate
+        .or(existing.exchange_rate)
+        .or(if currency == "CNY" {
+            Some(Decimal::ONE)
+        } else {
+            None
+        });
+    let select_flow_id = input.select_flow_id.or(existing.select_flow_id);
+    let remark = input.remark.or_else(|| existing.remark.clone());
+
+    let (total_amount, tax_amount, discount_amount, discount_rate) =
+        if let Some(lines) = input.so_sales_order_line_list.clone() {
+            let rate = input.discount_rate.unwrap_or(Decimal::ZERO);
+            let calc = amounts::calculate(&amount_inputs(&lines), rate)
+                .map_err(|err| AppError::BadRequest(err.to_string()))?;
+
+            let existing_lines = lock_lines(&mut tx, input.so_id).await?;
+            let existing_map: HashMap<i64, SalesOrderLine> = existing_lines
+                .iter()
+                .cloned()
+                .map(|line| (line.line_id, line))
+                .collect();
+            let mut kept = HashSet::new();
+
+            for (index, line) in lines.iter().enumerate() {
+                let line_no = line
+                    .line_no
+                    .clone()
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| default_line_no(index));
+                if let Some(existing_line) =
+                    line.line_id.and_then(|line_id| existing_map.get(&line_id))
+                {
+                    update_line(
+                        &mut tx,
+                        input.so_id,
+                        existing_line,
+                        line,
+                        &calc.lines[index],
+                        &line_no,
+                    )
+                    .await?;
+                    kept.insert(existing_line.line_id);
+                } else {
+                    insert_line(
+                        &mut tx,
+                        input.so_id,
+                        &line_no,
+                        line,
+                        &calc.lines[index],
+                        ((index as i64) + 1) * 10,
+                    )
+                    .await?;
+                }
+            }
+
+            for existing_line in &existing_lines {
+                if kept.contains(&existing_line.line_id) {
+                    continue;
+                }
+                let linked = existing_line.linked_mo_id.is_some()
+                    || existing_line.production_qty.unwrap_or(Decimal::ZERO) > Decimal::ZERO
+                    || existing_line.delivered_qty.unwrap_or(Decimal::ZERO) > Decimal::ZERO;
+                if linked {
+                    return Err(AppError::BadRequest(format!(
+                        "订单行 {} 已关联下游单据，不能删除",
+                        existing_line.line_id
+                    )));
+                }
+                sqlx::query(
+                    "UPDATE so_sales_order_line SET del_flag = '1', update_time = now() \
+                     WHERE line_id = $1 AND so_id = $2",
+                )
+                .bind(existing_line.line_id)
+                .bind(input.so_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+
+            (
+                Some(calc.total_amount),
+                Some(calc.tax_amount),
+                Some(calc.order_discount_amount),
+                Some(rate),
+            )
+        } else {
+            (
+                existing.total_amount,
+                existing.tax_amount,
+                existing.discount_amount,
+                existing.discount_rate,
+            )
+        };
+
+    let update_header = "UPDATE so_sales_order_header SET \
+        co_id=$2, client_id=$3, client_name=$4, sales_rep_id=$5, sales_rep_name=$6, \
+        order_date=$7, promise_date=$8, requested_date=$9, delivery_address=$10, invoice_address=$11, \
+        payment_terms=$12, currency=$13, exchange_rate=$14, total_amount=$15, tax_amount=$16, \
+        discount_amount=$17, discount_rate=$18, select_flow_id=$19, remark=$20, \
+        draft_revision = draft_revision + 1, update_time = now() \
+        WHERE so_id=$1 AND order_status=$21 AND draft_revision=$22 AND del_flag='0'";
+
+    let done = sqlx::query(update_header)
+        .bind(input.so_id)
+        .bind(co_id)
+        .bind(client_id)
+        .bind(&client_name)
+        .bind(sales_rep_id)
+        .bind(&sales_rep_name)
+        .bind(order_date)
+        .bind(promise_date)
+        .bind(requested_date)
+        .bind(&delivery_address)
+        .bind(&invoice_address)
+        .bind(&payment_terms)
+        .bind(&currency)
+        .bind(exchange_rate)
+        .bind(total_amount)
+        .bind(tax_amount)
+        .bind(discount_amount)
+        .bind(discount_rate)
+        .bind(select_flow_id)
+        .bind(&remark)
+        .bind(&status)
+        .bind(existing.draft_revision)
+        .execute(&mut *tx)
+        .await?;
+
+    if done.rows_affected() != 1 {
+        return Err(AppError::Conflict(
+            "销售订单状态已变化，请重新加载".into(),
+        ));
+    }
+
+    tx.commit().await?;
+    detail(pool, input.so_id).await
+}
+
+pub async fn confirm_order(pool: &PgPool, so_id: i64) -> Result<SalesOrderDetail, AppError> {
+    let mut tx = pool.begin().await?;
+    let header = lock_header(&mut tx, so_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("销售订单 {so_id} 不存在")))?;
+    let status = header.order_status.clone().unwrap_or_default();
+    if status != "DRAFT" && status != "APPROVED" {
+        return Err(AppError::BadRequest(format!("当前状态不允许确认：{status}")));
+    }
+    if status == "DRAFT" && header.select_flow_id.is_some() {
+        return Err(AppError::BadRequest(
+            "订单已选择审批流程，请完成审批后确认".into(),
+        ));
+    }
+    if header.client_id.is_none() {
+        return Err(AppError::BadRequest(
+            "订单未关联来源客户，无法执行信用检查，请先补全客户后重试".into(),
+        ));
+    }
+    let currency = header
+        .currency
+        .clone()
+        .unwrap_or_else(|| "CNY".to_string())
+        .trim()
+        .to_uppercase();
+    let exchange_rate = header.exchange_rate.unwrap_or(if currency == "CNY" {
+        Decimal::ONE
+    } else {
+        Decimal::ZERO
+    });
+    if currency != "CNY" && exchange_rate <= Decimal::ZERO {
+        return Err(AppError::BadRequest(
+            "订单日期缺少可用的人民币汇率，请先维护财务汇率".into(),
+        ));
+    }
+
+    // 注意：原项目此处会调用 creditCheckService.checkAndFreeze 冻结信用额度；
+    // 本切片尚未迁移 bd_client_credit 与信用占用，仅落状态字段。
+    let done = sqlx::query(
+        "UPDATE so_sales_order_header SET order_status='CONFIRMED', confirmed_time=now(), \
+         credit_status='CHECKED_OK', credit_check_time=now(), currency=$2, exchange_rate=$3 \
+         WHERE so_id=$1 AND order_status=$4 AND draft_revision=$5 AND del_flag='0'",
+    )
+    .bind(so_id)
+    .bind(&currency)
+    .bind(exchange_rate)
+    .bind(&status)
+    .bind(header.draft_revision)
+    .execute(&mut *tx)
+    .await?;
+
+    if done.rows_affected() != 1 {
+        return Err(AppError::Conflict(
+            "订单状态已被并发操作变更，请刷新后重试".into(),
+        ));
+    }
+
+    tx.commit().await?;
+    detail(pool, so_id).await
+}
+
+pub async fn cancel_order(
+    pool: &PgPool,
+    so_id: i64,
+    reason: Option<String>,
+) -> Result<SalesOrderDetail, AppError> {
+    let mut tx = pool.begin().await?;
+    let header = lock_header(&mut tx, so_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("销售订单 {so_id} 不存在")))?;
+    let status = header.order_status.clone().unwrap_or_default();
+    if status == "CANCELLED" {
+        tx.commit().await?;
+        return detail(pool, so_id).await;
+    }
+    if !matches!(status.as_str(), "DRAFT" | "REJECTED" | "APPROVED" | "CONFIRMED") {
+        return Err(AppError::BadRequest(format!(
+            "订单状态不允许办理该动作：{status}"
+        )));
+    }
+    // 注意：原项目会同时释放信用占用与库存预留；本切片尚未迁移对应服务。
+    sqlx::query(
+        "UPDATE so_sales_order_header SET order_status='CANCELLED', cancelled_time=now(), \
+         cancelled_reason=$2, update_time=now() WHERE so_id=$1 AND del_flag='0'",
+    )
+    .bind(so_id)
+    .bind(&reason)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    detail(pool, so_id).await
+}
+
+pub async fn close_order(
+    pool: &PgPool,
+    so_id: i64,
+    reason: Option<String>,
+) -> Result<SalesOrderDetail, AppError> {
+    let mut tx = pool.begin().await?;
+    let header = lock_header(&mut tx, so_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("销售订单 {so_id} 不存在")))?;
+    let status = header.order_status.clone().unwrap_or_default();
+    if status == "CLOSED" {
+        tx.commit().await?;
+        return detail(pool, so_id).await;
+    }
+    if status != "CONFIRMED" && status != "FULFILLED" {
+        return Err(AppError::BadRequest(format!(
+            "订单状态不允许办理该动作：{status}"
+        )));
+    }
+    sqlx::query(
+        "UPDATE so_sales_order_header SET order_status='CLOSED', closed_time=now(), \
+         close_reason=$2, update_time=now() WHERE so_id=$1 AND del_flag='0'",
+    )
+    .bind(so_id)
+    .bind(&reason)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    detail(pool, so_id).await
+}

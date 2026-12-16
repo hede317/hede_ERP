@@ -1,0 +1,20 @@
+[package]
+name = "hede-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hede-api = { path = "../../crates/api" }
+hede-infra = { path = "../../crates/infra" }
+axum.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+dotenvy.workspace = true
+reqwest.workspace = true
+rumqttc.workspace = true
+serde_json.workspace = true
+rust_decimal.workspace = true
+sqlx.workspace = true

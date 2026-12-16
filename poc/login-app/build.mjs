@@ -1,0 +1,13 @@
+import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const root = dirname(fileURLToPath(import.meta.url));
+const out = join(root, "dist");
+
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+for (const name of ["index.html", "styles.css", "app.js"]) {
+  cpSync(join(root, name), join(out, name));
+}
+console.log("Built static files into " + out);

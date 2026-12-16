@@ -1,0 +1,142 @@
+use std::time::Duration;
+
+use hede_infra::repositories::integration;
+use rust_decimal::Decimal;
+use serde_json::Value;
+use sqlx::PgPool;
+
+pub fn spawn_webhook_worker(pool: PgPool) {
+    tokio::spawn(async move {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        loop {
+            match integration::pending_deliveries(&pool, 20).await {
+                Ok(items) => {
+                    for item in items {
+                        let result = client
+                            .post(&item.target_url)
+                            .header("X-Hede-Event", &item.event_type)
+                            .json(&item.payload)
+                            .send()
+                            .await;
+                        match result {
+                            Ok(resp) if resp.status().is_success() => {
+                                let _ = integration::mark_delivery(&pool, item.id, true, None).await;
+                            }
+                            Ok(resp) => {
+                                let err = format!("HTTP {}", resp.status());
+                                let _ =
+                                    integration::mark_delivery(&pool, item.id, false, Some(&err))
+                                        .await;
+                            }
+                            Err(err) => {
+                                let _ = integration::mark_delivery(
+                                    &pool,
+                                    item.id,
+                                    false,
+                                    Some(&err.to_string()),
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
+                Err(err) => tracing::warn!(%err, "webhook worker query failed"),
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
+}
+
+fn parse_broker(raw: &str) -> (String, u16) {
+    let trimmed = raw.trim();
+    let rest = trimmed
+        .strip_prefix("tcp://")
+        .or_else(|| trimmed.strip_prefix("mqtt://"))
+        .unwrap_or(trimmed);
+    match rest.rsplit_once(':') {
+        Some((host, port)) => (
+            host.trim_matches('/').to_string(),
+            port.parse().unwrap_or(1883),
+        ),
+        None => (rest.trim_matches('/').to_string(), 1883),
+    }
+}
+
+pub fn spawn_mqtt_worker(pool: PgPool) {
+    let enabled = std::env::var("MQTT_ENABLED")
+        .map(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    if !enabled {
+        tracing::info!("MQTT worker disabled (set MQTT_ENABLED=true to enable)");
+        return;
+    }
+
+    let broker = std::env::var("MQTT_BROKER_URL")
+        .unwrap_or_else(|_| "tcp://127.0.0.1:18883".to_string());
+    let topic = std::env::var("MQTT_TOPIC").unwrap_or_else(|_| "hede/iot/#".to_string());
+    let (host, port) = parse_broker(&broker);
+
+    tokio::spawn(async move {
+        loop {
+            let mut options = rumqttc::MqttOptions::new("hede-ERP-bridge", host.clone(), port);
+            options.set_keep_alive(Duration::from_secs(30));
+            let (client, mut eventloop) = rumqttc::AsyncClient::new(options, 64);
+
+            loop {
+                match eventloop.poll().await {
+                    Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
+                        tracing::info!(%broker, %topic, "MQTT connected");
+                        if let Err(err) = client
+                            .subscribe(topic.clone(), rumqttc::QoS::AtLeastOnce)
+                            .await
+                        {
+                            tracing::warn!(%err, "MQTT subscribe failed");
+                        }
+                    }
+                    Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(publish))) => {
+                        let raw = String::from_utf8_lossy(&publish.payload).to_string();
+                        let json: Value = serde_json::from_str(&raw)
+                            .unwrap_or_else(|_| serde_json::json!({ "raw": raw }));
+                        let device_code = publish
+                            .topic
+                            .split('/')
+                            .nth(2)
+                            .filter(|value| !value.is_empty())
+                            .unwrap_or("mqtt-device")
+                            .to_string();
+                        let metric = json
+                            .get("metric")
+                            .and_then(Value::as_str)
+                            .unwrap_or("value")
+                            .to_string();
+                        let value: Option<Decimal> = json
+                            .get("value")
+                            .and_then(|value| serde_json::from_value::<Decimal>(value.clone()).ok());
+                        let input = integration::IotIngest {
+                            device_code,
+                            metric: Some(metric),
+                            value,
+                            payload: Some(json),
+                            tenant_id: None,
+                            source: Some("MQTT".to_string()),
+                        };
+                        match integration::insert_telemetry(&pool, input, "MQTT").await {
+                            Ok(row) => tracing::info!(id = row.id, device = %row.device_code, "MQTT telemetry stored"),
+                            Err(err) => tracing::warn!(%err, "MQTT telemetry insert failed"),
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        tracing::warn!(%err, "MQTT connection error, retrying in 5s");
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        break;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    });
+}

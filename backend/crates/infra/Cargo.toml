@@ -1,0 +1,16 @@
+[package]
+name = "hede-infra"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hede-common = { path = "../common" }
+hede-domain = { path = "../domain" }
+sqlx.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+rust_decimal.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true

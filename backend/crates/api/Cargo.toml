@@ -1,0 +1,17 @@
+[package]
+name = "hede-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hede-common = { path = "../common" }
+hede-domain = { path = "../domain" }
+hede-infra = { path = "../infra" }
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tracing.workspace = true
+tower-http.workspace = true
+reqwest.workspace = true

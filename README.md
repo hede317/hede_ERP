@@ -2,7 +2,7 @@
 
 `hede-ERP` 是对 Gitee 开源项目 [NexusERP/nexus-erp](https://gitee.com/NexusERP/nexus-erp) 的 **Rust + PostgreSQL 迁移 / 复刻 POC**。本仓库用于对外审计：包含已完成的后端代码、全库表结构转换脚本、登录页重建 POC、对比材料与 REA 取证摘要。
 
-> **状态声明：这不是全量复刻完成版。** 目前完成的是全库 639 张表的 PostgreSQL 结构、物料/销售订单两条真实业务链路、对接层，以及登录页前端 POC。636 张表只有结构、没有业务逻辑；原项目业务数据、Vue 全量页面、Flowable / LangChain4j / MQTT Broker 等未迁移。详见 [docs/COMPARISON.md](docs/COMPARISON.md) 与下方“已知缺口”。
+> **状态声明：这不是全量复刻完成版，也不是能工作的完整 ERP。** 目前完成的是全库 639 张表的 PostgreSQL 结构、物料/销售订单两条真实业务链路、登录认证与工作台占位页、对接层。636 张表只有结构、没有业务逻辑；原项目 3,062 个接口中仅实现约 37 个（约 1.2%），679 个 Vue 页面中仅手写 2 个静态页，1,344 条菜单中仅 4 条；财务、仓储、采购、生产、排程、MES、IoT、工作流、报表均未迁移。**完整差距核对见 [docs/GAP-ANALYSIS.md](docs/GAP-ANALYSIS.md)**，POC 对比见 [docs/COMPARISON.md](docs/COMPARISON.md)。
 
 ## 仓库结构
 
@@ -24,6 +24,7 @@ hede-ERP/
 │   ├── e2e-workspace*.png       # 工作台 / 物料列表 / 390 响应式截图
 │   └── rea-source-summary.json  # REA import-reference-source 取证摘要
 ├── docs/COMPARISON.md           # 登录页 POC 对比与复刻验收报告（含认证接口对照、P0/P1/P2 清单）
+├── docs/GAP-ANALYSIS.md         # 原版 vs hede-ERP 全模块差距核对（接口/页面/表/菜单数量对照）
 ├── LICENSE / NOTICE             # 原项目 MIT 许可与声明
 └── README.md
 ```

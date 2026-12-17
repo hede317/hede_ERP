@@ -1,4 +1,10 @@
-# hede-ERP POC 对比报告
+# hede-ERP 登录页 POC 对比与复刻验收报告
+
+> **文档范围**：本报告只覆盖两块内容，二者边界如下。
+> - **A. 前端登录页 POC**（第 1–4 节）：原 Vue 登录页 → `poc/login-app/` 静态重建，含 1440 / 768 / 390 三档截图、设计令牌、体积与登录链路联调结果。
+> - **B. 后端 / 全库迁移审计入口**（第 5–6 节）：登录认证接口对照表、后端代码审计入口与推荐阅读顺序。
+>
+> 工作台、销售订单、物料管理等后续模块**不在本文范围**。后续模块按“一模块一份验收报告”组织（如 `docs/COMPARISON-<module>.md`），本文只保留登录页与后端审计索引，避免多模块合并后口径混乱。
 
 ## 1. POC 做了什么
 
@@ -9,27 +15,59 @@
 | 尝试自动 Build | Craft Anything + Claude Code | 失败：`claude auth status` 为未登录 |
 | 切换构建后端 | Craft Anything + OpenCode | OpenCode 可用，但默认免费模型 `agnes-2.5-flash` 每步约 1–1.5 分钟，25 分钟仍未产出 `app/` 文件，手动终止 |
 | 干净重建 | 按 Craft Anything 抓取证据手写静态页 | 产出 `poc/login-app/`（HTML/CSS/JS，零外部依赖） |
-| 截图对比 | 无头 Chrome CDP 截图 + 原抓取截图 | 布局测量与设计令牌对齐，详见第 3 节 |
+| 后端认证兼容接口 | `backend/crates/api/src/auth.rs` | 补齐 `/auth/tenant/list`、`/auth/code`、`/auth/login`、`/auth/logout`、`/system/user/getInfo`，RuoYi 风格响应 |
+| 登录页接入真实接口 | 无头 Chrome CDP 端到端 | 页面加载拉取租户与验证码，提交调用 `/auth/login`，成功跳转提示并拉取用户信息；记住我只存租户/用户名 |
+| 截图对比 | 无头 Chrome CDP 截图 + 原抓取截图 | 三档断点布局测量与设计令牌对齐，详见第 3 节 |
 | 源码取证 | REA 6.7.0 `import-reference-source` | 成功：12,587 条目 / 9,873 文件 / 4,565 关系 / 0 解析失败；仅作 `historical-reference` |
 
 > 说明：Craft Anything 的 Study 证据被完整使用；Build 阶段因编码 Agent 登录/模型速度未完成，最终页面是**基于其抓取证据的干净重建**，不是 Craft Anything 自动生成。Craft Anything 的浏览器启动需要 `--no-sandbox`，本次通过包装脚本修复；REA `doctor` 不健康（缺 Hopper/Ghidra/IDA/jadx 等引擎），所以 REA 只用于源码清单取证，没有做二进制反编译。
 
-## 2. 视觉对比
+## 2. 视觉对比（1440 / 768 / 390）
 
-**原 Vue 登录页（本地运行，后端未接，顶部有两条 404 错误提示）**
+**1440×1012**
 
-![原登录页](../poc/original-capture/screenshot-1440.png)
+原 Vue 登录页（本地运行，后端未接，顶部有两条 404 错误提示）：
 
-**hede-ERP 重建登录页（干净重建，去除错误提示，验证码改为可刷新显示）**
+![原登录页 1440](../poc/original-capture/screenshot-1440.png)
 
-![hede-ERP 重建登录页](../poc/rebuilt-screenshot-1440.png)
+hede-ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
+
+![hede-ERP 重建登录页 1440](../poc/rebuilt-screenshot-1440.png)
+
+**768×949**
+
+| 原版 | hede-ERP 重建 |
+| --- | --- |
+| ![原登录页 768](../poc/original-capture/screenshot-768.png) | ![hede-ERP 重建登录页 768](../poc/rebuilt-screenshot-768.png) |
+
+**390×949**
+
+| 原版 | hede-ERP 重建 |
+| --- | --- |
+| ![原登录页 390](../poc/original-capture/screenshot-390.png) | ![hede-ERP 重建登录页 390](../poc/rebuilt-screenshot-390.png) |
+
+**端到端登录成功态（1440）**
+
+![hede-ERP 登录成功](../poc/e2e-login-success.png)
 
 ## 3. 量化对比
 
+### 3.1 体积口径（修正原报告的不公平对比）
+
+原报告把“Vue 运行时渲染后的 745KB DOM”与“纯静态 HTML 8KB”直接相减得出 `-98.9%`，口径不一致。现拆成三项分别列出：
+
+| 体积口径 | 原版 | hede-ERP 重建 | 说明 |
+| --- | --- | --- | --- |
+| 首屏 HTML **源码**体积 | 5,642 B（`plus-ui/index.html`，Vite 模板） | 8,152 B（`poc/login-app/index.html`，含内联 SVG 图标，CSS/JS 外链） | 源码层重建反而略大，因为把图标内联进了 HTML |
+| 首屏 **运行时 DOM** 序列化体积 | 744,967 B（Vue 运行时 + Element Plus 内联样式 + 动态节点） | 8,152 B（无运行时框架，DOM 即源码） | 同口径对比：-98.9%，这是“无框架静态页 vs Vue 应用”的真实差异，不代表业务代码量 |
+| 首屏**总传输资源** | 开发态 250 个请求 / 9,568,169 B（约 9.57 MB，Vite 未压缩模块，**仅作上限参考**；生产构建本次未生成） | 3 个文件：31,606 B 原始 / **8,705 B gzip**（HTML 2,518 + CSS 2,943 + JS 3,574，合并 gzip） | 原版生产包未构建，故生产级 gzip 对比列为 P2 待补；重建版零外部依赖、零字体文件 |
+
+> 结论：可对外引用的数字只有“重建版首屏总资源 gzip 8,705 B、零外部依赖”和“运行时 DOM -98.9%（口径已注明）”。原版生产构建体积待补测后再做最终对比。
+
+### 3.2 视觉与结构对齐
+
 | 维度 | 原版 | hede-ERP 重建 | 结论 |
 | --- | --- | --- | --- |
-| 渲染 HTML 体积 | 744,967 B（Vue 运行时渲染后） | 8,093 B | 约 -98.9% |
-| 样式/脚本 | 原 Vue 工程 + Element Plus 等 | CSS 11,200 B + JS 5,739 B | 总计约 25 KB，零外部依赖 |
 | 页面标题 | NexusERP多租户管理系统 | hede-ERP多租户管理系统 | 按新品牌改名 |
 | 主标题 / 副标题 | NexusERP / 欢迎登录 | hede-ERP / 欢迎登录 | 一致（品牌改名） |
 | 内容宽度 | 440px | 440px | 一致 |
@@ -39,27 +77,105 @@
 | 字体栈 | MiSans / HarmonyOS Sans SC / PingFang SC / … | 同栈；原项目未内置字体文件，重建也不引入外部字体 | 一致 |
 | 表单字段 | 租户、用户名、密码、验证码、记住我、登录按钮 | 6/6 全部实现 | 一致 |
 | 标题层级 | h1 + h2 | h1 + h2 | 一致 |
-| 品牌图形 | 62×62 svg 位于标题上方 | 62×62 六边形 N 标 | 位置一致，图形为自绘 |
-| 关键纵向位置（CSS px） | 标题 y=139、功能标签 y≈858、页脚 y=975 | 截图测量约 y=140、y≈859、y≈973 | 误差约 ±2px |
-| 网络请求 | 2 个 404（`/auth/tenant/list`、`/auth/code`） | 0 个请求（纯静态） | 重建无后端依赖 |
-| 响应式断点 | 原项目十余个断点 | 640 / 400 / 820 三档 | 部分对齐，见差异 |
+| 品牌图形 | 62×62 六边形徽标（内含 N 字） | 62×62 六边形 H 标（hede-ERP 自绘） | 位置一致；图形已从原 N 标替换为 H 标 |
+| 品牌名称 | NexusERP | hede-ERP | 已改名 |
+| 关键纵向位置（1440，CSS px） | 标题 y=139、功能标签 y≈858、页脚 y≈975 | 标题 y=139、功能标签 y=855、页脚 y=967 | 误差 ≤8px |
+| 登录接口请求 | 2 个 404（`/auth/tenant/list`、`/auth/code`） | 3 个 200（`/auth/tenant/list`、`/auth/code`、登录后 `/system/user/getInfo`） | 已接真实 Rust 认证接口 |
+| 响应式断点 | 原项目 16 个媒体查询（420–1920） | 820 / 640 / 400 三档 | 仅覆盖登录页所需三档，见差异 |
+
+### 3.3 768px / 390px 响应式检查
+
+用无头 Chrome 在 768×949、390×949 视口下实测（`document.documentElement.scrollWidth` 与 `innerWidth` 对比，并读取关键元素包围盒）：
+
+| 检查项 | 768×949 | 390×949 |
+| --- | --- | --- |
+| 横向溢出（scrollWidth > innerWidth） | 无（scrollWidth=768） | 无（scrollWidth=390） |
+| 纵向滚动 | 950px ≈ 视口 949px（仅 1px） | 949px = 视口，无滚动 |
+| 品牌标题 y / 卡片 y | 102 / 183（卡片 440×585） | 94 / 170（卡片 366×553） |
+| 登录按钮 y | 607 | 570 |
+| 功能标签 y / 页脚 y | 798 / 910 | 753 / 865 |
+| 验证码图片 | 160×60 正常渲染 | 160×60 正常渲染 |
+| 租户下拉 | 由 `/auth/tenant/list` 填充（`000000 · hede-ERP 演示租户`） | 同左 |
+| 与原版差异（原版数值为截图估算） | 卡片顶约 188，基本一致；页脚原约 920，重建 910 | 重建版卡片比原版更紧凑（原卡片约 188 起、约 585 高；重建 170 起、553 高），页脚 865 vs 原约 918；无遮挡、无截断 |
+
+结论：三档断点均**无横向滚动条、无元素遮挡、无文字截断**；390px 为紧凑版式，不是逐像素还原，差异已列入第 4 节。
 
 ## 4. 保留的差异（有意或未完成）
 
-1. **顶部 404 错误提示未复刻**：原截图中的 `系统接口404异常` 是本地未启动 Java 后端导致的临时错误；重建版按干净页面处理。
-2. **验证码**：原页因接口 404 显示破图；重建版生成 4 位可点击刷新的验证码（纯前端演示，不校验后端）。
+1. **顶部 404 错误提示未复刻**：原 1440 截图中的 `系统接口404异常` 是本地未启动 Java 后端导致的临时错误；重建版按干净页面处理。现已接入 Rust 认证接口，正常不再出现该提示。
+2. **验证码**：原页因接口 404 显示破图；重建版从 `/auth/code` 获取后端生成的 160×60 GIF 图形验证码（内存存储、5 分钟过期、校验后即失效），支持点击刷新。**注意**：`HEDE_CAPTCHA_DEBUG=true` 时接口会额外返回 `debugCode`，仅用于自动化测试，生产必须关闭。
 3. **社交登录图标**：原页 5 个图标使用原项目图标库；重建版用简化 SVG 近似，未复制原素材。
-4. **响应式断点**：原项目有 420/480/600/640/768/879/992/1024/1199/1200/1280/1536/1920 等断点；重建版只做了 640/400/820 三档，390px 手机宽度可用但非逐像素一致。
-5. **真实登录**：重建页只做前端校验与提示，不连接真实认证；原 Java 后端的登录/租户/验证码接口未迁移。
+4. **品牌图形**：原版为六边形 N 标（NexusERP 首字母）；重建版**已替换为六边形 H 标**（hede-ERP 自绘临时 Logo）。后续如设计正式品牌 Logo，只需替换 `index.html` 中 `.brand-mark` 的 SVG 路径与 `styles.css` 尺寸，不影响其它结构。
+5. **响应式断点**：原项目有 420/480/600/640/767/768/879/992/1024/1199/1200/1280/1536/1920 等断点；重建版只做了 820/640/400 三档，覆盖 1440/768/390 三档验收宽度，但非逐像素一致。
 6. **Canvas 网络背景**：重建版为自写节点连线动画，位置/亮度与原版接近但非逐像素一致；原抓取的 `noise-1440.png` 也表明该区域是动态噪声。
+7. **登录能力边界**：认证是 POC 级实现——验证码存单实例内存、无 Redis；JWT 为 HS256 无状态令牌，登出只清前端 token；无 RBAC 权限校验、无租户数据隔离、无刷新 token；演示账号 `admin / admin123` 来自原项目默认种子（`migrations/005_seed_auth_demo.sql`），生产必须替换。
 
-## 5. 审计建议入口
+## 5. 登录认证链路对照（原接口 ↔ Rust 后端）
 
-- 后端入口：`backend/apps/server/src/main.rs`
-- 金额计算移植：`backend/crates/domain/src/amounts.rs`（对照原 Java `SoCommercialAmounts`）
-- 真实业务链路：`backend/crates/infra/src/repositories/material.rs`、`sales_order.rs`
-- 全库 DDL 转换：`backend/tools/mysql_to_pg.py`、`backend/migrations/003_full_schema.sql`
-- 对接层：`backend/crates/api/src/integration.rs`、`backend/crates/api/src/legacy.rs`、`backend/apps/server/src/workers.rs`
-- POC 页面：`poc/login-app/index.html`、`styles.css`、`app.js`
-- 原页抓取证据：`poc/original-capture/README.md`、`capture.json`
-- REA 取证摘要：`poc/rea-source-summary.json`
+原前端调用位置：`nexus-erp/plus-ui/src/api/login.ts`、`src/views/login.vue`；Rust 实现位置：`backend/crates/api/src/auth.rs`、`routes.rs`。
+
+| 原前端接口 | 方法 | Rust 路由 | 当前状态 | 实测结果 |
+| --- | --- | --- | --- | --- |
+| `/auth/tenant/list` | GET | `GET /auth/tenant/list` | **已实现** | 200，查 `sys_tenant` 返回 `{tenantEnabled, voList:[{tenantId, companyName, domain}]}` |
+| `/auth/code` | GET | `GET /auth/code` | **已实现** | 200，返回 `{captchaEnabled, uuid, img}`，`img` 为 160×60 GIF 的 base64；uuid 5 分钟有效、校验一次即删 |
+| `/auth/login` | POST | `POST /auth/login` | **已实现** | 校验租户 + 验证码 + bcrypt 密码；成功返回 `{access_token, expire_in: 86400}`（HS256 JWT，密钥 `HEDE_JWT_SECRET`） |
+| `/auth/logout` | POST | `POST /auth/logout` | **已实现** | 200 `退出成功`（无状态，仅前端清 token） |
+| `/system/user/getInfo` | GET | `GET /system/user/getInfo`、`GET /getInfo` | **已实现** | 带 `Authorization: Bearer` 返回用户与角色；无 token 返回 `{code:401, msg:"未登录"}` |
+| `/auth/register`、`/auth/social/*`、短信/邮箱登录 | POST/GET | — | **未实现** | 原登录页社交图标仅为展示，无后端链路 |
+| 图形验证码开关/Redis 存储 | — | — | **未实现** | 当前验证码开关恒为 true，内存存储，仅单实例可用 |
+| 菜单/权限/动态路由 | GET | — | **未实现** | 登录后未做权限裁剪，前端 POC 也未跳转工作台 |
+
+错误路径实测（均为 HTTP 200 + RuoYi 风格 `code`）：
+
+| 场景 | 返回 |
+| --- | --- |
+| 验证码错误 | `{"code":500,"msg":"验证码错误"}` |
+| 密码错误 | `{"code":500,"msg":"密码错误"}` |
+| 未带 token 访问 getInfo | `{"code":401,"msg":"未登录"}` |
+| 登录成功 | `{"code":200,"msg":"操作成功","data":{"access_token":"…","expire_in":86400}}` |
+
+登录页（`poc/login-app/app.js`）对接行为：
+
+- 页面加载：`GET /auth/tenant/list` 动态填充租户下拉（失败时回退到静态默认项）；`GET /auth/code` 渲染验证码图片；点击验证码或刷新按钮重新获取。
+- 表单提交：`POST /auth/login`，携带 `{tenantId, username, password, code, uuid}`；成功后将 token 存入 `sessionStorage`，提示“登录成功，欢迎你，<昵称>”，再请求 `/system/user/getInfo`；失败按后端 `msg` 提示。
+- 记住我：勾选时只把 `tenantId`、`username`、`rememberMe` 写入 `localStorage`，**不存密码**；下次打开自动回填租户与用户名。
+
+## 6. 审计建议入口（推荐阅读顺序）
+
+| 顺序 | 入口 | 核心职责 | 对照原版模块 |
+| --- | --- | --- | --- |
+| 1 | `backend/crates/api/src/auth.rs` | 登录认证兼容接口：租户、验证码、登录、登出、用户信息 | `ruoyi-admin/.../AuthController.java`、`CaptchaController.java`、`PasswordAuthStrategy.java` |
+| 2 | `backend/crates/api/src/routes.rs` | 路由挂载、`AppState`（连接池 + 验证码存储）、CORS | 原 Spring Security 路由与拦截配置（未迁移） |
+| 3 | `backend/crates/api/src/legacy.rs` | 原 Vue 兼容层：物料、销售订单 CRUD 与状态流转，RuoYi 响应封装 | 原物料/销售订单 Controller |
+| 4 | `backend/crates/domain/src/amounts.rs` | 销售金额计算移植，`rust_decimal` 复现 HALF_UP，重点关注精度与舍入 | 原 Java `SoCommercialAmounts` |
+| 5 | `backend/crates/infra/src/repositories/material.rs`、`sales_order.rs` | 真实业务链路的 PostgreSQL 读写、乐观锁、行明细差量更新 | 原 MyBatis Mapper / Service |
+| 6 | `backend/migrations/001~005`、`backend/tools/mysql_to_pg.py` | 骨架表、真实业务表、636 张全库 DDL、对接表、认证演示种子 | 原 `script/sql/ry-vue.sql` |
+| 7 | `backend/crates/api/src/integration.rs`、`apps/server/src/workers.rs` | 对接层：Webhook、IoT、MQTT 桥、知识库、AI 对话、MCP、API Key | 原项目未等价迁移的集成能力（简化替代） |
+| 8 | `poc/login-app/index.html`、`styles.css`、`app.js` | 登录页重建与真实接口对接 | `plus-ui/src/views/login.vue` |
+| 9 | `poc/original-capture/README.md`、`capture.json` | 原页抓取证据：截图、设计令牌、断点、资源请求 | — |
+| 10 | `poc/rea-source-summary.json` | REA 源码清单取证摘要（仅 `historical-reference`） | 原仓库源码清单 |
+
+## 7. 后续补齐与验收清单
+
+### P0（联调可用前必须完成）
+
+- [ ] **验证码改为 Redis 存储并支持多实例**：当前 `CaptchaStore` 为进程内 `HashMap`，重启即失效、多副本不共享；需替换为 Redis，并加验证码开关配置。
+- [ ] **关闭调试验证码钩子**：生产环境移除或强制禁用 `HEDE_CAPTCHA_DEBUG`，确保 `/auth/code` 永不返回 `debugCode`。
+- [ ] **替换演示账号与 JWT 密钥**：删除/改密 `005_seed_auth_demo.sql` 的 `admin/admin123`；`HEDE_JWT_SECRET` 必须从密钥管理注入。
+- [ ] **前端接口基址配置化**：`app.js` 目前默认 `http://127.0.0.1:8080`（可由 `window.HEDE_API_BASE` 覆盖），生产需与部署域名/反向代理一致，并收紧 CORS（当前 `CorsLayer::permissive()`）。
+- [ ] **补全登录失败防护**：登录失败次数限制/锁定、验证码错误次数限制、密码错误统一提示策略（当前会区分“验证码错误”与“密码错误”）。
+
+### P1（复刻完整度与验收对齐）
+
+- [ ] **补齐 768px / 390px 原版逐元素量化对比**：当前原版 768/390 卡片/页脚数值为截图估算，需在原 Vue 页面用 DOM 测量脚本补齐精确坐标。
+- [ ] **补充原版生产构建体积**：在 `plus-ui` 执行 `npm run build:prod`，统计首屏 JS/CSS gzip 体积，与重建版 8,705 B gzip 做生产级对比。
+- [ ] **登录后跳转与权限骨架**：实现 `/getRouters` 或等价菜单接口 + 前端工作台占位页，让“登录成功”不止停留在提示。
+- [ ] **替换社交图标为项目自有素材**：当前 5 个社交图标为简化 SVG 近似，需确认是否保留以及是否接入真实 OAuth。
+- [ ] **替换临时 H 标为正式品牌 Logo**（如已设计）：仅需替换 `.brand-mark` SVG。
+
+### P2（体验与工程化）
+
+- [ ] **响应式断点补齐**：按原项目 640/768/1024 等关键断点逐档核对，输出断点差异表。
+- [ ] **Canvas 背景动效对齐**：对比原版节点数量、连线密度、运动速度，必要时录屏比对。
+- [ ] **接入真实登录的自动化回归**：把本次 CDP 端到端脚本（租户/验证码/登录/记住我/三档截图）固化为可重复执行的验收脚本，纳入 CI。
+- [ ] **文档拆分**：后续模块（工作台、销售订单、物料等）各自新增 `docs/COMPARISON-<module>.md`，本文只保留登录页与后端总索引。

@@ -31,7 +31,10 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "127.0.0.1:8080".to_string())
         .parse()?;
 
-    let app = hede_api::build_router(hede_api::AppState { pool });
+    let app = hede_api::build_router(hede_api::AppState {
+        pool,
+        captcha: Default::default(),
+    });
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     tracing::info!(%bind_addr, "hede-ERP listening");
 

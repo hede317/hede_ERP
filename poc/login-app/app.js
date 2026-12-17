@@ -1,6 +1,12 @@
 (function () {
   "use strict";
 
+  var API_BASE = window.HEDE_API_BASE || "http://127.0.0.1:8080";
+  var STORAGE_TENANT = "hede_tenantId";
+  var STORAGE_USERNAME = "hede_username";
+  var STORAGE_REMEMBER = "hede_rememberMe";
+
+  // ==================== 背景网络动画 ====================
   var canvas = document.getElementById("network-bg");
   var ctx = canvas.getContext("2d");
   var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -39,7 +45,6 @@
 
   function step() {
     ctx.clearRect(0, 0, width, height);
-
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i];
       n.x += n.vx;
@@ -49,7 +54,6 @@
       if (n.y < -20) n.y = height + 20;
       if (n.y > height + 20) n.y = -20;
     }
-
     for (var a = 0; a < nodes.length; a++) {
       for (var b = a + 1; b < nodes.length; b++) {
         var dx = nodes[a].x - nodes[b].x;
@@ -66,7 +70,6 @@
         }
       }
     }
-
     for (var k = 0; k < nodes.length; k++) {
       var node = nodes[k];
       ctx.beginPath();
@@ -100,15 +103,12 @@
   }
 
   window.addEventListener("resize", function () {
-    if (reducedMotion) {
-      startCanvas();
-    } else {
-      resize();
-    }
+    if (reducedMotion) startCanvas();
+    else resize();
   });
-
   startCanvas();
 
+  // ==================== Toast ====================
   var toast = document.getElementById("toast");
   var toastTimer = null;
 
@@ -121,27 +121,121 @@
     }, 2600);
   }
 
-  var captchaCode = document.getElementById("captcha-code");
+  // ==================== 元素 ====================
+  var form = document.getElementById("login-form");
+  var tenantSelect = document.getElementById("tenant");
+  var usernameInput = document.getElementById("username");
+  var password = document.getElementById("password");
+  var rememberInput = document.getElementById("remember");
+  var captchaInput = document.getElementById("captcha");
   var captchaBox = document.getElementById("captcha-box");
+  var captchaImg = document.getElementById("captcha-img");
+  var captchaCode = document.getElementById("captcha-code");
+  var togglePassword = document.getElementById("toggle-password");
+  var loginButton = form.querySelector(".login-btn");
+
+  var captchaUuid = "";
+  var captchaMode = "remote";
   var captchaAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-  function refreshCaptcha() {
+  function generateLocalCaptcha() {
     var next = "";
     for (var i = 0; i < 4; i++) {
       next += captchaAlphabet.charAt(Math.floor(Math.random() * captchaAlphabet.length));
     }
-    captchaCode.textContent = next;
+    return next;
+  }
+
+  function setLocalCaptcha() {
+    captchaMode = "local";
+    captchaUuid = "";
+    captchaImg.hidden = true;
+    captchaCode.hidden = false;
+    captchaCode.textContent = generateLocalCaptcha();
+  }
+
+  // ==================== 验证码 ====================
+  async function refreshCaptcha() {
+    captchaInput.value = "";
+    try {
+      var response = await fetch(API_BASE + "/auth/code", { method: "GET" });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      var body = await response.json();
+      var data = body && body.data ? body.data : {};
+      if (body.code === 200 && data.captchaEnabled !== false && data.img) {
+        captchaMode = "remote";
+        captchaUuid = data.uuid || "";
+        captchaImg.src = "data:image/gif;base64," + data.img;
+        captchaImg.hidden = false;
+        captchaCode.hidden = true;
+        window.__hedeCaptchaDebug = data.debugCode || "";
+        return;
+      }
+      setLocalCaptcha();
+    } catch (error) {
+      setLocalCaptcha();
+    }
   }
 
   captchaBox.addEventListener("click", function () {
-    refreshCaptcha();
-    document.getElementById("captcha").value = "";
-    document.getElementById("captcha").focus();
+    refreshCaptcha().then(function () {
+      captchaInput.focus();
+    });
   });
 
-  var password = document.getElementById("password");
-  var togglePassword = document.getElementById("toggle-password");
+  // ==================== 租户列表 ====================
+  async function loadTenants() {
+    try {
+      var response = await fetch(API_BASE + "/auth/tenant/list", { method: "GET" });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      var body = await response.json();
+      var data = body && body.data ? body.data : {};
+      var list = Array.isArray(data.voList) ? data.voList : [];
+      if (body.code === 200 && data.tenantEnabled !== false && list.length > 0) {
+        tenantSelect.innerHTML = "";
+        list.forEach(function (item) {
+          var option = document.createElement("option");
+          option.value = String(item.tenantId);
+          option.textContent = item.companyName
+            ? item.tenantId + " · " + item.companyName
+            : String(item.tenantId);
+          tenantSelect.appendChild(option);
+        });
+      }
+    } catch (error) {
+      // 后端不可用时保留 HTML 里的默认租户选项
+    }
+    applyRemembered();
+  }
 
+  // ==================== 记住我（只存租户与用户名，不存密码） ====================
+  function applyRemembered() {
+    var savedTenant = window.localStorage.getItem(STORAGE_TENANT);
+    var savedUsername = window.localStorage.getItem(STORAGE_USERNAME);
+    var savedRemember = window.localStorage.getItem(STORAGE_REMEMBER) === "true";
+    if (savedTenant) {
+      var hasOption = Array.prototype.some.call(tenantSelect.options, function (option) {
+        return option.value === savedTenant;
+      });
+      if (hasOption) tenantSelect.value = savedTenant;
+    }
+    if (savedUsername) usernameInput.value = savedUsername;
+    rememberInput.checked = savedRemember;
+  }
+
+  function persistRememberMe(tenantId, username) {
+    if (rememberInput.checked) {
+      window.localStorage.setItem(STORAGE_TENANT, tenantId);
+      window.localStorage.setItem(STORAGE_USERNAME, username);
+      window.localStorage.setItem(STORAGE_REMEMBER, "true");
+    } else {
+      window.localStorage.removeItem(STORAGE_TENANT);
+      window.localStorage.removeItem(STORAGE_USERNAME);
+      window.localStorage.removeItem(STORAGE_REMEMBER);
+    }
+  }
+
+  // ==================== 密码显隐 ====================
   togglePassword.addEventListener("click", function () {
     var reveal = password.type === "password";
     password.type = reveal ? "text" : "password";
@@ -149,14 +243,13 @@
     togglePassword.style.color = reveal ? "#e8eef7" : "";
   });
 
-  var form = document.getElementById("login-form");
-
-  form.addEventListener("submit", function (event) {
+  // ==================== 提交登录 ====================
+  form.addEventListener("submit", async function (event) {
     event.preventDefault();
-    var tenant = document.getElementById("tenant").value;
-    var username = document.getElementById("username").value.trim();
+    var tenant = tenantSelect.value;
+    var username = usernameInput.value.trim();
     var pwd = password.value;
-    var captcha = document.getElementById("captcha").value.trim();
+    var captcha = captchaInput.value.trim();
 
     if (!tenant) {
       showToast("请选择租户", "error");
@@ -164,7 +257,7 @@
     }
     if (!username) {
       showToast("请输入用户名 / 手机号", "error");
-      document.getElementById("username").focus();
+      usernameInput.focus();
       return;
     }
     if (!pwd) {
@@ -174,18 +267,73 @@
     }
     if (!captcha) {
       showToast("请输入验证码", "error");
-      document.getElementById("captcha").focus();
+      captchaInput.focus();
       return;
     }
-    if (captcha.toUpperCase() !== captchaCode.textContent.toUpperCase()) {
+    if (captchaMode === "local" && captcha.toUpperCase() !== captchaCode.textContent.toUpperCase()) {
       showToast("验证码不正确", "error");
-      refreshCaptcha();
-      document.getElementById("captcha").value = "";
-      document.getElementById("captcha").focus();
+      setLocalCaptcha();
+      captchaInput.value = "";
+      captchaInput.focus();
       return;
     }
 
-    showToast("校验通过：这是前端 POC，尚未连接真实登录后端", "success");
+    persistRememberMe(tenant, username);
+    loginButton.disabled = true;
+    loginButton.textContent = "登 录 中…";
+
+    try {
+      var response = await fetch(API_BASE + "/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenantId: tenant,
+          username: username,
+          password: pwd,
+          code: captcha,
+          uuid: captchaUuid,
+          clientId: "hede-erp-poc",
+          grantType: "password"
+        })
+      });
+      var body = await response.json().catch(function () {
+        return null;
+      });
+      if (!body || body.code !== 200) {
+        showToast((body && body.msg) || "登录失败", "error");
+        await refreshCaptcha();
+        return;
+      }
+      var token = body.data && body.data.access_token ? body.data.access_token : "";
+      if (token) {
+        try {
+          window.sessionStorage.setItem("hede_access_token", token);
+        } catch (error) {
+          // 忽略存储失败
+        }
+      }
+      var displayName = username;
+      if (token) {
+        try {
+          var infoResponse = await fetch(API_BASE + "/system/user/getInfo", {
+            headers: { Authorization: "Bearer " + token }
+          });
+          var infoBody = await infoResponse.json();
+          if (infoBody.code === 200 && infoBody.data && infoBody.data.user) {
+            displayName = infoBody.data.user.nickName || infoBody.data.user.userName || username;
+          }
+        } catch (error) {
+          // 用户信息失败不影响登录成功提示
+        }
+      }
+      showToast("登录成功，欢迎你，" + displayName, "success");
+    } catch (error) {
+      showToast("无法连接认证服务，请确认 hede-ERP 后端已启动", "error");
+      await refreshCaptcha();
+    } finally {
+      loginButton.disabled = false;
+      loginButton.textContent = "登 录";
+    }
   });
 
   document.querySelectorAll(".social-btn").forEach(function (button) {
@@ -193,4 +341,8 @@
       showToast("POC 未接入该登录方式", "error");
     });
   });
+
+  // ==================== 初始化 ====================
+  refreshCaptcha();
+  loadTenants();
 })();

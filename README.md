@@ -14,14 +14,15 @@ hede-ERP/
 │   ├── crates/infra             # PostgreSQL 仓库、迁移、对接数据访问
 │   ├── crates/api               # /api/v1/erp、/api/v1/integration、/erp 兼容层、OpenAPI
 │   ├── apps/server              # 服务入口、Webhook worker、MQTT worker
-│   ├── migrations/              # 001~004：骨架、真实业务表、全库 636 表、对接表
+│   ├── migrations/              # 001~005：骨架、真实业务表、全库 636 表、对接表、认证演示种子
 │   └── tools/mysql_to_pg.py     # MySQL DDL -> PostgreSQL DDL 转换脚本
 ├── poc/
-│   ├── login-app/               # hede-ERP 登录页静态重建（HTML/CSS/JS，无外部依赖）
+│   ├── login-app/               # hede-ERP 登录页静态重建（HTML/CSS/JS，已接 Rust 认证接口）
 │   ├── original-capture/        # Craft Anything 对原 Vue 登录页的抓取证据（截图/设计令牌）
-│   ├── rebuilt-screenshot-1440.png
+│   ├── rebuilt-screenshot-1440/768/390.png
+│   ├── e2e-login-success.png    # 端到端登录成功截图
 │   └── rea-source-summary.json  # REA import-reference-source 取证摘要
-├── docs/COMPARISON.md           # 原版 vs 重建对比、POC 过程与限制
+├── docs/COMPARISON.md           # 登录页 POC 对比与复刻验收报告（含认证接口对照、P0/P1/P2 清单）
 ├── LICENSE / NOTICE             # 原项目 MIT 许可与声明
 └── README.md
 ```
@@ -45,6 +46,7 @@ hede-ERP/
 
 | 能力 | 接口 |
 | --- | --- |
+| 登录认证 | `GET /auth/tenant/list`、`GET /auth/code`、`POST /auth/login`、`POST /auth/logout`、`GET /system/user/getInfo`（RuoYi 风格，JWT HS256，演示账号 `admin/admin123`） |
 | OpenAPI | `GET /openapi.json`（23 条路径） |
 | 原 Vue 兼容 | `/erp/bd/material/*`、`/erp/so/orderheader/*`（RuoYi `code/msg/rows/total` 风格） |
 | Webhook | `GET/POST /api/v1/integration/webhooks`、`GET /webhooks/deliveries`（后台 worker 每 3 秒投递） |
@@ -59,8 +61,10 @@ hede-ERP/
 
 ### 4. 登录页 POC（hede-ERP 品牌）
 
-- `poc/login-app/` 为无依赖静态页（`index.html` 8,093B + `styles.css` 11,200B + `app.js` 5,739B），支持三档响应式、Canvas 网络背景、租户/用户名/密码/验证码/记住我、表单校验、验证码刷新、密码显隐。
-- 过程与对比见 [docs/COMPARISON.md](docs/COMPARISON.md)。
+- `poc/login-app/` 为无依赖静态页（`index.html` 8,152B + `styles.css` 11,946B + `app.js` 11,508B，合并 gzip 8,705B），支持 1440/768/390 三档响应式、Canvas 网络背景、租户/用户名/密码/验证码/记住我、验证码刷新、密码显隐。
+- 已接入 Rust 认证接口：页面加载拉取 `/auth/tenant/list` 与 `/auth/code`（后端生成 GIF 图形验证码），提交调用 `/auth/login`，成功存 token 并拉取 `/system/user/getInfo`；“记住我”只保存租户与用户名，不存密码。
+- 品牌图形为自绘六边形 **H 标**（临时 Logo），品牌名 `hede-ERP`。
+- 过程、三档对比、接口对照表与 P0/P1/P2 验收清单见 [docs/COMPARISON.md](docs/COMPARISON.md)。
 
 ## 运行方式
 
@@ -80,17 +84,22 @@ curl http://127.0.0.1:8080/health
 ### 登录页 POC
 
 ```bash
+# 先启动后端（见上），再启动登录页静态服务
 cd poc/login-app
 node build.mjs
 python3 -m http.server 8099 --dir dist
 # 打开 http://127.0.0.1:8099/
+# 登录页默认请求 http://127.0.0.1:8080，可用 window.HEDE_API_BASE 覆盖
+# 演示账号：租户 000000 / admin / admin123（来自 migrations/005_seed_auth_demo.sql）
 ```
+
+> 仅自动化测试时可在后端设置 `HEDE_CAPTCHA_DEBUG=true` 让 `/auth/code` 返回 `debugCode`，生产必须关闭。
 
 ## 已知缺口（请审计重点看）
 
 1. **不是全量业务复刻**：636 张表只有结构；MES / IoT / AI / Flow / 报表 / Station / IM / 支付等模块业务逻辑未迁移。
 2. **数据未迁移**：原库 INSERT 业务数据未导入；仅结构与少量演示数据。
 3. **前端未全量迁移**：原 Vue 1456 个 TS/Vue 文件未复制；仅对已实现的物料/订单接口做了 `/erp/*` 兼容。
-4. **安全未收口**：无真实登录/权限/租户隔离；API Key 默认为空即不鉴权；CORS 为 permissive；Webhook 目标地址未做 SSRF 白名单；MCP `tools/call` 可回调已注册 endpoint，生产需管理员权限与白名单。
+4. **安全未收口**：登录认证已实现兼容接口（JWT HS256 + 内存验证码 + bcrypt 校验），但仍是 POC 级：无 RBAC 权限校验与租户数据隔离、验证码未存 Redis、演示账号 `admin/admin123` 未替换、无登录失败锁定；API Key 默认为空即不鉴权；CORS 为 permissive；Webhook 目标地址未做 SSRF 白名单；MCP `tools/call` 可回调已注册 endpoint，生产需管理员权限与白名单。
 5. **外部依赖未等价**：Flowable、LangChain4j、RocketMQ、MinIO、JimuReport、内置 MQTT Broker 均未迁移；当前对接层是简化替代。
 6. **许可与归属**：原项目 MIT；本仓库保留原 `LICENSE` / `NOTICE`；`hede-ERP` 为复刻 POC 名称，与原作者无关。

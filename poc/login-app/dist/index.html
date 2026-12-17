@@ -16,7 +16,7 @@
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 44 44" width="44" height="44" fill="none">
           <path d="M22 3 39 12.5v19L22 41 5 31.5v-19L22 3Z" stroke="url(#brandGrad)" stroke-width="1.6"/>
-          <path d="M14.5 29V15l15 14V15" stroke="#dbeafe" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M15 14v16M29 14v16M15 22h14" stroke="#dbeafe" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
           <defs>
             <linearGradient id="brandGrad" x1="5" y1="3" x2="39" y2="41" gradientUnits="userSpaceOnUse">
               <stop stop-color="#60a5fa"/><stop offset="1" stop-color="#22d3ee"/>
@@ -75,7 +75,7 @@
             <input id="captcha" name="captcha" type="text" placeholder="验证码" maxlength="4" autocomplete="off">
           </label>
           <button type="button" id="captcha-box" class="captcha-box" aria-label="刷新验证码" title="点击刷新验证码">
-            <span id="captcha-code">A7K9</span>
+            <img id="captcha-img" class="captcha-img" alt="验证码" hidden><span id="captcha-code">A7K9</span>
           </button>
         </div>
 

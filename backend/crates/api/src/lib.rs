@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod erp;
 pub mod error;
 pub mod integration;

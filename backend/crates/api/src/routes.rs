@@ -8,11 +8,13 @@ use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::error::ApiResult;
-use crate::{erp, integration, legacy, openapi};
+use crate::auth::CaptchaStore;
+use crate::{auth, erp, integration, legacy, openapi};
 
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
+    pub captcha: CaptchaStore,
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -20,6 +22,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/openapi.json", get(openapi::openapi))
         .route("/api/v1/modules", get(list_modules))
+        .nest("/auth", auth::router())
+        .route("/system/user/getInfo", get(auth::get_info))
+        .route("/getInfo", get(auth::get_info))
         .nest("/api/v1/erp", erp::router())
         .nest("/api/v1/integration", integration::router())
         .nest("/erp", legacy::router())

@@ -5,7 +5,7 @@ pub async fn openapi() -> Json<Value> {
     Json(json!({
         "openapi": "3.0.3",
         "info": {
-            "title": "hede-ERP Rust API",
+            "title": "hede_ERP Rust API",
             "version": "0.1.0",
             "description": "Rust + PostgreSQL 迁移版接口。业务接口在 /api/v1/erp，原 Vue 兼容接口在 /erp，对接层在 /api/v1/integration。"
         },

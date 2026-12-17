@@ -655,16 +655,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "hede-api"
+name = "hede_ERP_api"
 version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
  "bcrypt",
  "chrono",
- "hede-common",
- "hede-domain",
- "hede-infra",
+ "hede_ERP_common",
+ "hede_ERP_domain",
+ "hede_ERP_infra",
  "image",
  "jsonwebtoken",
  "reqwest",
@@ -677,7 +677,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "hede-common"
+name = "hede_ERP_common"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -686,7 +686,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "hede-domain"
+name = "hede_ERP_domain"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -697,13 +697,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "hede-infra"
+name = "hede_ERP_infra"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "hede-common",
- "hede-domain",
+ "hede_ERP_common",
+ "hede_ERP_domain",
  "rust_decimal",
  "serde",
  "serde_json",
@@ -712,14 +712,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "hede-server"
+name = "hede_ERP_server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "dotenvy",
- "hede-api",
- "hede-infra",
+ "hede_ERP_api",
+ "hede_ERP_infra",
  "reqwest",
  "rumqttc",
  "rust_decimal",

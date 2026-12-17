@@ -1,0 +1,225 @@
+//! 六语言国际化底座：zh-CN / en-US / pt-BR / fr-FR / ur-PK（RTL）/ bn-BD。
+//! 后端消息目录用静态表实现（编译期检查，零运行时依赖），
+//! 领域数据（菜单、会计科目、状态标签等）的翻译存于 `sys_i18n_entry` 表。
+
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Locale {
+    Zh,
+    En,
+    Pt,
+    Fr,
+    Ur,
+    Bn,
+}
+
+impl Locale {
+    pub const ALL: [Locale; 6] = [
+        Locale::Zh,
+        Locale::En,
+        Locale::Pt,
+        Locale::Fr,
+        Locale::Ur,
+        Locale::Bn,
+    ];
+
+    /// BCP-47 标签（同时用作 `sys_i18n_entry.locale` 的主键值）。
+    pub fn code(self) -> &'static str {
+        match self {
+            Locale::Zh => "zh-CN",
+            Locale::En => "en-US",
+            Locale::Pt => "pt-BR",
+            Locale::Fr => "fr-FR",
+            Locale::Ur => "ur-PK",
+            Locale::Bn => "bn-BD",
+        }
+    }
+
+    /// 短代码（URL 参数 `lang=zh|en|pt|fr|ur|bn`）。
+    pub fn short(self) -> &'static str {
+        match self {
+            Locale::Zh => "zh",
+            Locale::En => "en",
+            Locale::Pt => "pt",
+            Locale::Fr => "fr",
+            Locale::Ur => "ur",
+            Locale::Bn => "bn",
+        }
+    }
+
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Locale::Zh => "简体中文",
+            Locale::En => "English",
+            Locale::Pt => "Português",
+            Locale::Fr => "Français",
+            Locale::Ur => "اردو",
+            Locale::Bn => "বাংলা",
+        }
+    }
+
+    pub fn english_name(self) -> &'static str {
+        match self {
+            Locale::Zh => "Chinese (Simplified)",
+            Locale::En => "English",
+            Locale::Pt => "Portuguese (Brazil)",
+            Locale::Fr => "French",
+            Locale::Ur => "Urdu",
+            Locale::Bn => "Bengali",
+        }
+    }
+
+    /// 乌尔都语为从右到左书写。
+    pub fn is_rtl(self) -> bool {
+        matches!(self, Locale::Ur)
+    }
+
+    pub fn from_code(raw: &str) -> Option<Locale> {
+        let value = raw.trim().to_ascii_lowercase();
+        if value.is_empty() {
+            return None;
+        }
+        let head = value
+            .split(|c| c == ',' || c == '-' || c == '_' || c == ';')
+            .next()
+            .unwrap_or("");
+        match head {
+            "zh" => Some(Locale::Zh),
+            "en" => Some(Locale::En),
+            "pt" => Some(Locale::Pt),
+            "fr" => Some(Locale::Fr),
+            "ur" => Some(Locale::Ur),
+            "bn" => Some(Locale::Bn),
+            _ => None,
+        }
+    }
+
+    /// 解析顺序：`?lang=` 参数 > `X-Locale` 请求头 > `Accept-Language` > 默认中文。
+    pub fn resolve(query_lang: Option<&str>, header_locale: Option<&str>, accept: Option<&str>) -> Locale {
+        if let Some(found) = query_lang.and_then(Locale::from_code) {
+            return found;
+        }
+        if let Some(found) = header_locale.and_then(Locale::from_code) {
+            return found;
+        }
+        if let Some(accept) = accept {
+            // Accept-Language: pt-BR,pt;q=0.9,en;q=0.8 —— 按 q 值降序尝试
+            let mut candidates: Vec<(f32, &str)> = accept
+                .split(',')
+                .filter_map(|part| {
+                    let mut segs = part.trim().split(';');
+                    let tag = segs.next()?.trim();
+                    let q = segs
+                        .find_map(|s| s.trim().strip_prefix("q=").and_then(|v| v.parse::<f32>().ok()))
+                        .unwrap_or(1.0);
+                    Some((q, tag))
+                })
+                .collect();
+            candidates.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            for (_, tag) in candidates {
+                if let Some(found) = Locale::from_code(tag) {
+                    return found;
+                }
+            }
+        }
+        Locale::Zh
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct LocaleInfo {
+    pub code: &'static str,
+    pub short: &'static str,
+    pub native: &'static str,
+    pub english: &'static str,
+    pub rtl: bool,
+}
+
+pub fn locales() -> Vec<LocaleInfo> {
+    Locale::ALL
+        .iter()
+        .map(|locale| LocaleInfo {
+            code: locale.code(),
+            short: locale.short(),
+            native: locale.native_name(),
+            english: locale.english_name(),
+            rtl: locale.is_rtl(),
+        })
+        .collect()
+}
+
+/// 取消息目录中某个 key 在指定语言下的文案；缺失时返回 key 本身。
+pub fn t(locale: Locale, key: &str) -> &'static str {
+    match lookup(key) {
+        Some(texts) => texts[locale as usize],
+        None => {
+            // 仅用于错误兜底，避免 panic；返回静态占位
+            match key {
+                _ => "i18n:missing-key",
+            }
+        }
+    }
+}
+
+fn pick(locale: Locale, texts: [&'static str; 6]) -> &'static str {
+    texts[locale as usize]
+}
+
+fn lookup(key: &str) -> Option<[&'static str; 6]> {
+    // 顺序：[zh-CN, en-US, pt-BR, fr-FR, ur-PK, bn-BD]
+    let texts = match key {
+        "ok" => ["操作成功", "Success", "Operação concluída", "Opération réussie", "آپریشن کامیاب رہا", "অপারেশন সফল হয়েছে"],
+        "query.ok" => ["查询成功", "Query succeeded", "Consulta realizada", "Requête réussie", "استفسار کامیاب", "অনুসন্ধান সফল"],
+        "auth.unauthorized" => ["未登录", "Not logged in", "Não autenticado", "Non connecté", "لاگ ان نہیں ہیں", "লগইন করা হয়নি"],
+        "auth.expired" => ["登录状态已失效", "Session expired", "Sessão expirada", "Session expirée", "سیشن کی مدت ختم ہو گئی", "সেশনের মেয়াদ শেষ হয়েছে"],
+        "auth.logout_ok" => ["退出成功", "Logged out", "Sessão terminada", "Déconnexion réussie", "کامیابی سے لاگ آؤٹ ہو گئے", "সফলভাবে লগআউট হয়েছে"],
+        "auth.tenant_required" => ["租户编号不能为空", "Tenant ID is required", "O ID do inquilino é obrigatório", "L'identifiant du locataire est requis", "کرایہ دار کا نمبر لازمی ہے", "টেন্যান্ট আইডি আবশ্যক"],
+        "auth.username_required" => ["用户名不能为空", "Username is required", "O nome de usuário é obrigatório", "Le nom d'utilisateur est requis", "صارف نام لازمی ہے", "ব্যবহারকারীর নাম আবশ্যক"],
+        "auth.password_required" => ["密码不能为空", "Password is required", "A senha é obrigatória", "Le mot de passe est requis", "پاس ورڈ لازمی ہے", "পাসওয়ার্ড আবশ্যক"],
+        "auth.captcha_required" => ["验证码不能为空", "Captcha is required", "O código de verificação é obrigatório", "Le code de vérification est requis", "کیپچا لازمی ہے", "ক্যাপচা আবশ্যক"],
+        "auth.captcha_unavailable" => ["验证码服务暂不可用", "Captcha service unavailable", "Serviço de captcha indisponível", "Service de captcha indisponible", "کیپچا سروس فی الحال دستیاب نہیں", "ক্যাপচা পরিষেবা সাময়িকভাবে অনুপলব্ধ"],
+        "auth.captcha_invalid" => ["验证码已失效", "Captcha has expired", "Captcha expirado", "Captcha expiré", "کیپچا کی مدت ختم ہو گئی", "ক্যাপচার মেয়াদ শেষ হয়েছে"],
+        "auth.captcha_expired" => ["验证码已过期", "Captcha expired", "Captcha expirado", "Captcha expiré", "کیپچا میعاد سے باہر", "ক্যাপচার মেয়াদ শেষ"],
+        "auth.captcha_wrong" => ["验证码错误", "Incorrect captcha", "Captcha incorreto", "Code de vérification incorrect", "کیپچا غلط ہے", "ক্যাপচা ভুল"],
+        "auth.captcha_render" => ["验证码生成失败", "Failed to generate captcha", "Falha ao gerar o captcha", "Échec de la génération du captcha", "کیپچا بنانے میں ناکامی", "ক্যাপচা তৈরি ব্যর্থ"],
+        "auth.user_query_failed" => ["用户查询失败", "Failed to query user", "Falha ao consultar usuário", "Échec de la recherche de l'utilisateur", "صارف کی تلاش ناکام", "ব্যবহারকারী অনুসন্ধান ব্যর্থ"],
+        "auth.user_not_found" => ["用户不存在", "User not found", "Usuário não encontrado", "Utilisateur introuvable", "صارف موجود نہیں", "ব্যবহারকারী পাওয়া যায়নি"],
+        "auth.user_disabled" => ["用户已被停用", "User is disabled", "Usuário desativado", "Utilisateur désactivé", "صارف غیر فعال کر دیا گیا ہے", "ব্যবহারকারী নিষ্ক্রিয় করা হয়েছে"],
+        "auth.password_wrong" => ["密码错误", "Incorrect password", "Senha incorreta", "Mot de passe incorrect", "پاس ورڈ غلط ہے", "পাসওয়ার্ড ভুল"],
+        "auth.token_failed" => ["令牌签发失败", "Failed to issue token", "Falha ao emitir token", "Échec de l'émission du jeton", "ٹوکن جاری کرنے میں ناکامی", "টোকেন ইস্যু ব্যর্থ"],
+        "fin.account_not_found" => ["会计科目不存在", "Account not found", "Conta contábil não encontrada", "Compte comptable introuvable", "اکاؤنٹ موجود نہیں", "হিসাব পাওয়া যায়নি"],
+        "fin.account_code_dup" => ["科目编码已存在", "Account code already exists", "Código de conta já existe", "Code de compte déjà utilisé", "اکاؤنٹ کوڈ پہلے سے موجود ہے", "অ্যাকাউন্ট কোড ইতিমধ্যে বিদ্যমান"],
+        "fin.account_has_children" => ["该科目存在下级科目，不能删除", "Account has child accounts and cannot be deleted", "A conta possui subcontas e não pode ser excluída", "Le compte a des sous-comptes et ne peut pas être supprimé", "اس اکاؤنٹ کے ذیلی اکاؤنٹس ہیں، حذف نہیں ہو سکتا", "এই হিসাবে উপ-হিসাব রয়েছে, মুছে ফেলা যাবে না"],
+        "fin.account_used" => ["该科目已有凭证分录，不能删除", "Account is used by vouchers and cannot be deleted", "A conta é usada por comprovantes e não pode ser excluída", "Le compte est utilisé par des pièces et ne peut pas être supprimé", "یہ اکاؤنٹ واؤچرز میں استعمال ہو چکا ہے، حذف نہیں ہو سکتا", "এই হিসাব ভাউচারে ব্যবহৃত হয়েছে, মুছে ফেলা যাবে না"],
+        "fin.voucher_not_found" => ["记账凭证不存在", "Voucher not found", "Comprovante contábil não encontrado", "Pièce comptable introuvable", "واؤچر موجود نہیں", "ভাউচার পাওয়া যায়নি"],
+        "fin.voucher_empty" => ["凭证至少需要两条分录", "A voucher requires at least two lines", "O comprovante requer pelo menos duas linhas", "Une pièce comptable nécessite au moins deux lignes", "واؤچر میں کم از کم دو اندراج درکار ہیں", "ভাউচারে কমপক্ষে দুটি এন্ট্রি প্রয়োজন"],
+        "fin.voucher_unbalanced" => ["借贷不平衡，借方合计必须等于贷方合计", "Debits and credits are not balanced", "Débitos e créditos não estão equilibrados", "Les débits et crédits ne sont pas équilibrés", "ڈیبٹ اور کریڈٹ برابر نہیں ہیں", "ডেবিট ও ক্রেডিট সমান নয়"],
+        "fin.voucher_zero" => ["凭证金额不能为零", "Voucher amount must not be zero", "O valor do comprovante não pode ser zero", "Le montant de la pièce ne peut pas être nul", "واؤچر کی رقم صفر نہیں ہو سکتی", "ভাউচারের পরিমাণ শূন্য হতে পারে না"],
+        "fin.voucher_posted_locked" => ["已过账凭证不可修改或删除", "Posted vouchers cannot be modified or deleted", "Comprovantes lançados não podem ser alterados nem excluídos", "Les pièces comptabilisées ne peuvent être modifiées ni supprimées", "پوسٹ شدہ واؤچر تبدیل یا حذف نہیں کیے جا سکتے", "পোস্ট করা ভাউচার পরিবর্তন বা মুছে ফেলা যাবে না"],
+        "fin.voucher_posted" => ["凭证过账成功", "Voucher posted", "Comprovante lançado com sucesso", "Pièce comptabilisée", "واؤچر کامیابی سے پوسٹ ہو گیا", "ভাউচার পোস্ট হয়েছে"],
+        "fin.voucher_already_posted" => ["凭证已过账", "Voucher is already posted", "Comprovante já lançado", "Pièce déjà comptabilisée", "واؤچر پہلے ہی پوسٹ ہو چکا ہے", "ভাউচার ইতিমধ্যে পোস্ট করা হয়েছে"],
+        "fin.voucher_not_posted" => ["凭证尚未过账", "Voucher is not posted", "Comprovante não lançado", "Pièce non comptabilisée", "واؤچر ابھی پوسٹ نہیں ہوا", "ভাউচার এখনও পোস্ট করা হয়নি"],
+        "fin.voucher_unposted" => ["凭证已反过账", "Voucher posting reversed", "Lançamento estornado", "Comptabilisation annulée", "واؤچر کی پوسٹنگ واپس کر دی گئی", "ভাউচার পোস্টিং বাতিল হয়েছে"],
+        "fin.line_account_required" => ["凭证分录必须选择会计科目", "Each voucher line must select an account", "Cada linha deve selecionar uma conta", "Chaque ligne doit sélectionner un compte", "ہر اندراج کے لیے اکاؤنٹ منتخب کرنا لازمی ہے", "প্রতিটি এন্ট্রিতে একটি হিসাব নির্বাচন করতে হবে"],
+        "fin.line_amount_invalid" => ["每条分录的借方或贷方只能填写一个正数金额", "Each line must have exactly one positive debit or credit amount", "Cada linha deve ter exatamente um valor positivo em débito ou crédito", "Chaque ligne doit avoir un seul montant positif au débit ou au crédit", "ہر اندراج میں صرف ایک مثبت ڈیبٹ یا کریڈٹ رقم ہونی چاہیے", "প্রতিটি এন্ট্রিতে শুধুমাত্র একটি ধনাত্মক ডেবিট বা ক্রেডিট পরিমাণ থাকতে হবে"],
+        "fin.period_not_found" => ["未找到对应会计期间", "Accounting period not found", "Período contábil não encontrado", "Période comptable introuvable", "اکاؤنٹنگ مدت نہیں ملی", "হিসাবকাল পাওয়া যায়নি"],
+        "fin.period_closed" => ["会计期间已关账，不能记账", "Accounting period is closed", "Período contábil encerrado", "Période comptable clôturée", "اکاؤنٹنگ مدت بند ہے", "হিসাবকাল বন্ধ করা আছে"],
+        "fin.amount_invalid" => ["金额必须大于 0", "Amount must be greater than 0", "O valor deve ser maior que zero", "Le montant doit être supérieur à 0", "رقم صفر سے زیادہ ہونی چاہیے", "পরিমাণ শূন্যের বেশি হতে হবে"],
+        "fin.receipt_not_found" => ["收款单不存在", "Receipt not found", "Recibo não encontrado", "Reçu introuvable", "رسید موجود نہیں", "রসিদ পাওয়া যায়নি"],
+        "fin.client_required" => ["请选择客户", "Please select a customer", "Selecione um cliente", "Veuillez sélectionner un client", "براہ کرم گاہک منتخب کریں", "অনুগ্রহ করে একজন গ্রাহক নির্বাচন করুন"],
+        "fin.client_not_found" => ["客户不存在", "Customer not found", "Cliente não encontrado", "Client introuvable", "گاہک موجود نہیں", "গ্রাহক পাওয়া যায়নি"],
+        "fin.posting_account_missing" => ["缺少过账所需的基础科目（1002/1122/2202），请先维护会计科目", "Posting accounts (1002/1122/2202) are missing; please set up the chart of accounts first", "Faltam contas contábeis obrigatórias (1002/1122/2202)", "Les comptes de contrepartie (1002/1122/2202) sont manquants", "پوسٹنگ کے لیے بنیادی اکاؤنٹس (1002/1122/2202) غائب ہیں", "পোস্টিংয়ের জন্য প্রয়োজনীয় হিসাব (1002/1122/2202) অনুপস্থিত"],
+        "gen.table_not_found" => ["数据表不存在", "Table not found", "Tabela não encontrada", "Table introuvable", "ٹیبل موجود نہیں", "টেবিল পাওয়া যায়নি"],
+        "gen.record_not_found" => ["记录不存在", "Record not found", "Registro não encontrado", "Enregistrement introuvable", "ریکارڈ موجود نہیں", "রেকর্ড পাওয়া যায়নি"],
+        "gen.column_invalid" => ["字段不存在或不允许写入", "Field does not exist or is not writable", "Campo inexistente ou não gravável", "Champ inexistant ou non modifiable", "فیلڈ موجود نہیں یا قابل تحریر نہیں", "ফিল্ড নেই বা লেখার যোগ্য নয়"],
+        "gen.no_primary_key" => ["该表没有单列主键，无法按主键操作", "Table has no single-column primary key", "A tabela não possui chave primária de coluna única", "La table n'a pas de clé primaire à colonne unique", "ٹیبل میں واحد کالم کی پرائمری کی نہیں ہے", "টেবিলে একক-কলাম প্রাইমারি কী নেই"],
+        "gen.create_failed" => ["新增失败", "Create failed", "Falha ao criar", "Échec de la création", "تخلیق ناکام", "তৈরি ব্যর্থ"],
+        "gen.update_failed" => ["修改失败", "Update failed", "Falha ao atualizar", "Échec de la mise à jour", "ترمیم ناکام", "আপডেট ব্যর্থ"],
+        "gen.delete_failed" => ["删除失败", "Delete failed", "Falha ao excluir", "Échec de la suppression", "حذف ناکام", "মুছে ফেলা ব্যর্থ"],
+        "gen.write_empty" => ["没有可写入的字段", "No writable fields provided", "Nenhum campo gravável informado", "Aucun champ modifiable fourni", "کوئی قابل تحریر فیلڈ نہیں", "কোনো লেখার যোগ্য ফিল্ড নেই"],
+        _ => return None,
+    };
+    let _ = pick;
+    Some(texts)
+}

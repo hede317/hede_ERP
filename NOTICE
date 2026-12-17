@@ -16,3 +16,14 @@ purport to relicense third-party code or assert an unverified complete SBOM.
 Nexus-App is a separate repository with its own dependencies and notices.
 Before a competition/public release, the maintainer must review the bundled
 licenses and the exact upstream attribution in the final artifacts.
+
+hede_ERP naming and attribution
+-------------------------------
+This repository is an independent Rust + PostgreSQL replica named hede_ERP.
+All product, module, crate, binary, database, environment variable and
+frontend identifiers owned by this replica use the hede_ERP prefix (for
+example hede_ERP_server, hede_ERP_common, database/role hede_ERP, HEDE_ERP_*).
+Upstream names (NexusERP, RuoYi-Vue-Plus, ry-vue / ry-erp) are retained only
+in this NOTICE, LICENSE, historical capture evidence and provenance notes such
+as the "source: ry-vue.sql" comments in generated SQL; they identify the
+upstream project and do not name any replica-owned component.

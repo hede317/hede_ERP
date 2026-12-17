@@ -1,12 +1,12 @@
 [package]
-name = "hede-server"
+name = "hede_ERP_server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-hede-api = { path = "../../crates/api" }
-hede-infra = { path = "../../crates/infra" }
+hede_ERP_api = { path = "../../crates/api" }
+hede_ERP_infra = { path = "../../crates/infra" }
 axum.workspace = true
 tokio.workspace = true
 tracing.workspace = true

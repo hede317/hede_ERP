@@ -1,13 +1,13 @@
 [package]
-name = "hede-api"
+name = "hede_ERP_api"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-hede-common = { path = "../common" }
-hede-domain = { path = "../domain" }
-hede-infra = { path = "../infra" }
+hede_ERP_common = { path = "../common" }
+hede_ERP_domain = { path = "../domain" }
+hede_ERP_infra = { path = "../infra" }
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true

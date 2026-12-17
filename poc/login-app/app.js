@@ -1,10 +1,20 @@
 (function () {
   "use strict";
 
-  var API_BASE = window.HEDE_API_BASE || "http://127.0.0.1:8080";
-  var STORAGE_TENANT = "hede_tenantId";
-  var STORAGE_USERNAME = "hede_username";
-  var STORAGE_REMEMBER = "hede_rememberMe";
+  var erp = window.hede_ERP || {};
+  var i18n = erp.i18n;
+  var t = function (key, vars) { return i18n.t(key, vars); };
+
+  var API_BASE = window.HEDE_ERP_API_BASE || "http://127.0.0.1:8082";
+  var STORAGE_TOKEN = "hede_ERP_access_token";
+  var STORAGE_TENANT = "hede_ERP_tenantId";
+  var STORAGE_USERNAME = "hede_ERP_username";
+  var STORAGE_REMEMBER = "hede_ERP_rememberMe";
+
+  function apiUrl(path) {
+    var sep = path.indexOf("?") >= 0 ? "&" : "?";
+    return API_BASE + path + sep + "lang=" + encodeURIComponent(i18n.current());
+  }
 
   // ==================== 背景网络动画 ====================
   var canvas = document.getElementById("network-bg");
@@ -133,10 +143,48 @@
   var captchaCode = document.getElementById("captcha-code");
   var togglePassword = document.getElementById("toggle-password");
   var loginButton = form.querySelector(".login-btn");
+  var langSelect = document.getElementById("lang-select");
 
   var captchaUuid = "";
   var captchaMode = "remote";
   var captchaAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  var loggingIn = false;
+
+  // ==================== 国际化静态文案 ====================
+  function populateLocales() {
+    if (!langSelect) return;
+    langSelect.textContent = "";
+    i18n.localeList().forEach(function (item) {
+      var option = document.createElement("option");
+      option.value = item.code;
+      option.textContent = item.native;
+      langSelect.appendChild(option);
+    });
+    langSelect.value = i18n.current();
+  }
+
+  function applyI18n() {
+    i18n.applyDocument();
+    document.title = t("appSubtitle");
+    Array.prototype.forEach.call(document.querySelectorAll("[data-i18n]"), function (el) {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-i18n-placeholder]"), function (el) {
+      el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-i18n-aria-label]"), function (el) {
+      el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria-label")));
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-i18n-title]"), function (el) {
+      el.setAttribute("title", t(el.getAttribute("data-i18n-title")));
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-i18n-alt]"), function (el) {
+      el.setAttribute("alt", t(el.getAttribute("data-i18n-alt")));
+    });
+    if (!loggingIn) loginButton.textContent = t("loginBtn");
+    togglePassword.setAttribute("aria-label", password.type === "password" ? t("showPassword") : t("hidePassword"));
+    if (langSelect) langSelect.value = i18n.current();
+  }
 
   function generateLocalCaptcha() {
     var next = "";
@@ -158,7 +206,7 @@
   async function refreshCaptcha() {
     captchaInput.value = "";
     try {
-      var response = await fetch(API_BASE + "/auth/code", { method: "GET" });
+      var response = await fetch(apiUrl("/auth/code"), { method: "GET" });
       if (!response.ok) throw new Error("HTTP " + response.status);
       var body = await response.json();
       var data = body && body.data ? body.data : {};
@@ -168,7 +216,7 @@
         captchaImg.src = "data:image/gif;base64," + data.img;
         captchaImg.hidden = false;
         captchaCode.hidden = true;
-        window.__hedeCaptchaDebug = data.debugCode || "";
+        window.__hede_ERP_captchaDebug = data.debugCode || "";
         return;
       }
       setLocalCaptcha();
@@ -186,7 +234,7 @@
   // ==================== 租户列表 ====================
   async function loadTenants() {
     try {
-      var response = await fetch(API_BASE + "/auth/tenant/list", { method: "GET" });
+      var response = await fetch(apiUrl("/auth/tenant/list"), { method: "GET" });
       if (!response.ok) throw new Error("HTTP " + response.status);
       var body = await response.json();
       var data = body && body.data ? body.data : {};
@@ -239,9 +287,19 @@
   togglePassword.addEventListener("click", function () {
     var reveal = password.type === "password";
     password.type = reveal ? "text" : "password";
-    togglePassword.setAttribute("aria-label", reveal ? "隐藏密码" : "显示密码");
+    togglePassword.setAttribute("aria-label", reveal ? t("hidePassword") : t("showPassword"));
     togglePassword.style.color = reveal ? "#e8eef7" : "";
   });
+
+  // ==================== 语言切换 ====================
+  if (langSelect) {
+    langSelect.addEventListener("change", function () {
+      i18n.setLocale(langSelect.value);
+      applyI18n();
+      refreshCaptcha();
+      loadTenants();
+    });
+  }
 
   // ==================== 提交登录 ====================
   form.addEventListener("submit", async function (event) {
@@ -252,26 +310,26 @@
     var captcha = captchaInput.value.trim();
 
     if (!tenant) {
-      showToast("请选择租户", "error");
+      showToast(t("toastSelectTenant"), "error");
       return;
     }
     if (!username) {
-      showToast("请输入用户名 / 手机号", "error");
+      showToast(t("toastEnterUsername"), "error");
       usernameInput.focus();
       return;
     }
     if (!pwd) {
-      showToast("请输入密码", "error");
+      showToast(t("toastEnterPassword"), "error");
       password.focus();
       return;
     }
     if (!captcha) {
-      showToast("请输入验证码", "error");
+      showToast(t("toastEnterCaptcha"), "error");
       captchaInput.focus();
       return;
     }
     if (captchaMode === "local" && captcha.toUpperCase() !== captchaCode.textContent.toUpperCase()) {
-      showToast("验证码不正确", "error");
+      showToast(t("toastCaptchaWrong"), "error");
       setLocalCaptcha();
       captchaInput.value = "";
       captchaInput.focus();
@@ -279,20 +337,21 @@
     }
 
     persistRememberMe(tenant, username);
+    loggingIn = true;
     loginButton.disabled = true;
-    loginButton.textContent = "登 录 中…";
+    loginButton.textContent = t("loggingIn");
 
     try {
-      var response = await fetch(API_BASE + "/auth/login", {
+      var response = await fetch(apiUrl("/auth/login"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Locale": i18n.tag() },
         body: JSON.stringify({
           tenantId: tenant,
           username: username,
           password: pwd,
           code: captcha,
           uuid: captchaUuid,
-          clientId: "hede-erp-poc",
+          clientId: "hede_ERP-poc",
           grantType: "password"
         })
       });
@@ -300,14 +359,14 @@
         return null;
       });
       if (!body || body.code !== 200) {
-        showToast((body && body.msg) || "登录失败", "error");
+        showToast((body && body.msg) || t("toastLoginFailed"), "error");
         await refreshCaptcha();
         return;
       }
       var token = body.data && body.data.access_token ? body.data.access_token : "";
       if (token) {
         try {
-          window.sessionStorage.setItem("hede_access_token", token);
+          window.sessionStorage.setItem(STORAGE_TOKEN, token);
         } catch (error) {
           // 忽略存储失败
         }
@@ -315,8 +374,8 @@
       var displayName = username;
       if (token) {
         try {
-          var infoResponse = await fetch(API_BASE + "/system/user/getInfo", {
-            headers: { Authorization: "Bearer " + token }
+          var infoResponse = await fetch(apiUrl("/system/user/getInfo"), {
+            headers: { Authorization: "Bearer " + token, "X-Locale": i18n.tag() }
           });
           var infoBody = await infoResponse.json();
           if (infoBody.code === 200 && infoBody.data && infoBody.data.user) {
@@ -326,26 +385,29 @@
           // 用户信息失败不影响登录成功提示
         }
       }
-      showToast("登录成功，欢迎你，" + displayName, "success");
+      showToast(t("toastLoginSuccess", { name: displayName }), "success");
       window.setTimeout(function () {
         window.location.href = "workspace.html";
       }, 700);
     } catch (error) {
-      showToast("无法连接认证服务，请确认 hede-ERP 后端已启动", "error");
+      showToast(t("toastAuthDown"), "error");
       await refreshCaptcha();
     } finally {
+      loggingIn = false;
       loginButton.disabled = false;
-      loginButton.textContent = "登 录";
+      loginButton.textContent = t("loginBtn");
     }
   });
 
-  document.querySelectorAll(".social-btn").forEach(function (button) {
+  Array.prototype.forEach.call(document.querySelectorAll(".social-btn"), function (button) {
     button.addEventListener("click", function () {
-      showToast("POC 未接入该登录方式", "error");
+      showToast(t("toastSocialUnsupported"), "error");
     });
   });
 
   // ==================== 初始化 ====================
+  populateLocales();
+  applyI18n();
   refreshCaptcha();
   loadTenants();
 })();

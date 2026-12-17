@@ -1,9 +1,9 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use hede_common::{ApiEnvelope, AppError, PageData};
-use hede_domain::erp::{Material, MaterialCreate, MaterialUpdate};
-use hede_infra::repositories::material;
+use hede_ERP_common::{ApiEnvelope, AppError, PageData};
+use hede_ERP_domain::erp::{Material, MaterialCreate, MaterialUpdate};
+use hede_ERP_infra::repositories::material;
 use serde::Deserialize;
 
 use crate::erp::page_params;
@@ -55,7 +55,7 @@ pub async fn create(
     Json(payload): Json<MaterialCreate>,
 ) -> Result<(StatusCode, Json<ApiEnvelope<Material>>), ApiError> {
     let item = material::create(&state.pool, payload).await?;
-    let _ = hede_infra::repositories::integration::enqueue_event(
+    let _ = hede_ERP_infra::repositories::integration::enqueue_event(
         &state.pool,
         "material.created",
         serde_json::json!({"materialId": item.material_id, "materialCode": &item.material_code}),
@@ -69,7 +69,7 @@ pub async fn update(
     Json(payload): Json<MaterialUpdate>,
 ) -> ApiResult<Material> {
     let item = material::update(&state.pool, payload).await?;
-    let _ = hede_infra::repositories::integration::enqueue_event(
+    let _ = hede_ERP_infra::repositories::integration::enqueue_event(
         &state.pool,
         "material.updated",
         serde_json::json!({"materialId": item.material_id, "materialCode": &item.material_code}),
@@ -92,7 +92,7 @@ pub async fn remove(
         return Err(AppError::BadRequest("物料ID不能为空".into()).into());
     }
     let deleted = material::soft_delete(&state.pool, &parsed).await?;
-    let _ = hede_infra::repositories::integration::enqueue_event(
+    let _ = hede_ERP_infra::repositories::integration::enqueue_event(
         &state.pool,
         "material.deleted",
         serde_json::json!({"materialIds": parsed, "deleted": deleted}),

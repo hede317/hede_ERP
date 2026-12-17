@@ -1,10 +1,10 @@
-# hede-ERP 登录页 POC 对比与复刻验收报告
+# hede_ERP 登录页 POC 对比与复刻验收报告
 
 > **文档范围**：本报告只覆盖两块内容，二者边界如下。
 > - **A. 前端登录页 POC**（第 1–4 节）：原 Vue 登录页 → `poc/login-app/` 静态重建，含 1440 / 768 / 390 三档截图、设计令牌、体积与登录链路联调结果。
 > - **B. 后端 / 全库迁移审计入口**（第 5–6 节）：登录认证接口对照表、后端代码审计入口与推荐阅读顺序。
 >
-> **系统整体完成度**：原版 3,062 个接口 / 679 个 Vue 页面 / 1,344 条菜单 vs 当前约 37 个操作 / 2 个静态页 / 4 条静态菜单，完整差距见 [GAP-ANALYSIS.md](GAP-ANALYSIS.md)。
+> **系统整体完成度**：原版 3,062 个接口 / 679 个 Vue 页面 / 1,344 条菜单 vs 当前 63 个接口方法 / 16 个六语言静态路由页面 / 20 条动态菜单（六语言），完整差距见 [GAP-ANALYSIS.md](GAP-ANALYSIS.md)。登录页首版验收内容保留在第 1–7 节；国际版迭代（六语言、RTL、财务中心、数据表浏览器）见第 8 节。
 >
 > 工作台、销售订单、物料管理等后续模块**不在本文范围**。后续模块按“一模块一份验收报告”组织（如 `docs/COMPARISON-<module>.md`），本文只保留登录页与后端审计索引，避免多模块合并后口径混乱。
 
@@ -33,25 +33,25 @@
 
 ![原登录页 1440](../poc/original-capture/screenshot-1440.png)
 
-hede-ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
+hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 
-![hede-ERP 重建登录页 1440](../poc/rebuilt-screenshot-1440.png)
+![hede_ERP 重建登录页 1440](../poc/rebuilt-screenshot-1440.png)
 
 **768×949**
 
-| 原版 | hede-ERP 重建 |
+| 原版 | hede_ERP 重建 |
 | --- | --- |
-| ![原登录页 768](../poc/original-capture/screenshot-768.png) | ![hede-ERP 重建登录页 768](../poc/rebuilt-screenshot-768.png) |
+| ![原登录页 768](../poc/original-capture/screenshot-768.png) | ![hede_ERP 重建登录页 768](../poc/rebuilt-screenshot-768.png) |
 
 **390×949**
 
-| 原版 | hede-ERP 重建 |
+| 原版 | hede_ERP 重建 |
 | --- | --- |
-| ![原登录页 390](../poc/original-capture/screenshot-390.png) | ![hede-ERP 重建登录页 390](../poc/rebuilt-screenshot-390.png) |
+| ![原登录页 390](../poc/original-capture/screenshot-390.png) | ![hede_ERP 重建登录页 390](../poc/rebuilt-screenshot-390.png) |
 
 **端到端登录成功态（1440）**
 
-![hede-ERP 登录成功](../poc/e2e-login-success.png)
+![hede_ERP 登录成功](../poc/e2e-login-success.png)
 
 ## 3. 量化对比
 
@@ -59,7 +59,7 @@ hede-ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 
 原报告把“Vue 运行时渲染后的 745KB DOM”与“纯静态 HTML 8KB”直接相减得出 `-98.9%`，口径不一致。现拆成三项分别列出：
 
-| 体积口径 | 原版 | hede-ERP 重建 | 说明 |
+| 体积口径 | 原版 | hede_ERP 重建 | 说明 |
 | --- | --- | --- | --- |
 | 首屏 HTML **源码**体积 | 5,642 B（`plus-ui/index.html`，Vite 模板） | 8,152 B（`poc/login-app/index.html`，含内联 SVG 图标，CSS/JS 外链） | 源码层重建反而略大，因为把图标内联进了 HTML |
 | 首屏 **运行时 DOM** 序列化体积 | 744,967 B（Vue 运行时 + Element Plus 内联样式 + 动态节点） | 8,152 B（无运行时框架，DOM 即源码） | 同口径对比：-98.9%，这是“无框架静态页 vs Vue 应用”的真实差异，不代表业务代码量 |
@@ -69,10 +69,10 @@ hede-ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 
 ### 3.2 视觉与结构对齐
 
-| 维度 | 原版 | hede-ERP 重建 | 结论 |
+| 维度 | 原版 | hede_ERP 重建 | 结论 |
 | --- | --- | --- | --- |
-| 页面标题 | NexusERP多租户管理系统 | hede-ERP多租户管理系统 | 按新品牌改名 |
-| 主标题 / 副标题 | NexusERP / 欢迎登录 | hede-ERP / 欢迎登录 | 一致（品牌改名） |
+| 页面标题 | NexusERP多租户管理系统 | hede_ERP多租户管理系统 | 按新品牌改名 |
+| 主标题 / 副标题 | NexusERP / 欢迎登录 | hede_ERP / 欢迎登录 | 一致（品牌改名） |
 | 内容宽度 | 440px | 440px | 一致 |
 | 主色 / 文字色 | `#409eff`、`#e8eef7`、`#8b98ad`、`#5b6678`、`#f56c6c` | 全部使用 | 一致 |
 | 深色表面/标签色 | `#0f172a8c`、`#409eff1a`、`#22d3ee1a`、`#8b5cf61a`、`#34d3991a`、`#ffffff0a` | 全部使用（等值 rgba） | 一致 |
@@ -80,8 +80,8 @@ hede-ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 字体栈 | MiSans / HarmonyOS Sans SC / PingFang SC / … | 同栈；原项目未内置字体文件，重建也不引入外部字体 | 一致 |
 | 表单字段 | 租户、用户名、密码、验证码、记住我、登录按钮 | 6/6 全部实现 | 一致 |
 | 标题层级 | h1 + h2 | h1 + h2 | 一致 |
-| 品牌图形 | 62×62 六边形徽标（内含 N 字） | 62×62 六边形 H 标（hede-ERP 自绘） | 位置一致；图形已从原 N 标替换为 H 标 |
-| 品牌名称 | NexusERP | hede-ERP | 已改名 |
+| 品牌图形 | 62×62 六边形徽标（内含 N 字） | 62×62 六边形 H 标（hede_ERP 自绘） | 位置一致；图形已从原 N 标替换为 H 标 |
+| 品牌名称 | NexusERP | hede_ERP | 已改名 |
 | 关键纵向位置（1440，CSS px） | 标题 y=139、功能标签 y≈858、页脚 y≈975 | 标题 y=139、功能标签 y=855、页脚 y=967 | 误差 ≤8px |
 | 登录接口请求 | 2 个 404（`/auth/tenant/list`、`/auth/code`） | 3 个 200（`/auth/tenant/list`、`/auth/code`、登录后 `/system/user/getInfo`） | 已接真实 Rust 认证接口 |
 | 响应式断点 | 原项目 16 个媒体查询（420–1920） | 820 / 640 / 400 三档 | 仅覆盖登录页所需三档，见差异 |
@@ -98,7 +98,7 @@ hede-ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 登录按钮 y | 607 | 570 |
 | 功能标签 y / 页脚 y | 798 / 910 | 753 / 865 |
 | 验证码图片 | 160×60 正常渲染 | 160×60 正常渲染 |
-| 租户下拉 | 由 `/auth/tenant/list` 填充（`000000 · hede-ERP 演示租户`） | 同左 |
+| 租户下拉 | 由 `/auth/tenant/list` 填充（`000000 · hede_ERP 演示租户`） | 同左 |
 | 与原版差异（原版数值为截图估算） | 卡片顶约 188，基本一致；页脚原约 920，重建 910 | 重建版卡片比原版更紧凑（原卡片约 188 起、约 585 高；重建 170 起、553 高），页脚 865 vs 原约 918；无遮挡、无截断 |
 
 结论：三档断点均**无横向滚动条、无元素遮挡、无文字截断**；390px 为紧凑版式，不是逐像素还原，差异已列入第 4 节。
@@ -124,9 +124,9 @@ hede-ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 ## 4. 保留的差异（有意或未完成）
 
 1. **顶部 404 错误提示未复刻**：原 1440 截图中的 `系统接口404异常` 是本地未启动 Java 后端导致的临时错误；重建版按干净页面处理。现已接入 Rust 认证接口，正常不再出现该提示。
-2. **验证码**：原页因接口 404 显示破图；重建版从 `/auth/code` 获取后端生成的 160×60 GIF 图形验证码（内存存储、5 分钟过期、校验后即失效），支持点击刷新。**注意**：`HEDE_CAPTCHA_DEBUG=true` 时接口会额外返回 `debugCode`，仅用于自动化测试，生产必须关闭。
+2. **验证码**：原页因接口 404 显示破图；重建版从 `/auth/code` 获取后端生成的 160×60 GIF 图形验证码（内存存储、5 分钟过期、校验后即失效），支持点击刷新。**注意**：`HEDE_ERP_CAPTCHA_DEBUG=true` 时接口会额外返回 `debugCode`，仅用于自动化测试，生产必须关闭。
 3. **社交登录图标**：原页 5 个图标使用原项目图标库；重建版用简化 SVG 近似，未复制原素材。
-4. **品牌图形**：原版为六边形 N 标（NexusERP 首字母）；重建版**已替换为六边形 H 标**（hede-ERP 自绘临时 Logo）。后续如设计正式品牌 Logo，只需替换 `index.html` 中 `.brand-mark` 的 SVG 路径与 `styles.css` 尺寸，不影响其它结构。
+4. **品牌图形**：原版为六边形 N 标（NexusERP 首字母）；重建版**已替换为六边形 H 标**（hede_ERP 自绘临时 Logo）。后续如设计正式品牌 Logo，只需替换 `index.html` 中 `.brand-mark` 的 SVG 路径与 `styles.css` 尺寸，不影响其它结构。
 5. **响应式断点**：原项目有 420/480/600/640/767/768/879/992/1024/1199/1200/1280/1536/1920 等断点；重建版只做了 820/640/400 三档，覆盖 1440/768/390 三档验收宽度，但非逐像素一致。
 6. **Canvas 网络背景**：重建版为自写节点连线动画，位置/亮度与原版接近但非逐像素一致；原抓取的 `noise-1440.png` 也表明该区域是动态噪声。
 7. **工作台为 POC 占位**：原版 Vue 工作台（含真实菜单、权限、业务首页）未迁移；`workspace.html` 只做登录后落地页与物料/订单只读列表，菜单来自静态 `/getRouters`，样式按登录页深色令牌新写，不对应原版工作台像素。
@@ -140,10 +140,10 @@ hede-ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | --- | --- | --- | --- | --- |
 | `/auth/tenant/list` | GET | `GET /auth/tenant/list` | **已实现** | 200，查 `sys_tenant` 返回 `{tenantEnabled, voList:[{tenantId, companyName, domain}]}` |
 | `/auth/code` | GET | `GET /auth/code` | **已实现** | 200，返回 `{captchaEnabled, uuid, img}`，`img` 为 160×60 GIF 的 base64；uuid 5 分钟有效、校验一次即删 |
-| `/auth/login` | POST | `POST /auth/login` | **已实现** | 校验租户 + 验证码 + bcrypt 密码；成功返回 `{access_token, expire_in: 86400}`（HS256 JWT，密钥 `HEDE_JWT_SECRET`） |
+| `/auth/login` | POST | `POST /auth/login` | **已实现** | 校验租户 + 验证码 + bcrypt 密码；成功返回 `{access_token, expire_in: 86400}`（HS256 JWT，密钥 `HEDE_ERP_JWT_SECRET`） |
 | `/auth/logout` | POST | `POST /auth/logout` | **已实现** | 200 `退出成功`（无状态，仅前端清 token） |
 | `/system/user/getInfo` | GET | `GET /system/user/getInfo`、`GET /getInfo` | **已实现** | 带 `Authorization: Bearer` 返回用户与角色；无 token 返回 `{code:401, msg:"未登录"}` |
-| `/getRouters` | GET | `GET /getRouters` | **已实现（静态菜单）** | 需 Bearer token；返回 4 项菜单，`sys_menu` 尚无业务种子，接入权限时改为查表裁剪 |
+| `/getRouters` | GET | `GET /getRouters` | **已实现（动态菜单，六语言）** | 需 Bearer token；查 `sys_menu` + `sys_i18n_entry` 返回 5 组 / 16 个页面（标题按 `?lang=`/`X-Locale` 本地化）；按角色裁剪尚未实现 |
 | `/auth/register`、`/auth/social/*`、短信/邮箱登录 | POST/GET | — | **未实现** | 原登录页社交图标仅为展示，无后端链路 |
 | 图形验证码开关/Redis 存储 | — | — | **未实现** | 当前验证码开关恒为 true，内存存储，仅单实例可用 |
 | 菜单/权限/动态路由 | GET | — | **未实现** | 登录后未做权限裁剪，前端 POC 也未跳转工作台 |
@@ -183,9 +183,9 @@ hede-ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 ### P0（联调可用前必须完成）
 
 - [ ] **验证码改为 Redis 存储并支持多实例**：当前 `CaptchaStore` 为进程内 `HashMap`，重启即失效、多副本不共享；需替换为 Redis，并加验证码开关配置。
-- [ ] **关闭调试验证码钩子**：生产环境移除或强制禁用 `HEDE_CAPTCHA_DEBUG`，确保 `/auth/code` 永不返回 `debugCode`。
-- [ ] **替换演示账号与 JWT 密钥**：删除/改密 `005_seed_auth_demo.sql` 的 `admin/admin123`；`HEDE_JWT_SECRET` 必须从密钥管理注入。
-- [ ] **前端接口基址配置化**：`app.js` 目前默认 `http://127.0.0.1:8080`（可由 `window.HEDE_API_BASE` 覆盖），生产需与部署域名/反向代理一致，并收紧 CORS（当前 `CorsLayer::permissive()`）。
+- [ ] **关闭调试验证码钩子**：生产环境移除或强制禁用 `HEDE_ERP_CAPTCHA_DEBUG`，确保 `/auth/code` 永不返回 `debugCode`。
+- [ ] **替换演示账号与 JWT 密钥**：删除/改密 `005_seed_auth_demo.sql` 的 `admin/admin123`；`HEDE_ERP_JWT_SECRET` 必须从密钥管理注入。
+- [ ] **前端接口基址配置化**：`app.js` 目前默认 `http://127.0.0.1:8082`（可由 `window.HEDE_ERP_API_BASE` 覆盖），生产需与部署域名/反向代理一致，并收紧 CORS（当前 `CorsLayer::permissive()`）。
 - [ ] **补全登录失败防护**：登录失败次数限制/锁定、验证码错误次数限制、密码错误统一提示策略（当前会区分“验证码错误”与“密码错误”）。
 
 ### P1（复刻完整度与验收对齐）
@@ -202,3 +202,22 @@ hede-ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 - [ ] **Canvas 背景动效对齐**：对比原版节点数量、连线密度、运动速度，必要时录屏比对。
 - [ ] **接入真实登录的自动化回归**：把本次 CDP 端到端脚本（租户/验证码/登录/记住我/三档截图）固化为可重复执行的验收脚本，纳入 CI。
 - [ ] **文档拆分**：后续模块（工作台、销售订单、物料等）各自新增 `docs/COMPARISON-<module>.md`，本文只保留登录页与后端总索引。
+
+## 8. 国际版迭代（2026-12-17 晚）
+
+首版 POC 之后，hede_ERP 按“国际版”目标完成了一轮迭代，本文档中“占位页 / 4 条静态菜单 / 默认 8080”等表述已被下述实现取代：
+
+| 项目 | 国际版迭代后的状态 |
+| --- | --- |
+| 命名 | 全部自有标识统一为 `hede_ERP`（品牌、crate `hede_ERP_*`、二进制 `hede_ERP_server`、数据库/角色 `hede_ERP`、环境变量 `HEDE_ERP_*`、前端 `window.hede_ERP` / `hede_ERP_*` 存储键），详见 README“命名规范” |
+| 语言 | 六语言：zh-CN / en-US / pt-BR / fr-FR / ur-PK（RTL）/ bn-BD；登录页与工作台右上角可切换；`?lang=` > `X-Locale` > `Accept-Language` > `zh`；后端 954 条 `sys_i18n_entry` 词条（菜单/科目/表/列/模块/状态）+ `crates/common/src/i18n.rs` 静态文案；前端 255 键 × 6 语言词典 |
+| RTL | `ur` 时 `<html dir="rtl">`，侧栏位于右侧、文字右对齐，使用逻辑属性 + `[dir="rtl"]` 覆盖 |
+| 菜单 | `/getRouters` 改为查 `sys_menu` + `sys_i18n_entry`，返回 5 组 / 16 页：工作台；基础数据（物料、客户、供应商、仓库）；销售管理（销售订单、销售出库、库存台账）；财务中心（会计科目、记账凭证、收款单、试算平衡、资产负债表、利润表）；系统工具（数据表浏览器、系统管理） |
+| 财务闭环 | 后端 17 个接口方法 + 前端 6 个页面：科目 CRUD、凭证草稿/过账/反过账/删除/详情/搜索、收付款单自动生成并过账凭证、试算平衡/资产负债表/利润表（按期间）；金额以“分”整数校验、PostgreSQL `NUMERIC` 计算 |
+| 通用数据访问 | 元数据接口 `/api/v1/meta/tables`、`/meta/tables/{table}` 与通用 CRUD `/api/v1/generic/{table}[/{id}]` 覆盖 646 张业务表；数据表浏览器支持搜索、模块筛选、分页、按元数据生成表单的新增/编辑与删除（`del_flag` 表软删除） |
+| 真实数据 | `backend/tools/migrate_mysql_data.py` 从原版 MySQL 迁移 25 张业务表真实数据（物料 349、销售订单 49/52、凭证 31/71、收款单 7、库存流水 607 等），幂等可重跑 |
+| 前端默认地址 | 后端 `127.0.0.1:8082`（避开本机原版 8080），前端静态服务 `127.0.0.1:8100`；`window.HEDE_ERP_API_BASE` 可覆盖 |
+| 大整数主键 | `workspace.js` 的 `api()` 保留长整数精度（雪花 ID 以字符串往返），修复编辑/过账/删除时 19 位 ID 被舍入的问题 |
+| 验收 | 后端冒烟 `smoke_test.py` 50/50；前端端到端 `poc/e2e_intl.py` 87/87（六语言登录/工作台、RTL、财务全生命周期、收付款单、三大报表、数据表浏览器 CRUD、390px 移动端、控制台与网络零报错）；`cargo test` 2 passed；截图归档 `poc/intl-shots/` |
+| 仍未完成 | 采购/库存单据/生产/排程/MES/IoT/AI/工作流/报表设计器/IM/支付等业务逻辑与页面；RBAC 与租户隔离；原 679 个 Vue 页面未逐一迁移 —— 详见 [GAP-ANALYSIS.md](GAP-ANALYSIS.md) |
+

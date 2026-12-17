@@ -1,15 +1,15 @@
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use hede_common::ApiEnvelope;
-use hede_domain::system::Module;
+use hede_ERP_common::ApiEnvelope;
+use hede_ERP_domain::system::Module;
 use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::error::ApiResult;
 use crate::auth::CaptchaStore;
-use crate::{auth, erp, integration, legacy, openapi};
+use crate::error::ApiResult;
+use crate::{auth, erp, generic, integration, legacy, openapi};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -22,10 +22,28 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/openapi.json", get(openapi::openapi))
         .route("/api/v1/modules", get(list_modules))
+        // ---- 六语言国际化 ----
+        .route("/api/v1/i18n/locales", get(generic::i18n_locales))
+        .route("/api/v1/i18n/entries", get(generic::i18n_entries))
+        // ---- 元数据驱动的通用数据访问（全库数据表） ----
+        .route("/api/v1/meta/tables", get(generic::meta_tables))
+        .route("/api/v1/meta/tables/{table}", get(generic::meta_table_detail))
+        .route(
+            "/api/v1/generic/{table}",
+            get(generic::list).post(generic::create),
+        )
+        .route(
+            "/api/v1/generic/{table}/{id}",
+            get(generic::get_one)
+                .put(generic::update)
+                .delete(generic::remove),
+        )
+        // ---- 原 Vue 兼容认证 ----
         .nest("/auth", auth::router())
         .route("/system/user/getInfo", get(auth::get_info))
         .route("/getInfo", get(auth::get_info))
         .route("/getRouters", get(auth::get_routers))
+        // ---- 领域接口 ----
         .nest("/api/v1/erp", erp::router())
         .nest("/api/v1/integration", integration::router())
         .nest("/erp", legacy::router())
@@ -37,7 +55,8 @@ pub fn build_router(state: AppState) -> Router {
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "status": "ok",
-        "service": "hede-ERP"
+        "service": "hede_ERP",
+        "locales": hede_ERP_common::i18n::Locale::ALL.iter().map(|l| l.code()).collect::<Vec<_>>(),
     }))
 }
 

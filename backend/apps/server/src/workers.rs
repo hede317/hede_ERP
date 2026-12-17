@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use hede_infra::repositories::integration;
+use hede_ERP_infra::repositories::integration;
 use rust_decimal::Decimal;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -17,7 +17,7 @@ pub fn spawn_webhook_worker(pool: PgPool) {
                     for item in items {
                         let result = client
                             .post(&item.target_url)
-                            .header("X-Hede-Event", &item.event_type)
+                            .header("X-Hede-ERP-Event", &item.event_type)
                             .json(&item.payload)
                             .send()
                             .await;
@@ -76,12 +76,12 @@ pub fn spawn_mqtt_worker(pool: PgPool) {
 
     let broker = std::env::var("MQTT_BROKER_URL")
         .unwrap_or_else(|_| "tcp://127.0.0.1:18883".to_string());
-    let topic = std::env::var("MQTT_TOPIC").unwrap_or_else(|_| "hede/iot/#".to_string());
+    let topic = std::env::var("MQTT_TOPIC").unwrap_or_else(|_| "hede_ERP/iot/#".to_string());
     let (host, port) = parse_broker(&broker);
 
     tokio::spawn(async move {
         loop {
-            let mut options = rumqttc::MqttOptions::new("hede-ERP-bridge", host.clone(), port);
+            let mut options = rumqttc::MqttOptions::new("hede_ERP-bridge", host.clone(), port);
             options.set_keep_alive(Duration::from_secs(30));
             let (client, mut eventloop) = rumqttc::AsyncClient::new(options, 64);
 

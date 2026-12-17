@@ -4,11 +4,11 @@
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use hede_common::AppError;
-use hede_domain::erp::{
+use hede_ERP_common::AppError;
+use hede_ERP_domain::erp::{
     MaterialCreate, MaterialUpdate, SalesOrderCreate, SalesOrderUpdate,
 };
-use hede_infra::repositories::{material, sales_order};
+use hede_ERP_infra::repositories::{material, sales_order};
 use serde::Serialize;
 use serde_json::{json, Value};
 

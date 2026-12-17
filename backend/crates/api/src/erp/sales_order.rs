@@ -1,11 +1,11 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use hede_common::{ApiEnvelope, AppError, PageData};
-use hede_domain::erp::{
+use hede_ERP_common::{ApiEnvelope, AppError, PageData};
+use hede_ERP_domain::erp::{
     SalesOrderCreate, SalesOrderDetail, SalesOrderHeader, SalesOrderLine, SalesOrderUpdate,
 };
-use hede_infra::repositories::sales_order;
+use hede_ERP_infra::repositories::sales_order;
 use serde::Deserialize;
 
 use crate::erp::page_params;
@@ -27,7 +27,7 @@ pub struct ActionQuery {
 }
 
 async fn emit(pool: &sqlx::PgPool, event: &str, detail: &SalesOrderDetail) {
-    let _ = hede_infra::repositories::integration::enqueue_event(
+    let _ = hede_ERP_infra::repositories::integration::enqueue_event(
         pool,
         event,
         serde_json::json!({

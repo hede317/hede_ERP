@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把 Nexus-ERP 的 MySQL DDL 批量转换为 PostgreSQL DDL。
+"""把原版 NexusERP 的 MySQL DDL 批量转换为 PostgreSQL DDL。
 
 只做表结构转换：列类型、默认值、主键、唯一索引、普通索引、CHECK 约束。
 不迁移：外键、字符集/排序规则、ON UPDATE CURRENT_TIMESTAMP、生成列表达式

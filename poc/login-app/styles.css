@@ -8,7 +8,8 @@
   --line: rgba(255, 255, 255, 0.1);
   --line-soft: rgba(255, 255, 255, 0.07);
   --font-sans: "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Source Han Sans SC",
-    "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans Arabic",
+    "Noto Sans Bengali", "Noto Nastaliq Urdu", sans-serif;
 }
 
 * {
@@ -679,5 +680,85 @@ body {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* ==================== 语言切换（六语言） ==================== */
+.lang-switch {
+  position: absolute;
+  top: 18px;
+  inset-inline-end: 22px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.66);
+  color: var(--text-soft);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.lang-switch-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.lang-select {
+  height: 100%;
+  max-width: 150px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.lang-select option {
+  background: #0f172a;
+  color: var(--text-strong);
+}
+
+/* ==================== RTL（乌尔都语）适配 ==================== */
+[dir="rtl"] .field-icon {
+  margin-right: 0;
+  margin-left: 8px;
+}
+
+[dir="rtl"] .field select {
+  padding-right: 0;
+  padding-left: 4px;
+}
+
+[dir="rtl"] .field-chevron {
+  margin-left: 0;
+  margin-right: 6px;
+}
+
+[dir="rtl"] .brand-tagline,
+[dir="rtl"] .feature-tagline {
+  letter-spacing: 0;
+}
+
+[dir="rtl"] .login-btn {
+  letter-spacing: 0;
+}
+
+@media (max-width: 640px) {
+  .lang-switch {
+    top: 12px;
+    inset-inline-end: 12px;
+    height: 32px;
+    padding: 0 8px;
+  }
+
+  .lang-select {
+    max-width: 108px;
+    font-size: 12px;
   }
 }

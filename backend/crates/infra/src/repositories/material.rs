@@ -1,5 +1,5 @@
-use hede_common::AppError;
-use hede_domain::erp::{Material, MaterialCreate, MaterialUpdate};
+use hede_ERP_common::AppError;
+use hede_ERP_domain::erp::{Material, MaterialCreate, MaterialUpdate};
 use rust_decimal::Decimal;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 

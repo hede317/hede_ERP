@@ -1,17 +1,27 @@
 (function () {
   "use strict";
 
-  var API_BASE = window.HEDE_API_BASE || "http://127.0.0.1:8080";
-  var TOKEN_KEY = "hede_access_token";
+  // hede_ERP 前端工作台外壳：认证、六语言（含 RTL）、动态菜单路由、通用 UI 组件与基础页面。
+  // 其余业务页面通过 hede_ERP.registerPage(component, fn) 注册（finance.js / tables.js）。
+  var root = (window.hede_ERP = window.hede_ERP || {});
+  var i18n = root.i18n;
+  var t = function (key, vars) { return i18n.t(key, vars); };
+
+  var API_BASE = window.HEDE_ERP_API_BASE || "http://127.0.0.1:8082";
+  var TOKEN_KEY = "hede_ERP_access_token";
+
+  root.apiBase = API_BASE;
+  root.registerPage = registerPage;
 
   var state = {
     token: "",
     user: null,
     routers: [],
-    materials: null,
-    orders: null,
-    errors: {},
+    flat: {},
+    groups: {},
+    pages: {},
   };
+  root.state = state;
 
   var app = document.getElementById("app");
   var boot = document.getElementById("boot");
@@ -22,8 +32,20 @@
   var userSub = document.getElementById("user-sub");
   var avatar = document.getElementById("avatar");
   var logoutBtn = document.getElementById("logout-btn");
+  var langSelect = document.getElementById("lang-select");
   var toast = document.getElementById("toast");
+  var modalRoot = document.getElementById("modal-root");
   var toastTimer = null;
+
+  // ==================== 基础工具 ====================
+  function escapeHtml(value) {
+    return String(value === null || value === undefined ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
 
   function showToast(message, kind) {
     toast.textContent = message;
@@ -34,12 +56,12 @@
     }, 2600);
   }
 
-  function escapeHtml(value) {
-    return String(value === null || value === undefined ? "" : value)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+  /// 状态字典标签：后端 sys_i18n_entry(namespace=status) 以 prefix.VALUE 为键，经 loadEntries 合并进词典。
+  function enumLabel(prefix, value) {
+    if (value === null || value === undefined || value === "") return "—";
+    var key = prefix + "." + value;
+    var text = t(key);
+    return text === key ? String(value) : text;
   }
 
   function getToken() {
@@ -63,15 +85,126 @@
     window.location.replace("index.html");
   }
 
-  async function apiGet(path, withAuth) {
-    var headers = {};
-    if (withAuth && state.token) {
-      headers.Authorization = "Bearer " + state.token;
-    }
-    var response = await fetch(API_BASE + path, { headers: headers });
-    if (!response.ok) throw new Error("HTTP " + response.status);
-    return response.json();
+  function registerPage(component, fn) {
+    state.pages[component] = fn;
   }
+
+  function navigate(path) {
+    var target = "#" + path;
+    if (window.location.hash === target) {
+      render();
+    } else {
+      window.location.hash = target;
+    }
+  }
+
+  // ==================== API ====================
+  // 后端 bigint 主键（雪花 ID）可能超过 JS 安全整数上限 2^53-1，JSON.parse 会丢精度导致
+  // 编辑/过账/删除时 URL 中的 ID 被舍入。解析前把“字符串字面量之外的长整数”加引号转为字符串，
+  // 既保证 ID 原样往返，又不受字段名限制（行数据、凭证、科目、通用表都适用）。
+  function parseJsonPreserveBigInt(text) {
+    var out = "";
+    var i = 0;
+    var n = text.length;
+    var inString = false;
+    while (i < n) {
+      var ch = text.charAt(i);
+      if (inString) {
+        if (ch === "\\") {
+          out += ch + text.charAt(i + 1);
+          i += 2;
+          continue;
+        }
+        if (ch === '"') inString = false;
+        out += ch;
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        out += ch;
+        i += 1;
+        continue;
+      }
+      if (ch === "-" || (ch >= "0" && ch <= "9")) {
+        var start = i;
+        var j = i;
+        if (text.charAt(j) === "-") j += 1;
+        var digitsStart = j;
+        while (j < n && text.charAt(j) >= "0" && text.charAt(j) <= "9") j += 1;
+        var intDigits = j - digitsStart;
+        var isFloat = false;
+        if (text.charAt(j) === ".") {
+          isFloat = true;
+          j += 1;
+          while (j < n && text.charAt(j) >= "0" && text.charAt(j) <= "9") j += 1;
+        }
+        if (text.charAt(j) === "e" || text.charAt(j) === "E") {
+          isFloat = true;
+          j += 1;
+          if (text.charAt(j) === "+" || text.charAt(j) === "-") j += 1;
+          while (j < n && text.charAt(j) >= "0" && text.charAt(j) <= "9") j += 1;
+        }
+        var token = text.slice(start, j);
+        if (!isFloat && intDigits >= 16) out += '"' + token + '"';
+        else out += token;
+        i = j;
+        continue;
+      }
+      out += ch;
+      i += 1;
+    }
+    return JSON.parse(out);
+  }
+
+  root.parseJson = parseJsonPreserveBigInt;
+
+  async function api(method, path, body, options) {
+    options = options || {};
+    var url = API_BASE + path;
+    if (!/[?&]lang=/.test(url)) {
+      url += (url.indexOf("?") >= 0 ? "&" : "?") + "lang=" + encodeURIComponent(i18n.current());
+    }
+    var headers = { "X-Locale": i18n.tag() };
+    if (!options.noAuth && state.token) headers.Authorization = "Bearer " + state.token;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    var response;
+    try {
+      response = await fetch(url, {
+        method: method,
+        headers: headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch (error) {
+      throw new Error(t("toastAuthDown"));
+    }
+    var data = null;
+    try {
+      var rawText = await response.text();
+      data = rawText ? parseJsonPreserveBigInt(rawText) : null;
+    } catch (error) {
+      data = null;
+    }
+    if (response.status === 401 && !options.noAuth && state.token) {
+      showToast(t("sessionExpired"), "error");
+      window.setTimeout(backToLogin, 600);
+      throw new Error(t("sessionExpired"));
+    }
+    if (!response.ok) {
+      var msg = (data && (data.msg || data.error)) || "HTTP " + response.status;
+      throw new Error(msg);
+    }
+    if (data && data.ok === false) {
+      throw new Error(data.error || t("toastLoginFailed"));
+    }
+    return data;
+  }
+
+  root.api = api;
+  root.escapeHtml = escapeHtml;
+  root.toast = showToast;
+  root.tEnum = enumLabel;
+  root.navigate = navigate;
 
   // ==================== 图标 ====================
   var ICONS = {
@@ -81,292 +214,501 @@
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="M12 12 20 7.5M12 12v9M12 12 4 7.5"/></svg>',
     order:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2V4a1 1 0 0 1 1-1Z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>',
+    user:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.7-3.5 3.7-5.5 7.5-5.5s6.8 2 7.5 5.5"/></svg>',
+    warehouse:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20V9.5L12 4l9 5.5V20"/><path d="M7 20v-6h10v6"/><path d="M7 17h10"/></svg>',
+    finance:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M7 9.5h.01M17 14.5h.01"/></svg>',
     system:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6h.08A1.7 1.7 0 0 0 10.6 3V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 16.1 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 20.4 9v.08a1.7 1.7 0 0 0 1.56 1.52H22a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z"/></svg>',
+    tables:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 4v16"/></svg>',
   };
 
   function iconFor(name) {
     return ICONS[name] || ICONS.dashboard;
   }
 
-  // ==================== 状态映射 ====================
-  var ORDER_STATUS = {
-    DRAFT: { label: "草稿", cls: "tag--muted" },
-    CONFIRMED: { label: "已确认", cls: "tag--ok" },
-    CHECKED_OK: { label: "已确认", cls: "tag--ok" },
-    CANCELLED: { label: "已取消", cls: "tag--danger" },
-    CLOSED: { label: "已关闭", cls: "tag--warn" },
+  root.icon = iconFor;
+
+  // ==================== 弹窗组件 ====================
+  function openModal(opts) {
+    opts = opts || {};
+    var backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+
+    var modal = document.createElement("div");
+    modal.className = "modal" + (opts.size === "lg" ? " modal--lg" : opts.size === "xl" ? " modal--xl" : "");
+
+    var head = document.createElement("div");
+    head.className = "modal-head";
+    var title = document.createElement("h3");
+    title.className = "modal-title";
+    title.textContent = opts.title || "hede_ERP";
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "modal-close";
+    closeBtn.setAttribute("aria-label", t("close"));
+    closeBtn.textContent = "×";
+    head.appendChild(title);
+    head.appendChild(closeBtn);
+
+    var body = document.createElement("div");
+    body.className = "modal-body";
+    if (typeof opts.body === "string") body.innerHTML = opts.body;
+    else if (opts.body) body.appendChild(opts.body);
+
+    modal.appendChild(head);
+    modal.appendChild(body);
+
+    var closed = false;
+    var handle = {
+      root: backdrop,
+      modal: modal,
+      body: body,
+      close: function (reason) {
+        if (closed) return;
+        closed = true;
+        document.removeEventListener("keydown", onKey);
+        if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+        if (opts.onClose) opts.onClose(reason);
+      },
+    };
+
+    if (opts.footer && opts.footer.length) {
+      var foot = document.createElement("div");
+      foot.className = "modal-foot";
+      opts.footer.forEach(function (item) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn" + (item.kind ? " btn--" + item.kind : "");
+        button.textContent = item.label;
+        if (item.id) button.id = item.id;
+        button.addEventListener("click", function () {
+          if (item.onClick) item.onClick(handle, button);
+        });
+        foot.appendChild(button);
+      });
+      modal.appendChild(foot);
+      handle.foot = foot;
+    }
+
+    backdrop.appendChild(modal);
+    modalRoot.appendChild(backdrop);
+
+    function onKey(event) {
+      if (event.key === "Escape") handle.close("escape");
+    }
+    document.addEventListener("keydown", onKey);
+    closeBtn.addEventListener("click", function () {
+      handle.close("close");
+    });
+    backdrop.addEventListener("mousedown", function (event) {
+      if (event.target === backdrop) handle.close("backdrop");
+    });
+
+    var focusable = modal.querySelector(".modal-body input, .modal-body select, .modal-body textarea");
+    if (focusable) {
+      try {
+        focusable.focus();
+      } catch (error) {
+        // ignore
+      }
+    }
+    return handle;
+  }
+
+  function confirmDialog(message, okLabel, danger) {
+    return new Promise(function (resolve) {
+      var settled = false;
+      var modal = openModal({
+        title: okLabel || "hede_ERP",
+        body: '<p class="modal-msg">' + escapeHtml(message) + "</p>",
+        footer: [
+          {
+            label: t("cancel"),
+            onClick: function (handle) {
+              handle.close("cancel");
+            },
+          },
+          {
+            label: okLabel || "OK",
+            kind: danger ? "danger" : "primary",
+            id: "modal-confirm-ok",
+            onClick: function (handle) {
+              settled = true;
+              handle.close("ok");
+              resolve(true);
+            },
+          },
+        ],
+        onClose: function () {
+          if (!settled) resolve(false);
+        },
+      });
+      return modal;
+    });
+  }
+
+  root.openModal = openModal;
+  root.confirm = confirmDialog;
+
+  // ==================== 文本格式化 ====================
+  root.formatMoney = function (value) {
+    return i18n.formatMoney(value);
   };
 
-  function orderTag(status) {
-    var item = ORDER_STATUS[status] || { label: status || "未知", cls: "tag--muted" };
-    return '<span class="tag ' + item.cls + '">' + escapeHtml(item.label) + "</span>";
-  }
+  root.formatDateTime = function (value) {
+    return i18n.formatDateTime(value);
+  };
 
-  function materialTag(status) {
-    var normal = status === "0" || status === 0;
-    return '<span class="tag ' + (normal ? "tag--ok" : "tag--muted") + '">' +
-      (normal ? "正常" : "停用") + "</span>";
-  }
-
-  function formatTime(value) {
+  root.formatDate = function (value) {
     if (!value) return "—";
-    var date = new Date(value);
-    if (isNaN(date.getTime())) return escapeHtml(value);
-    var pad = function (n) { return n < 10 ? "0" + n : String(n); };
-    return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) +
-      " " + pad(date.getHours()) + ":" + pad(date.getMinutes());
+    var text = String(value);
+    if (text.length <= 10) return i18n.formatDate(text);
+    return i18n.formatDateTime(text);
+  };
+
+  // ==================== 路由与菜单 ====================
+  function buildRouteIndex() {
+    state.flat = {};
+    state.groups = {};
+    (state.routers || []).forEach(function (top) {
+      if (Array.isArray(top.children) && top.children.length) {
+        state.groups[top.path] = {
+          path: top.path,
+          title: (top.meta && top.meta.title) || top.name || top.path,
+          icon: (top.meta && top.meta.icon) || "dashboard",
+          children: top.children,
+        };
+        top.children.forEach(function (child) {
+          state.flat[child.path] = child;
+        });
+      } else {
+        state.flat[top.path] = top;
+      }
+    });
   }
 
-  function formatMoney(value) {
-    var num = Number(value);
-    if (!isFinite(num)) return "—";
-    return "¥ " + num.toFixed(2);
-  }
-
-  // ==================== 数据加载 ====================
-  async function loadUser() {
-    var body = await apiGet("/system/user/getInfo", true);
-    if (body.code === 401) {
-      backToLogin();
-      return false;
+  function parentPathOf(path) {
+    var keys = Object.keys(state.groups);
+    for (var i = 0; i < keys.length; i++) {
+      if (path.indexOf(keys[i] + "/") === 0) return keys[i];
     }
-    if (body.code !== 200 || !body.data || !body.data.user) {
-      throw new Error(body.msg || "获取用户信息失败");
+    return null;
+  }
+
+  function titleFor(path) {
+    if (state.flat[path] && state.flat[path].meta) return state.flat[path].meta.title || path;
+    var parent = parentPathOf(path);
+    if (parent && state.groups[parent]) return state.groups[parent].title;
+    return path;
+  }
+
+  root.titleFor = titleFor;
+
+  function currentHashPath() {
+    var raw = window.location.hash.replace(/^#/, "");
+    if (!raw || raw === "/") return "/index";
+    return raw.split("?")[0];
+  }
+
+  function resolveRoute() {
+    var clean = currentHashPath();
+    if (state.flat[clean]) {
+      return Object.assign({}, state.flat[clean], { fullPath: clean, subPath: "" });
     }
-    state.user = body.data.user;
-    var name = state.user.nickName || state.user.userName || "用户";
-    userName.textContent = name;
-    userSub.textContent = "租户 " + (state.user.tenantId || "—") + " · " + (state.user.userName || "");
-    avatar.textContent = name.slice(0, 1);
-    return true;
-  }
-
-  async function loadRouters() {
-    var body = await apiGet("/getRouters", true);
-    if (body.code === 401) {
-      backToLogin();
-      return false;
+    var best = null;
+    Object.keys(state.flat).forEach(function (path) {
+      if (clean.indexOf(path + "/") === 0 && (!best || path.length > best.length)) best = path;
+    });
+    if (best) {
+      return Object.assign({}, state.flat[best], {
+        fullPath: clean,
+        subPath: decodeURIComponent(clean.slice(best.length + 1)),
+      });
     }
-    state.routers = Array.isArray(body.data) ? body.data : [];
-    return true;
-  }
-
-  async function loadMaterials() {
-    if (state.materials) return state.materials;
-    var body = await apiGet("/erp/bd/material/list?pageNum=1&pageSize=50", false);
-    state.materials = {
-      total: Number(body.total) || 0,
-      rows: Array.isArray(body.rows) ? body.rows : [],
-    };
-    return state.materials;
-  }
-
-  async function loadOrders() {
-    if (state.orders) return state.orders;
-    var body = await apiGet("/erp/so/orderheader/list?pageNum=1&pageSize=50", false);
-    state.orders = {
-      total: Number(body.total) || 0,
-      rows: Array.isArray(body.rows) ? body.rows : [],
-    };
-    return state.orders;
-  }
-
-  // ==================== 视图 ====================
-  function currentRoute() {
-    var hash = window.location.hash.replace(/^#/, "");
-    if (!hash || hash === "/") return "/index";
-    return hash;
-  }
-
-  function routeByPath(path) {
-    for (var i = 0; i < state.routers.length; i++) {
-      if (state.routers[i].path === path) return state.routers[i];
-    }
-    return state.routers[0] || null;
+    var fallback = state.flat["/index"] || (state.routers || [])[0] || null;
+    return fallback ? Object.assign({}, fallback, { fullPath: fallback.path, subPath: "" }) : null;
   }
 
   function renderNav(activePath) {
-    nav.innerHTML = state.routers
-      .map(function (item) {
-        var meta = item.meta || {};
-        var active = item.path === activePath ? " active" : "";
-        var badge = "";
-        if (item.component === "erp/material/index" && state.materials) {
-          badge = '<span class="nav-badge">' + state.materials.total + "</span>";
-        } else if (item.component === "erp/order/index" && state.orders) {
-          badge = '<span class="nav-badge">' + state.orders.total + "</span>";
+    var html = (state.routers || [])
+      .map(function (top) {
+        var meta = top.meta || {};
+        if (Array.isArray(top.children) && top.children.length) {
+          var children = top.children
+            .map(function (child) {
+              var childMeta = child.meta || {};
+              var active = child.path === activePath ? " active" : "";
+              return (
+                '<button type="button" class="nav-item nav-item--sub' + active + '" data-path="' + escapeHtml(child.path) + '">' +
+                "<span>" + escapeHtml(childMeta.title || child.name || child.path) + "</span>" +
+                "</button>"
+              );
+            })
+            .join("");
+          return (
+            '<div class="nav-group">' +
+            '<div class="nav-group-title"><span class="nav-icon">' + iconFor(meta.icon) + "</span><span>" + escapeHtml(meta.title || top.path) + "</span></div>" +
+            children +
+            "</div>"
+          );
         }
+        var active = top.path === activePath ? " active" : "";
         return (
-          '<button type="button" class="nav-item' + active + '" data-path="' + escapeHtml(item.path) + '">' +
+          '<button type="button" class="nav-item' + active + '" data-path="' + escapeHtml(top.path) + '">' +
           '<span class="nav-icon">' + iconFor(meta.icon) + "</span>" +
-          "<span>" + escapeHtml(meta.title || item.name) + "</span>" +
-          badge +
+          "<span>" + escapeHtml(meta.title || top.name || top.path) + "</span>" +
           "</button>"
         );
       })
       .join("");
+    nav.innerHTML = html;
     Array.prototype.forEach.call(nav.querySelectorAll(".nav-item"), function (button) {
       button.addEventListener("click", function () {
-        window.location.hash = "#" + button.getAttribute("data-path");
+        navigate(button.getAttribute("data-path"));
       });
     });
   }
 
-  function renderDashboard() {
-    var mTotal = state.materials ? state.materials.total : "—";
-    var oTotal = state.orders ? state.orders.total : "—";
-    var name = state.user ? state.user.nickName || state.user.userName : "用户";
-    content.innerHTML =
-      '<div class="page-head">' +
-      "<div><h1>你好，" + escapeHtml(name) + "</h1>" +
-      "<p>欢迎回到 hede-ERP 工作台。当前为 POC 演示环境，数据来自本地 PostgreSQL。</p></div>" +
-      "</div>" +
+  // ==================== 数据加载 ====================
+  function applyShellTexts() {
+    i18n.applyDocument();
+    document.title = t("workspaceTitle");
+    Array.prototype.forEach.call(document.querySelectorAll("[data-i18n]"), function (el) {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-i18n-aria-label]"), function (el) {
+      el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria-label")));
+    });
+    nav.setAttribute("aria-label", t("mainNav"));
+    logoutBtn.textContent = t("logout");
+    boot.textContent = t("loadingWorkspace");
+    if (langSelect) langSelect.value = i18n.current();
+  }
+
+  async function loadUser() {
+    var body = await api("GET", "/system/user/getInfo");
+    if (!body || body.code !== 200 || !body.data || !body.data.user) {
+      throw new Error((body && body.msg) || t("loadWorkspaceFailed", { msg: "getInfo" }));
+    }
+    state.user = body.data.user;
+    var name = state.user.nickName || state.user.userName || "hede_ERP";
+    userName.textContent = name;
+    userSub.textContent = t("tenantTag", { id: state.user.tenantId || "—" }) + " · " + (state.user.userName || "");
+    avatar.textContent = name.slice(0, 1);
+  }
+
+  async function loadRouters() {
+    var body = await api("GET", "/getRouters");
+    state.routers = Array.isArray(body.data) ? body.data : [];
+    buildRouteIndex();
+  }
+
+  // ==================== 基础页面 ====================
+  async function renderDashboard(container) {
+    var results = await Promise.all([
+      api("GET", "/erp/bd/material/list?pageNum=1&pageSize=1").catch(function () { return null; }),
+      api("GET", "/erp/so/orderheader/list?pageNum=1&pageSize=1").catch(function () { return null; }),
+      api("GET", "/api/v1/erp/fin/vouchers?page=1&pageSize=1").catch(function () { return null; }),
+      api("GET", "/api/v1/erp/fin/receipts?page=1&pageSize=1").catch(function () { return null; }),
+    ]);
+    var materials = results[0] ? Number(results[0].total) || 0 : null;
+    var orders = results[1] ? Number(results[1].total) || 0 : null;
+    var vouchers = results[2] && results[2].data ? Number(results[2].data.total) || 0 : null;
+    var receipts = results[3] && results[3].data ? Number(results[3].data.total) || 0 : null;
+    var name = state.user ? state.user.nickName || state.user.userName : "hede_ERP";
+    var locale = i18n.meta();
+    var display = function (value) { return value === null ? "—" : escapeHtml(value); };
+    var financeParent = parentPathOf("/fin/vouchers");
+    var financeTitle = financeParent && state.groups[financeParent] ? state.groups[financeParent].title : t("vouchersTitle");
+    var tablesParent = parentPathOf("/system/tables");
+    var tablesTitle = tablesParent && state.groups[tablesParent] ? state.groups[tablesParent].title : "";
+
+    container.innerHTML =
+      '<div class="page-head"><div><h1>' + escapeHtml(t("greeting", { name: name })) + "</h1>" +
+      "<p>" + escapeHtml(t("dashboardWelcome")) + "</p></div></div>" +
       '<section class="stats">' +
-      '<div class="stat"><div class="stat-label">物料总数</div><div class="stat-value" id="stat-material">' + escapeHtml(mTotal) + "</div>" +
-      '<div class="stat-foot">来源 /erp/bd/material/list</div></div>' +
-      '<div class="stat stat--cyan"><div class="stat-label">销售订单总数</div><div class="stat-value" id="stat-order">' + escapeHtml(oTotal) + "</div>" +
-      '<div class="stat-foot">来源 /erp/so/orderheader/list</div></div>' +
-      '<div class="stat stat--ok"><div class="stat-label">当前租户</div><div class="stat-value" style="font-size:20px">' +
-      escapeHtml(state.user ? state.user.tenantId : "—") + "</div>" +
-      '<div class="stat-foot">' + escapeHtml(state.user ? state.user.userName : "") + " · 角色 admin</div></div>" +
+      '<div class="stat"><div class="stat-label">' + escapeHtml(t("statMaterials")) + '</div><div class="stat-value" id="stat-material">' + display(materials) + "</div>" +
+      '<div class="stat-foot">/erp/bd/material/list</div></div>' +
+      '<div class="stat stat--cyan"><div class="stat-label">' + escapeHtml(t("statOrders")) + '</div><div class="stat-value" id="stat-order">' + display(orders) + "</div>" +
+      '<div class="stat-foot">/erp/so/orderheader/list</div></div>' +
+      '<div class="stat stat--ok"><div class="stat-label">' + escapeHtml(t("statVouchers")) + '</div><div class="stat-value" id="stat-voucher">' + display(vouchers) + "</div>" +
+      '<div class="stat-foot">/api/v1/erp/fin/vouchers</div></div>' +
+      '<div class="stat stat--gold"><div class="stat-label">' + escapeHtml(t("statReceipts")) + '</div><div class="stat-value" id="stat-receipt">' + display(receipts) + "</div>" +
+      '<div class="stat-foot">/api/v1/erp/fin/receipts</div></div>' +
       "</section>" +
       '<section class="cards">' +
-      '<button type="button" class="card-link" data-path="/erp/bd/material"><strong>物料管理</strong>' +
-      "<span>查看物料编码、名称、规格与状态</span><em>进入物料列表 →</em></button>" +
-      '<button type="button" class="card-link" data-path="/erp/so/orderheader"><strong>销售订单</strong>' +
-      "<span>查看订单号、客户、金额与状态流转</span><em>进入销售订单 →</em></button>" +
-      '<button type="button" class="card-link" data-path="/system"><strong>系统管理</strong>' +
-      "<span>用户、角色、菜单、租户（POC 仅占位）</span><em>查看迁移状态 →</em></button>" +
+      '<button type="button" class="card-link" data-path="/bd/material"><strong>' + escapeHtml(t("materialsTitle")) + "</strong>" +
+      "<span>" + escapeHtml(t("cardMaterialsDesc")) + "</span><em>" + escapeHtml(t("cardGo")) + "</em></button>" +
+      '<button type="button" class="card-link" data-path="/so/orderheader"><strong>' + escapeHtml(t("ordersTitle")) + "</strong>" +
+      "<span>" + escapeHtml(t("cardOrdersDesc")) + "</span><em>" + escapeHtml(t("cardGo")) + "</em></button>" +
+      '<button type="button" class="card-link" data-path="/fin/vouchers"><strong>' + escapeHtml(financeTitle) + "</strong>" +
+      "<span>" + escapeHtml(t("cardFinanceDesc")) + "</span><em>" + escapeHtml(t("cardGo")) + "</em></button>" +
+      '<button type="button" class="card-link" data-path="/system/tables"><strong>' + escapeHtml(t("tablesTitle")) + "</strong>" +
+      "<span>" + escapeHtml(t("cardTablesDesc")) + "</span><em>" + escapeHtml(t("cardGo")) + "</em></button>" +
       "</section>" +
-      '<section class="panel"><div class="panel-head"><h2 class="panel-title">环境信息</h2>' +
-      '<span class="panel-note">登录态由 /auth/login 签发</span></div>' +
+      '<section class="panel"><div class="panel-head"><h2 class="panel-title">' + escapeHtml(t("quickLinks")) + "</h2>" +
+      '<span class="panel-note">' + escapeHtml(tablesTitle) + "</span></div>" +
       '<dl class="kv">' +
-      "<dt>认证接口</dt><dd class=\"mono\">" + escapeHtml(API_BASE) + "</dd>" +
-      "<dt>当前用户</dt><dd>" + escapeHtml(name) + "（" + escapeHtml(state.user ? state.user.userName : "") + "）</dd>" +
-      "<dt>令牌存储</dt><dd>sessionStorage（关闭标签页即失效）</dd>" +
-      "<dt>已加载菜单</dt><dd>" + state.routers.length + " 项（来自 /getRouters）</dd>" +
+      "<dt>" + escapeHtml(t("envAuthApi")) + '</dt><dd class="mono">' + escapeHtml(API_BASE) + "</dd>" +
+      "<dt>" + escapeHtml(t("envCurrentUser")) + "</dt><dd>" + escapeHtml(name) + "（" + escapeHtml(state.user ? state.user.userName : "") + "）</dd>" +
+      "<dt>" + escapeHtml(t("envLocale")) + "</dt><dd>" + escapeHtml(locale.native + " · " + locale.tag + (locale.rtl ? " · RTL" : "")) + "</dd>" +
+      "<dt>" + escapeHtml(t("envMenus")) + "</dt><dd>" + escapeHtml(t("envMenusValue", { n: Object.keys(state.flat).length })) + "</dd>" +
+      "<dt>" + escapeHtml(t("envToken")) + "</dt><dd>" + escapeHtml(t("envTokenValue")) + "</dd>" +
       "</dl></section>";
 
-    Array.prototype.forEach.call(content.querySelectorAll(".card-link"), function (button) {
+    Array.prototype.forEach.call(container.querySelectorAll(".card-link"), function (button) {
       button.addEventListener("click", function () {
-        window.location.hash = "#" + button.getAttribute("data-path");
+        navigate(button.getAttribute("data-path"));
       });
     });
   }
 
-  function renderMaterial() {
-    var data = state.materials;
-    if (!data) {
-      content.innerHTML = '<div class="panel"><div class="empty">正在加载物料…</div></div>';
-      return;
-    }
-    var rows = data.rows
+  async function renderMaterials(container) {
+    var body = await api("GET", "/erp/bd/material/list?pageNum=1&pageSize=50");
+    var rows = Array.isArray(body.rows) ? body.rows : [];
+    var total = Number(body.total) || 0;
+    var html = rows
       .map(function (row) {
+        var normal = String(row.status) === "0";
         return (
           "<tr>" +
           '<td class="mono">' + escapeHtml(row.materialCode) + "</td>" +
           "<td>" + escapeHtml(row.materialName || "—") + "</td>" +
           "<td>" + escapeHtml(row.materialSpec || "—") + "</td>" +
-          "<td>" + materialTag(row.status) + "</td>" +
-          '<td class="num">' + formatMoney(row.referencePrice) + "</td>" +
-          '<td class="num">' + escapeHtml(formatTime(row.createTime)) + "</td>" +
+          '<td><span class="tag ' + (normal ? "tag--ok" : "tag--muted") + '">' + escapeHtml(normal ? t("statusActive") : t("statusInactive")) + "</span></td>" +
+          '<td class="num">' + escapeHtml(root.formatMoney(row.referencePrice)) + "</td>" +
+          '<td class="num">' + escapeHtml(root.formatDateTime(row.createTime)) + "</td>" +
           "</tr>"
         );
       })
       .join("");
-    content.innerHTML =
-      '<div class="page-head"><div><h1>物料管理</h1>' +
-      "<p>真实数据来自 Rust 后端 /erp/bd/material/list（只读展示，POC 未做新增/编辑表单）。</p></div></div>" +
-      '<section class="panel"><div class="panel-head"><h2 class="panel-title">物料列表</h2>' +
-      '<span class="panel-note">共 ' + data.total + " 条</span></div>" +
+    container.innerHTML =
+      '<div class="page-head"><div><h1>' + escapeHtml(t("materialsTitle")) + "</h1>" +
+      "<p>" + escapeHtml(t("materialsDesc")) + "</p></div></div>" +
+      '<section class="panel"><div class="panel-head"><h2 class="panel-title">' + escapeHtml(t("materialsTitle")) + "</h2>" +
+      '<span class="panel-note">' + escapeHtml(t("totalRecords", { n: total })) + "</span></div>" +
       '<div class="table-wrap"><table><thead><tr>' +
-      "<th>物料编码</th><th>物料名称</th><th>规格</th><th>状态</th><th>参考价</th><th>创建时间</th>" +
+      "<th>" + escapeHtml(t("colMaterialCode")) + "</th><th>" + escapeHtml(t("colMaterialName")) + "</th><th>" + escapeHtml(t("colSpec")) +
+      "</th><th>" + escapeHtml(t("colStatus")) + '</th><th class="num">' + escapeHtml(t("colReferencePrice")) + '</th><th class="num">' + escapeHtml(t("colCreatedAt")) + "</th>" +
       "</tr></thead><tbody>" +
-      (rows || '<tr><td colspan="6" class="empty">暂无物料数据</td></tr>') +
+      (html || '<tr><td colspan="6" class="empty">' + escapeHtml(t("noData")) + "</td></tr>") +
       "</tbody></table></div></section>";
   }
 
-  function renderOrder() {
-    var data = state.orders;
-    if (!data) {
-      content.innerHTML = '<div class="panel"><div class="empty">正在加载销售订单…</div></div>';
-      return;
-    }
-    var rows = data.rows
+  var ORDER_TAG_CLASS = {
+    DRAFT: "tag--muted",
+    CONFIRMED: "tag--ok",
+    CHECKED_OK: "tag--ok",
+    APPROVED: "tag--ok",
+    CANCELLED: "tag--danger",
+    REJECTED: "tag--danger",
+    CLOSED: "tag--warn",
+  };
+
+  async function renderOrders(container) {
+    var body = await api("GET", "/erp/so/orderheader/list?pageNum=1&pageSize=50");
+    var rows = Array.isArray(body.rows) ? body.rows : [];
+    var total = Number(body.total) || 0;
+    var html = rows
       .map(function (row) {
+        var cls = ORDER_TAG_CLASS[row.orderStatus] || "tag--muted";
         return (
           "<tr>" +
           '<td class="mono">' + escapeHtml(row.soNo) + "</td>" +
           "<td>" + escapeHtml(row.clientName || "—") + "</td>" +
-          "<td>" + orderTag(row.orderStatus) + "</td>" +
+          '<td><span class="tag ' + cls + '">' + escapeHtml(enumLabel("order", row.orderStatus)) + "</span></td>" +
           "<td>" + escapeHtml(row.currency || "—") + "</td>" +
-          '<td class="num">' + formatMoney(row.totalAmount) + "</td>" +
-          '<td class="num">' + escapeHtml(formatTime(row.orderDate)) + "</td>" +
+          '<td class="num">' + escapeHtml(root.formatMoney(row.totalAmount)) + "</td>" +
+          '<td class="num">' + escapeHtml(root.formatDate(row.orderDate)) + "</td>" +
           "</tr>"
         );
       })
       .join("");
-    content.innerHTML =
-      '<div class="page-head"><div><h1>销售订单</h1>' +
-      "<p>真实数据来自 Rust 后端 /erp/so/orderheader/list（只读展示，状态流转在接口层已实现）。</p></div></div>" +
-      '<section class="panel"><div class="panel-head"><h2 class="panel-title">订单列表</h2>' +
-      '<span class="panel-note">共 ' + data.total + " 条</span></div>" +
+    container.innerHTML =
+      '<div class="page-head"><div><h1>' + escapeHtml(t("ordersTitle")) + "</h1>" +
+      "<p>" + escapeHtml(t("ordersDesc")) + "</p></div></div>" +
+      '<section class="panel"><div class="panel-head"><h2 class="panel-title">' + escapeHtml(t("ordersTitle")) + "</h2>" +
+      '<span class="panel-note">' + escapeHtml(t("totalRecords", { n: total })) + "</span></div>" +
       '<div class="table-wrap"><table><thead><tr>' +
-      "<th>订单号</th><th>客户</th><th>状态</th><th>币种</th><th>订单金额</th><th>下单时间</th>" +
+      "<th>" + escapeHtml(t("colOrderNo")) + "</th><th>" + escapeHtml(t("colCustomer")) + "</th><th>" + escapeHtml(t("colOrderStatus")) +
+      "</th><th>" + escapeHtml(t("colCurrency")) + '</th><th class="num">' + escapeHtml(t("colTotalAmount")) + '</th><th class="num">' + escapeHtml(t("colOrderDate")) + "</th>" +
       "</tr></thead><tbody>" +
-      (rows || '<tr><td colspan="6" class="empty">暂无销售订单</td></tr>') +
+      (html || '<tr><td colspan="6" class="empty">' + escapeHtml(t("noData")) + "</td></tr>") +
       "</tbody></table></div></section>";
   }
 
-  function renderSystem() {
-    content.innerHTML =
-      '<div class="page-head"><div><h1>系统管理</h1>' +
-      "<p>用户 / 角色 / 菜单 / 租户管理尚未迁移到 Rust 后端，本页为占位。</p></div></div>" +
-      '<section class="panel"><div class="placeholder">' +
-      "<strong>该模块为 POC 占位页</strong>" +
-      "登录认证与菜单骨架已接入；系统管理的增删改查、RBAC 权限与租户数据隔离仍在 P0/P1 清单中。" +
-      "</div></section>";
+  async function renderSystem(container) {
+    var locales = i18n
+      .localeList()
+      .map(function (item) {
+        return item.native + " (" + item.tag + (item.rtl ? ", RTL" : "") + ")";
+      })
+      .join(" · ");
+    container.innerHTML =
+      '<div class="page-head"><div><h1>' + escapeHtml(t("systemTitle")) + "</h1>" +
+      "<p>" + escapeHtml(t("systemDesc")) + "</p></div></div>" +
+      '<section class="panel"><div class="panel-head"><h2 class="panel-title">hede_ERP</h2>' +
+      '<span class="panel-note">' + escapeHtml(i18n.tag()) + "</span></div>" +
+      '<dl class="kv">' +
+      "<dt>" + escapeHtml(t("sysApiBase")) + '</dt><dd class="mono">' + escapeHtml(API_BASE) + "</dd>" +
+      "<dt>" + escapeHtml(t("sysLocaleList")) + "</dt><dd>" + escapeHtml(locales) + "</dd>" +
+      "<dt>" + escapeHtml(t("sysModules")) + "</dt><dd>" + escapeHtml(t("sysModulesValue")) + "</dd>" +
+      "<dt>" + escapeHtml(t("sysPending")) + "</dt><dd>" + escapeHtml(t("sysPendingValue")) + "</dd>" +
+      "<dt>" + escapeHtml(t("sysNote")) + "</dt><dd>" + escapeHtml(t("sysNoteValue")) + "</dd>" +
+      "</dl></section>";
+  }
+
+  registerPage("dashboard/index", renderDashboard);
+  registerPage("erp/material/index", renderMaterials);
+  registerPage("erp/order/index", renderOrders);
+  registerPage("system/index", renderSystem);
+
+  // ==================== 渲染 ====================
+  function renderError(container, error) {
+    container.innerHTML =
+      '<section class="panel"><div class="placeholder"><strong>' +
+      escapeHtml(t("opFailed", { msg: error && error.message ? error.message : String(error || "") })) +
+      "</strong></div></section>";
   }
 
   async function render() {
-    var path = currentRoute();
-    var route = routeByPath(path);
-    var component = route ? route.component : "dashboard/index";
-    var title = route && route.meta ? route.meta.title : "工作台";
-    pageTitle.textContent = title;
-    renderNav(route ? route.path : path);
+    var route = resolveRoute();
+    var component = route && route.component ? route.component : "dashboard/index";
+    var title = route && route.meta ? route.meta.title : "hede_ERP";
+    pageTitle.textContent = title || "hede_ERP";
+    renderNav(route ? route.path : "/index");
 
-    if (component === "dashboard/index") {
-      renderDashboard();
-      await Promise.all([
-        loadMaterials().catch(function () {}),
-        loadOrders().catch(function () {}),
-      ]);
-      renderDashboard();
-      renderNav(route ? route.path : path);
-    } else if (component === "erp/material/index") {
-      renderMaterial();
-      try {
-        await loadMaterials();
-      } catch (error) {
-        state.errors.materials = error.message;
-      }
-      renderMaterial();
-      renderNav(route ? route.path : path);
-    } else if (component === "erp/order/index") {
-      renderOrder();
-      try {
-        await loadOrders();
-      } catch (error) {
-        state.errors.orders = error.message;
-      }
-      renderOrder();
-      renderNav(route ? route.path : path);
-    } else {
-      renderSystem();
+    var pageEl = document.createElement("div");
+    pageEl.className = "page";
+    pageEl.innerHTML = '<section class="panel"><div class="empty">' + escapeHtml(t("loading")) + "</div></section>";
+    content.textContent = "";
+    content.appendChild(pageEl);
+
+    var fn = state.pages[component];
+    if (!fn && component.indexOf("generic/") === 0 && root.tablesPage) {
+      fn = function (el, r) {
+        return root.tablesPage(el, r, component.slice("generic/".length));
+      };
+    }
+    if (!fn) {
+      pageEl.innerHTML =
+        '<section class="panel"><div class="placeholder"><strong>' + escapeHtml(component) + "</strong>" + escapeHtml(t("sysNoteValue")) + "</div></section>";
+      return;
+    }
+    try {
+      await fn(pageEl, route);
+    } catch (error) {
+      renderError(pageEl, error);
     }
   }
+
+  root.rerender = render;
 
   // ==================== 退出登录 ====================
   logoutBtn.addEventListener("click", async function () {
@@ -379,30 +721,63 @@
     backToLogin();
   });
 
+  if (langSelect) {
+    var populateLocales = function () {
+      langSelect.textContent = "";
+      i18n.localeList().forEach(function (item) {
+        var option = document.createElement("option");
+        option.value = item.code;
+        option.textContent = item.native;
+        langSelect.appendChild(option);
+      });
+      langSelect.value = i18n.current();
+    };
+    populateLocales();
+    langSelect.addEventListener("change", async function () {
+      i18n.setLocale(langSelect.value);
+      i18n.applyDocument();
+      await Promise.all([
+        i18n.loadEntries(API_BASE, "status").catch(function () {}),
+        loadRouters().catch(function () {}),
+      ]);
+      applyShellTexts();
+      await render();
+    });
+  }
+
   window.addEventListener("hashchange", function () {
     render();
   });
 
   // ==================== 初始化 ====================
-  async function boot_() {
+  async function start() {
     state.token = getToken();
     if (!state.token) {
       backToLogin();
       return;
     }
+    applyShellTexts();
     try {
-      var okUser = await loadUser();
-      if (!okUser) return;
-      var okRouters = await loadRouters();
-      if (!okRouters) return;
+      await loadUser();
+      await Promise.all([
+        i18n.loadEntries(API_BASE, "status").catch(function () {}),
+        loadRouters(),
+      ]);
+      if (!window.location.hash || window.location.hash === "#" || window.location.hash === "#/") {
+        try {
+          window.history.replaceState(null, "", "#/index");
+        } catch (error) {
+          window.location.hash = "#/index";
+        }
+      }
       app.hidden = false;
       boot.hidden = true;
       await render();
     } catch (error) {
-      showToast("无法连接认证服务：" + error.message, "error");
-      boot.textContent = "加载工作台失败：" + error.message;
+      showToast(t("loadWorkspaceFailed", { msg: error.message }), "error");
+      boot.textContent = t("loadWorkspaceFailed", { msg: error.message });
     }
   }
 
-  boot_();
+  start();
 })();

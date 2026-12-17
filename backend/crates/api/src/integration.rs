@@ -4,8 +4,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hede_common::{ApiEnvelope, AppError};
-use hede_infra::repositories::integration as repo;
+use hede_ERP_common::{ApiEnvelope, AppError};
+use hede_ERP_infra::repositories::integration as repo;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -30,7 +30,7 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn require_api_key(req: Request, next: Next) -> Response {
-    if let Ok(expected) = std::env::var("HEDE_API_KEY") {
+    if let Ok(expected) = std::env::var("HEDE_ERP_API_KEY") {
         let expected = expected.trim();
         if !expected.is_empty() {
             let provided = req
@@ -123,7 +123,7 @@ async fn iot_bridge() -> Json<ApiEnvelope<Value>> {
     Json(ApiEnvelope::ok(json!({
         "mqttEnabled": enabled,
         "brokerUrl": std::env::var("MQTT_BROKER_URL").unwrap_or_else(|_| "tcp://127.0.0.1:18883".to_string()),
-        "topic": std::env::var("MQTT_TOPIC").unwrap_or_else(|_| "hede/iot/#".to_string()),
+        "topic": std::env::var("MQTT_TOPIC").unwrap_or_else(|_| "hede_ERP/iot/#".to_string()),
         "httpIngest": "/api/v1/integration/iot/telemetry",
     })))
 }
@@ -213,7 +213,7 @@ async fn chat(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or("你是 hede-ERP 助手。优先依据以下企业知识库回答；资料不足时直接说明。");
+        .unwrap_or("你是 hede_ERP 助手。优先依据以下企业知识库回答；资料不足时直接说明。");
     let system = format!(
         "{base_prompt}\n{}",
         if context.is_empty() {
@@ -288,7 +288,7 @@ async fn mcp_rpc(State(state): State<AppState>, Json(body): Json<Value>) -> Json
         "initialize" => Ok(json!({
             "protocolVersion": "2024-11-05",
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "hede-ERP", "version": "0.1.0"},
+            "serverInfo": {"name": "hede_ERP", "version": "0.1.0"},
         })),
         "notifications/initialized" | "ping" => Ok(json!({})),
         "tools/list" => match repo::list_mcp_tools(&state.pool).await {
@@ -334,8 +334,8 @@ async fn mcp_rpc(State(state): State<AppState>, Json(body): Json<Value>) -> Json
 }
 
 async fn call_mcp_tool(endpoint: &str, arguments: &Value) -> Result<Value, String> {
-    let base = std::env::var("HEDE_SELF_BASE_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string());
+    let base = std::env::var("HEDE_ERP_SELF_BASE_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:8082".to_string());
     let url = format!("{}{}", base.trim_end_matches('/'), endpoint);
     let client = reqwest::Client::new();
     let args = if arguments.is_object() {
@@ -349,7 +349,7 @@ async fn call_mcp_tool(endpoint: &str, arguments: &Value) -> Result<Value, Strin
     } else {
         client.get(&url).query(&args)
     };
-    if let Ok(key) = std::env::var("HEDE_API_KEY") {
+    if let Ok(key) = std::env::var("HEDE_ERP_API_KEY") {
         if !key.trim().is_empty() {
             request = request.header("x-api-key", key.trim());
         }

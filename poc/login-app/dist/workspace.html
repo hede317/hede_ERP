@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" dir="ltr">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" href="data:," />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>hede-ERP 工作台</title>
+    <title>hede_ERP 工作台</title>
     <link rel="stylesheet" href="workspace.css" />
   </head>
   <body>
@@ -21,20 +22,26 @@
               </defs>
             </svg>
           </span>
-          <span class="side-name">hede-ERP</span>
+          <span class="side-name">hede_ERP</span>
         </div>
         <nav class="nav" id="nav" aria-label="主导航"></nav>
-        <div class="side-foot">POC 演示环境 · 非生产数据</div>
+        <div class="side-foot" data-i18n="sideFoot">国际版 POC 演示环境 · 非生产数据</div>
       </aside>
 
       <div class="main">
         <header class="topbar">
           <div class="crumb">
-            <span class="crumb-root">hede-ERP</span>
+            <span class="crumb-root">hede_ERP</span>
             <span class="crumb-sep">/</span>
             <span class="crumb-current" id="page-title">工作台</span>
           </div>
           <div class="top-right">
+            <div class="lang-switch">
+              <span class="lang-switch-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.2 3.5 8.5S14.4 18.1 12 20.5C9.6 18.1 8.5 15.3 8.5 12S9.6 5.9 12 3.5Z"/></svg>
+              </span>
+              <select id="lang-select" class="lang-select" data-i18n-aria-label="langLabel" aria-label="语言"></select>
+            </div>
             <span class="user-chip">
               <span class="avatar" id="avatar">管</span>
               <span class="user-meta">
@@ -42,7 +49,7 @@
                 <span class="user-sub" id="user-sub">租户 000000</span>
               </span>
             </span>
-            <button class="logout-btn" id="logout-btn" type="button">退出登录</button>
+            <button class="logout-btn" id="logout-btn" type="button" data-i18n="logout">退出登录</button>
           </div>
         </header>
 
@@ -51,7 +58,11 @@
     </div>
 
     <div class="boot" id="boot">正在加载工作台…</div>
+    <div id="modal-root"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="i18n.js"></script>
     <script src="workspace.js"></script>
+    <script src="finance.js"></script>
+    <script src="tables.js"></script>
   </body>
 </html>

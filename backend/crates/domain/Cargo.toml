@@ -1,5 +1,5 @@
 [package]
-name = "hede-domain"
+name = "hede_ERP_domain"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

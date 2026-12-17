@@ -1,3 +1,4 @@
+pub mod finance;
 pub mod material;
 pub mod sales_order;
 
@@ -33,6 +34,38 @@ pub fn router() -> Router<AppState> {
         .route(
             "/so/orderheader",
             post(sales_order::create).put(sales_order::update),
+        )
+        // ---- 财务闭环（总账） ----
+        .route(
+            "/fin/accounts",
+            get(finance::list_accounts).post(finance::create_account),
+        )
+        .route(
+            "/fin/accounts/{account_id}",
+            put(finance::update_account).delete(finance::delete_account),
+        )
+        .route("/fin/periods", get(finance::list_periods))
+        .route(
+            "/fin/vouchers",
+            get(finance::list_vouchers).post(finance::create_voucher),
+        )
+        .route(
+            "/fin/vouchers/{voucher_id}",
+            get(finance::get_voucher)
+                .put(finance::update_voucher)
+                .delete(finance::delete_voucher),
+        )
+        .route("/fin/vouchers/{voucher_id}/post", post(finance::post_voucher))
+        .route(
+            "/fin/vouchers/{voucher_id}/unpost",
+            post(finance::unpost_voucher),
+        )
+        .route("/fin/trial-balance", get(finance::trial_balance))
+        .route("/fin/balance-sheet", get(finance::balance_sheet))
+        .route("/fin/income-statement", get(finance::income_statement))
+        .route(
+            "/fin/receipts",
+            get(finance::list_receipts).post(finance::create_receipt),
         )
 }
 

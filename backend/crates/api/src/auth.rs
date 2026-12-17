@@ -1,16 +1,18 @@
 //! 原 Vue 登录页兼容的认证接口（RuoYi 风格响应）。
-//! 验证码存内存（单实例 POC）；生产应换 Redis。JWT 密钥读 HEDE_JWT_SECRET。
+//! 验证码存内存（单实例 POC）；生产应换 Redis。JWT 密钥读 HEDE_ERP_JWT_SECRET。
+//! 所有面向用户的提示文案通过 `hede_ERP_common::i18n` 按请求语言（zh/en/pt/fr/ur/bn）返回。
 
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
+use hede_ERP_common::i18n::{t, Locale};
 use image::codecs::gif::GifEncoder;
 use image::{Frame, Rgba, RgbaImage};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
@@ -19,6 +21,7 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::locale;
 use crate::routes::AppState;
 
 #[derive(Clone)]
@@ -28,6 +31,11 @@ pub struct CaptchaEntry {
 }
 
 pub type CaptchaStore = Arc<Mutex<HashMap<String, CaptchaEntry>>>;
+
+#[derive(Debug, Deserialize, Default)]
+pub struct LangOnly {
+    pub lang: Option<String>,
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -41,8 +49,12 @@ fn ok(data: Value) -> Json<Value> {
     Json(json!({"code": 200, "msg": "操作成功", "data": data}))
 }
 
-fn fail(msg: &str) -> Json<Value> {
-    Json(json!({"code": 500, "msg": msg}))
+fn ok_l(locale: Locale, data: Value) -> Json<Value> {
+    Json(json!({"code": 200, "msg": t(locale, "ok"), "data": data}))
+}
+
+fn fail_l(_locale: Locale, message: &str) -> Json<Value> {
+    Json(json!({"code": 500, "msg": message}))
 }
 
 async fn tenant_list(State(state): State<AppState>) -> Json<Value> {
@@ -68,14 +80,19 @@ async fn tenant_list(State(state): State<AppState>) -> Json<Value> {
     if list.is_empty() {
         list.push(json!({
             "tenantId": "000000",
-            "companyName": "hede-ERP 演示租户",
+            "companyName": "hede_ERP 演示租户",
             "domain": null,
         }));
     }
     ok(json!({"tenantEnabled": true, "voList": list}))
 }
 
-async fn captcha_code(State(state): State<AppState>) -> Json<Value> {
+async fn captcha_code(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<LangOnly>,
+) -> Json<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
     let bytes = Uuid::new_v4().into_bytes();
     let mut code = String::with_capacity(4);
     for index in 0..4 {
@@ -84,7 +101,7 @@ async fn captcha_code(State(state): State<AppState>) -> Json<Value> {
 
     let gif = match render_captcha_gif(&code) {
         Ok(gif) => gif,
-        Err(err) => return fail(&format!("验证码生成失败: {err}")),
+        Err(_) => return fail_l(locale, t(locale, "auth.captcha_render")),
     };
     let img = base64::engine::general_purpose::STANDARD.encode(gif);
     let uuid = Uuid::new_v4().simple().to_string();
@@ -99,11 +116,11 @@ async fn captcha_code(State(state): State<AppState>) -> Json<Value> {
             },
         );
     }
-    let mut data = json!({"captchaEnabled": true, "uuid": uuid, "img": img});
-    if std::env::var("HEDE_CAPTCHA_DEBUG").map(|v| v == "true").unwrap_or(false) {
+    let mut data = json!({"captchaEnabled": true, "uuid": uuid, "img": img, "locale": locale.code()});
+    if std::env::var("HEDE_ERP_CAPTCHA_DEBUG").map(|v| v == "true").unwrap_or(false) {
         data["debugCode"] = json!(code);
     }
-    ok(data)
+    Json(json!({"code": 200, "msg": t(locale, "ok"), "data": data}))
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,11 +144,17 @@ struct Claims {
 }
 
 fn jwt_secret() -> String {
-    std::env::var("HEDE_JWT_SECRET")
-        .unwrap_or_else(|_| "hede-erp-dev-secret-change-me".to_string())
+    std::env::var("HEDE_ERP_JWT_SECRET")
+        .unwrap_or_else(|_| "hede_ERP-dev-secret-change-me".to_string())
 }
 
-async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>) -> Json<Value> {
+async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<LangOnly>,
+    Json(body): Json<LoginRequest>,
+) -> Json<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
     let tenant_id = body.tenant_id.unwrap_or_default().trim().to_string();
     let username = body.username.unwrap_or_default().trim().to_string();
     let password = body.password.unwrap_or_default();
@@ -140,35 +163,35 @@ async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>) ->
     let client_id = body
         .client_id
         .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| "hede-erp-poc".to_string());
+        .unwrap_or_else(|| "hede_ERP-poc".to_string());
 
     if tenant_id.is_empty() {
-        return fail("租户编号不能为空");
+        return fail_l(locale, t(locale, "auth.tenant_required"));
     }
     if username.is_empty() {
-        return fail("用户名不能为空");
+        return fail_l(locale, t(locale, "auth.username_required"));
     }
     if password.is_empty() {
-        return fail("密码不能为空");
+        return fail_l(locale, t(locale, "auth.password_required"));
     }
     if code.is_empty() || uuid.is_empty() {
-        return fail("验证码不能为空");
+        return fail_l(locale, t(locale, "auth.captcha_required"));
     }
 
     let captcha_ok = {
         let mut store = match state.captcha.lock() {
             Ok(store) => store,
-            Err(_) => return fail("验证码服务暂不可用"),
+            Err(_) => return fail_l(locale, t(locale, "auth.captcha_unavailable")),
         };
         match store.remove(&uuid) {
-            None => Err("验证码已失效"),
-            Some(entry) if entry.expires_at <= Instant::now() => Err("验证码已过期"),
-            Some(entry) if !entry.code.eq_ignore_ascii_case(&code) => Err("验证码错误"),
+            None => Err(t(locale, "auth.captcha_invalid")),
+            Some(entry) if entry.expires_at <= Instant::now() => Err(t(locale, "auth.captcha_expired")),
+            Some(entry) if !entry.code.eq_ignore_ascii_case(&code) => Err(t(locale, "auth.captcha_wrong")),
             Some(_) => Ok(()),
         }
     };
     if let Err(message) = captcha_ok {
-        return fail(message);
+        return fail_l(locale, message);
     }
 
     let row = match sqlx::query(
@@ -181,19 +204,19 @@ async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>) ->
     .await
     {
         Ok(row) => row,
-        Err(err) => return fail(&format!("用户查询失败: {err}")),
+        Err(_) => return fail_l(locale, t(locale, "auth.user_query_failed")),
     };
     let Some(row) = row else {
-        return fail("用户不存在");
+        return fail_l(locale, t(locale, "auth.user_not_found"));
     };
     let status: Option<String> = row.try_get("status").ok();
     if status.as_deref().unwrap_or("0") != "0" {
-        return fail("用户已被停用");
+        return fail_l(locale, t(locale, "auth.user_disabled"));
     }
     let hash: String = row.try_get("password").unwrap_or_default();
     let password_ok = bcrypt::verify(&password, &hash).unwrap_or(false);
     if !password_ok {
-        return fail("密码错误");
+        return fail_l(locale, t(locale, "auth.password_wrong"));
     }
 
     let user_id: i64 = row.try_get("user_id").unwrap_or(0);
@@ -213,31 +236,36 @@ async fn login(State(state): State<AppState>, Json(body): Json<LoginRequest>) ->
         &EncodingKey::from_secret(jwt_secret().as_bytes()),
     ) {
         Ok(token) => token,
-        Err(err) => return fail(&format!("令牌签发失败: {err}")),
+        Err(_) => return fail_l(locale, t(locale, "auth.token_failed")),
     };
     let _ = sqlx::query("UPDATE sys_user SET login_date = now() WHERE user_id = $1")
         .bind(user_id)
         .execute(&state.pool)
         .await;
 
-    ok(json!({
-        "access_token": token,
-        "refresh_token": "",
-        "expire_in": expire_in,
-        "refresh_expire_in": 0,
-        "client_id": client_id,
-        "scope": "openid",
-        "openid": "",
-    }))
+    ok_l(
+        locale,
+        json!({
+            "access_token": token,
+            "refresh_token": "",
+            "expire_in": expire_in,
+            "refresh_expire_in": 0,
+            "client_id": client_id,
+            "scope": "openid",
+            "openid": "",
+        }),
+    )
 }
 
-async fn logout() -> Json<Value> {
-    Json(json!({"code": 200, "msg": "退出成功", "data": null}))
+async fn logout(
+    headers: HeaderMap,
+    Query(query): Query<LangOnly>,
+) -> Json<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    Json(json!({"code": 200, "msg": t(locale, "auth.logout_ok"), "data": null}))
 }
 
-/// 登录后菜单骨架（RuoYi `/getRouters` 兼容）。POC 阶段为静态菜单；
-/// `sys_menu` 表结构已迁移但尚无业务种子数据，接入权限时改为查表并按角色裁剪。
-pub async fn get_routers(headers: HeaderMap) -> Json<Value> {
+fn bearer_claims(headers: &HeaderMap) -> Result<Claims, &'static str> {
     let token = headers
         .get("authorization")
         .and_then(|value| value.to_str().ok())
@@ -245,66 +273,121 @@ pub async fn get_routers(headers: HeaderMap) -> Json<Value> {
         .map(str::trim)
         .filter(|value| !value.is_empty());
     let Some(token) = token else {
-        return Json(json!({"code": 401, "msg": "未登录"}));
+        return Err("auth.unauthorized");
     };
     let mut validation = Validation::default();
     validation.validate_exp = true;
-    if decode::<Claims>(
+    decode::<Claims>(
         token,
         &DecodingKey::from_secret(jwt_secret().as_bytes()),
         &validation,
     )
-    .is_err()
-    {
-        return Json(json!({"code": 401, "msg": "登录状态已失效"}));
-    }
-    ok(json!([
-        {
-            "name": "Index",
-            "path": "/index",
-            "component": "dashboard/index",
-            "meta": {"title": "工作台", "icon": "dashboard"}
-        },
-        {
-            "name": "Material",
-            "path": "/erp/bd/material",
-            "component": "erp/material/index",
-            "meta": {"title": "物料管理", "icon": "material"}
-        },
-        {
-            "name": "SalesOrder",
-            "path": "/erp/so/orderheader",
-            "component": "erp/order/index",
-            "meta": {"title": "销售订单", "icon": "order"}
-        },
-        {
-            "name": "System",
-            "path": "/system",
-            "component": "system/index",
-            "meta": {"title": "系统管理", "icon": "system"}
-        }
-    ]))
+    .map(|data| data.claims)
+    .map_err(|_| "auth.expired")
 }
 
-pub async fn get_info(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
-    let token = headers
-        .get("authorization")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let Some(token) = token else {
-        return Json(json!({"code": 401, "msg": "未登录"}));
+/// 登录后菜单（RuoYi `/getRouters` 兼容）：从 `sys_menu` 读取目录/页面，
+/// 标题按请求语言从 `sys_i18n_entry(namespace='menu')` 取译文（缺失回退中文菜单名）。
+pub async fn get_routers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<LangOnly>,
+) -> Json<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let claims = match bearer_claims(&headers) {
+        Ok(claims) => claims,
+        Err(key) => {
+            let code = if key == "auth.unauthorized" { 401 } else { 401 };
+            return Json(json!({"code": code, "msg": t(locale, key)}));
+        }
     };
-    let mut validation = Validation::default();
-    validation.validate_exp = true;
-    let claims = match decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(jwt_secret().as_bytes()),
-        &validation,
-    ) {
-        Ok(data) => data.claims,
-        Err(_) => return Json(json!({"code": 401, "msg": "登录状态已失效"})),
+    let _ = claims;
+
+    let rows = match sqlx::query(
+        "SELECT m.menu_id, m.parent_id, m.order_num, m.path, m.component, m.menu_type, m.icon, \
+                COALESCE(i.text, m.menu_name) AS title \
+         FROM sys_menu m \
+         LEFT JOIN sys_i18n_entry i ON i.namespace = 'menu' AND i.entity_key = CAST(m.menu_id AS text) AND i.locale = $1 \
+         WHERE m.status = '0' AND m.visible = '0' AND m.menu_type IN ('M', 'C') \
+         ORDER BY m.parent_id, m.order_num, m.menu_id",
+    )
+    .bind(locale.code())
+    .fetch_all(&state.pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return Json(json!({"code": 500, "msg": t(locale, "auth.user_query_failed")})),
+    };
+
+    #[derive(Clone)]
+    struct MenuRow {
+        menu_id: i64,
+        parent_id: i64,
+        path: String,
+        component: String,
+        menu_type: String,
+        icon: Option<String>,
+        title: String,
+    }
+    let menus: Vec<MenuRow> = rows
+        .into_iter()
+        .map(|row| MenuRow {
+            menu_id: row.try_get::<i64, _>("menu_id").unwrap_or(0),
+            parent_id: row.try_get::<Option<i64>, _>("parent_id").ok().flatten().unwrap_or(0),
+            path: row.try_get::<String, _>("path").unwrap_or_default(),
+            component: row.try_get::<String, _>("component").unwrap_or_default(),
+            menu_type: row.try_get::<String, _>("menu_type").unwrap_or_default(),
+            icon: row.try_get::<Option<String>, _>("icon").ok().flatten(),
+            title: row.try_get::<String, _>("title").unwrap_or_default(),
+        })
+        .collect();
+
+    let mut routers: Vec<Value> = Vec::new();
+    for menu in menus.iter().filter(|menu| menu.parent_id == 0) {
+        let name = format!("Menu{}", menu.menu_id);
+        if menu.menu_type == "M" {
+            let children: Vec<Value> = menus
+                .iter()
+                .filter(|child| child.parent_id == menu.menu_id && child.menu_type == "C")
+                .map(|child| {
+                    json!({
+                        "name": format!("Menu{}", child.menu_id),
+                        "path": child.path,
+                        "component": child.component,
+                        "meta": {"title": child.title, "icon": child.icon.clone().unwrap_or_default()},
+                    })
+                })
+                .collect();
+            routers.push(json!({
+                "name": name,
+                "path": menu.path,
+                "component": "Layout",
+                "redirect": "noRedirect",
+                "meta": {"title": menu.title, "icon": menu.icon.clone().unwrap_or_default()},
+                "children": children,
+            }));
+        } else {
+            routers.push(json!({
+                "name": name,
+                "path": menu.path,
+                "component": menu.component,
+                "meta": {"title": menu.title, "icon": menu.icon.clone().unwrap_or_default()},
+            }));
+        }
+    }
+    ok_l(locale, Value::Array(routers))
+}
+
+pub async fn get_info(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Json<Value> {
+    let locale = locale::resolve(&headers, None);
+    let claims = match bearer_claims(&headers) {
+        Ok(claims) => claims,
+        Err(key) => {
+            return Json(json!({"code": 401, "msg": t(locale, key)}));
+        }
     };
     let user_id: i64 = claims.sub.parse().unwrap_or(0);
 
@@ -317,10 +400,10 @@ pub async fn get_info(State(state): State<AppState>, headers: HeaderMap) -> Json
     .await
     {
         Ok(row) => row,
-        Err(err) => return fail(&format!("用户查询失败: {err}")),
+        Err(_) => return fail_l(locale, t(locale, "auth.user_query_failed")),
     };
     let Some(row) = row else {
-        return Json(json!({"code": 401, "msg": "用户不存在"}));
+        return Json(json!({"code": 401, "msg": t(locale, "auth.user_not_found")}));
     };
     let user = json!({
         "userId": row.try_get::<i64, _>("user_id").unwrap_or(0),
@@ -333,11 +416,14 @@ pub async fn get_info(State(state): State<AppState>, headers: HeaderMap) -> Json
         "sex": row.try_get::<Option<String>, _>("sex").ok().flatten(),
         "status": row.try_get::<Option<String>, _>("status").ok().flatten(),
     });
-    ok(json!({
-        "user": user,
-        "roles": ["admin"],
-        "permissions": ["*:*:*"],
-    }))
+    ok_l(
+        locale,
+        json!({
+            "user": user,
+            "roles": ["admin"],
+            "permissions": ["*:*:*"],
+        }),
+    )
 }
 
 const DIGIT_FONT: [[u8; 7]; 10] = [
@@ -359,14 +445,12 @@ fn render_captcha_gif(code: &str) -> Result<Vec<u8>, String> {
     let mut img = RgbaImage::from_pixel(width, height, Rgba([8, 18, 38, 255]));
     let noise = Uuid::new_v4().into_bytes();
 
-    // 背景噪点
     for i in 0..220usize {
         let x = (noise[i % 16] as u32 * 37 + i as u32 * 13) % width;
         let y = (noise[(i + 5) % 16] as u32 * 29 + i as u32 * 7) % height;
         let shade = 60 + (noise[(i + 3) % 16] % 90);
         img.put_pixel(x, y, Rgba([shade / 2, shade, shade + 20, 255]));
     }
-    // 干扰斜线
     for offset in 0..3u32 {
         let base = noise[(offset + 1) as usize] as u32;
         for x in 0..width {

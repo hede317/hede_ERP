@@ -1,4 +1,4 @@
--- Nexus-ERP Rust 骨架：只建立模块边界与少量示例表，用于验证 PostgreSQL 通路。
+-- hede_ERP Rust 骨架：只建立模块边界与少量示例表，用于验证 PostgreSQL 通路。
 
 CREATE TABLE IF NOT EXISTS core_module (
     id      BIGSERIAL PRIMARY KEY,

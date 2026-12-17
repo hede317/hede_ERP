@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
-use hede_common::AppError;
-use hede_domain::amounts::{self, LineAmount, LineInput};
-use hede_domain::erp::{
+use hede_ERP_common::AppError;
+use hede_ERP_domain::amounts::{self, LineAmount, LineInput};
+use hede_ERP_domain::erp::{
     SalesOrderCreate, SalesOrderDetail, SalesOrderHeader, SalesOrderLine, SalesOrderLineInput,
     SalesOrderUpdate,
 };

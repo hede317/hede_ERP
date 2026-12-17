@@ -1,12 +1,12 @@
 [package]
-name = "hede-infra"
+name = "hede_ERP_infra"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-hede-common = { path = "../common" }
-hede-domain = { path = "../domain" }
+hede_ERP_common = { path = "../common" }
+hede_ERP_domain = { path = "../domain" }
 sqlx.workspace = true
 anyhow.workspace = true
 tracing.workspace = true

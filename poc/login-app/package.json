@@ -1,8 +1,8 @@
 {
-  "name": "nexus-login-static",
+  "name": "hede_ERP-login-app",
   "private": true,
   "version": "1.0.0",
-  "description": "Static rebuild of the NexusERP login page",
+  "description": "hede_ERP 国际版静态前端（登录页 + 工作台，六语言含 RTL）",
   "scripts": {
     "build": "node build.mjs"
   }

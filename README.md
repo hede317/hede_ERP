@@ -4,7 +4,7 @@
 
 > **状态声明：这是国际版 POC，不是全量等价复刻，也不是可直接投产的完整 ERP。**
 > 目前已完成：六语言国际化底座（zh-CN / en-US / pt-BR / fr-FR / ur-PK（RTL）/ bn-BD）、财务总账闭环（会计科目、记账凭证、收付款单、试算平衡、资产负债表、利润表）、采购订单（草稿/确认/收货入库/取消/关闭，收货自动增加库存并写库存流水）、仓储与库存（库存台账、库存流水、销售出库单确认时校验并扣减库存）、生产工单（创建/下达/开工/完工/关闭，含 BOM 明细）、RBAC 系统管理（用户/角色/菜单 CRUD，`/getInfo` 返回真实角色与权限，`/getRouters` 与前端菜单按角色裁剪，系统管理接口仅 admin 可访问）、元数据驱动的全库通用数据访问（646 张表）、原版 25 张业务表的真实数据迁移、六语言静态前端（登录页 + 工作台 + 财务 + 采购 + 仓储 + 生产 + 系统管理 + 数据表浏览器，含 RTL）。
-> 尚未完成：排程 / MES / IoT 平台 / AI 平台 / 工作流 / 报表设计器 / IM / 支付 / 成本 / 固定资产 / 关账等模块的业务逻辑与页面；业务/数据接口尚未统一强制 token 与 RBAC 校验，租户数据隔离未实现。完整差距核对见 [docs/GAP-ANALYSIS.md](docs/GAP-ANALYSIS.md)。
+> 尚未完成：排程 / MES / IoT 平台 / AI 平台 / 工作流 / 报表设计器 / IM / 支付 / 成本 / 固定资产 / 关账等模块的业务逻辑与页面；业务/数据接口尚未统一强制 token 与 RBAC 校验，租户数据隔离未实现。完整差距核对见 [docs/GAP-ANALYSIS.md](docs/GAP-ANALYSIS.md)；逐模块复刻计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 命名规范（统一标识 `hede_ERP`）
 
@@ -69,6 +69,7 @@ hede_ERP/
 │   ├── rebuilt-screenshot-*.png / e2e-*.png  # 首版登录页与工作台截图
 │   └── rea-source-summary.json       # 原版源码 REA 取证摘要
 ├── docs/
+│   ├── ROADMAP.md                    # 复刻路线图：逐模块 + 全程多语言（Wave 0~4 / M1~M5）
 │   ├── I18N.md                       # 国际化与命名说明
 │   ├── GAP-ANALYSIS.md               # 原版 vs hede_ERP 差距核对
 │   └── COMPARISON.md                 # 登录页 POC 对比与复刻验收报告

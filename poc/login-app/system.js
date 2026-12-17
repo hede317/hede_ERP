@@ -1,0 +1,620 @@
+(function () {
+  "use strict";
+
+  // hede_ERP 系统管理页面：用户管理、角色管理（含菜单授权）、菜单管理。
+  // 所有接口都在 /api/v1/system/*，后端仅允许 admin 角色访问。
+  var root = window.hede_ERP;
+  var i18n = root.i18n;
+  var t = function (key, vars) { return i18n.t(key, vars); };
+  var esc = root.escapeHtml;
+  var api = root.api;
+
+  var userState = { page: 1, keyword: "", status: "" };
+  var roleState = { page: 1, keyword: "" };
+
+  function pageHead(title, desc, actionsHtml) {
+    return (
+      '<div class="page-head"><div><h1>' + esc(title) + "</h1><p>" + esc(desc) + "</p></div>" +
+      (actionsHtml ? '<div class="page-head-actions">' + actionsHtml + "</div>" : "") +
+      "</div>"
+    );
+  }
+
+  function fieldHtml(labelText, controlHtml, opts) {
+    opts = opts || {};
+    return (
+      '<label class="field-row' + (opts.full ? " field-row--full" : "") + '">' +
+      '<span class="field-label">' + esc(labelText) + (opts.required ? '<span class="req">*</span>' : "") + "</span>" +
+      controlHtml +
+      (opts.hint ? '<span class="field-hint">' + esc(opts.hint) + "</span>" : "") +
+      "</label>"
+    );
+  }
+
+  function selectHtml(id, options, selectedValue, disabled) {
+    return (
+      '<select class="select" id="' + esc(id) + '"' + (disabled ? " disabled" : "") + ">" +
+      options
+        .map(function (o) {
+          return '<option value="' + esc(o.value) + '"' + (String(o.value) === String(selectedValue) ? " selected" : "") + ">" + esc(o.label) + "</option>";
+        })
+        .join("") +
+      "</select>"
+    );
+  }
+
+  function pagerHtml(prefix, page, pages, total) {
+    return (
+      '<div class="pager">' +
+      "<span>" + esc(t("totalRecords", { n: total })) + "</span>" +
+      '<div class="pager-group">' +
+      '<button type="button" class="btn btn--sm" id="' + prefix + '-prev"' + (page <= 1 ? " disabled" : "") + ">" + esc(t("prev")) + "</button>" +
+      "<span>" + esc(t("pageInfo", { page: page, pages: pages })) + "</span>" +
+      '<button type="button" class="btn btn--sm" id="' + prefix + '-next"' + (page >= pages ? " disabled" : "") + ">" + esc(t("next")) + "</button>" +
+      "</div></div>"
+    );
+  }
+
+  function statusTag(status) {
+    var enabled = String(status) === "0";
+    return '<span class="tag ' + (enabled ? "tag--ok" : "tag--muted") + '">' + esc(enabled ? t("statusEnabled") : t("statusDisabled")) + "</span>";
+  }
+
+  // ==================== 用户管理 ====================
+  async function fetchAllRoles() {
+    var body = await api("GET", "/api/v1/system/roles?page=1&pageSize=200");
+    return (body.data && body.data.items) || [];
+  }
+
+  async function renderUsers(container) {
+    var query =
+      "?page=" + userState.page + "&pageSize=10" +
+      "&keyword=" + encodeURIComponent(userState.keyword) +
+      "&status=" + encodeURIComponent(userState.status);
+    var results = await Promise.all([api("GET", "/api/v1/system/users" + query), fetchAllRoles()]);
+    var body = results[0];
+    var roles = results[1];
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pageSize = Number(data.page_size) || 10;
+    var pages = Math.max(1, Math.ceil(total / pageSize));
+    if (items.length === 0 && total > 0 && userState.page > 1) {
+      userState.page = 1;
+      return renderUsers(container);
+    }
+    var reload = function () { return renderUsers(container); };
+
+    var rows = items
+      .map(function (u) {
+        var roleTags = (u.roles || [])
+          .map(function (r) {
+            return '<span class="tag tag--info">' + esc(r.roleName || r.roleKey) + "</span>";
+          })
+          .join(" ");
+        var actions = '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(u.user_id) + '">' + esc(t("edit")) + "</button>";
+        if (Number(u.user_id) !== 1) {
+          actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(u.user_id) + '">' + esc(t("delete")) + "</button>";
+        }
+        return (
+          "<tr>" +
+          '<td class="mono">' + esc(u.user_name) + "</td>" +
+          "<td>" + esc(u.nick_name || "—") + "</td>" +
+          "<td>" + esc(u.phonenumber || "—") + "</td>" +
+          "<td>" + esc(u.email || "—") + "</td>" +
+          "<td>" + (roleTags || "—") + "</td>" +
+          "<td>" + statusTag(u.status) + "</td>" +
+          '<td class="num">' + esc(root.formatDateTime(u.create_time)) + "</td>" +
+          '<td class="actions-cell">' + actions + "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    var statusOptions = [
+      { value: "", label: t("allStatus") },
+      { value: "0", label: t("statusEnabled") },
+      { value: "1", label: t("statusDisabled") },
+    ];
+    container.innerHTML =
+      pageHead(t("usersTitle"), t("usersDesc"), '<button type="button" class="btn btn--primary" id="btn-new-user">' + esc(t("newUser")) + "</button>") +
+      '<section class="panel">' +
+      '<div class="toolbar">' +
+      '<div class="toolbar-group">' +
+      '<input class="input input--search" id="user-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(userState.keyword) + '">' +
+      selectHtml("user-status", statusOptions, userState.status) +
+      '<button type="button" class="btn" id="user-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="user-reset-btn">' + esc(t("reset")) + "</button>" +
+      "</div>" +
+      '<span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span>" +
+      "</div>" +
+      '<div class="table-wrap"><table><thead><tr>' +
+      "<th>" + esc(t("colUserName")) + "</th><th>" + esc(t("colNickName")) + "</th><th>" + esc(t("colPhone")) + "</th><th>" + esc(t("colEmail")) + "</th>" +
+      "<th>" + esc(t("colRoles")) + "</th><th>" + esc(t("colStatus")) + '</th><th class="num">' + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th>" +
+      "</tr></thead><tbody>" +
+      (rows || '<tr><td colspan="8" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" +
+      pagerHtml("user", userState.page, pages, total) +
+      "</section>";
+
+    var searchInput = container.querySelector("#user-search");
+    var doSearch = function () {
+      userState.keyword = searchInput.value.trim();
+      userState.status = container.querySelector("#user-status").value;
+      userState.page = 1;
+      reload();
+    };
+    container.querySelector("#user-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) { if (event.key === "Enter") doSearch(); });
+    container.querySelector("#user-reset-btn").addEventListener("click", function () {
+      userState.keyword = "";
+      userState.status = "";
+      userState.page = 1;
+      reload();
+    });
+    container.querySelector("#user-prev").addEventListener("click", function () { if (userState.page > 1) { userState.page -= 1; reload(); } });
+    container.querySelector("#user-next").addEventListener("click", function () { if (userState.page < pages) { userState.page += 1; reload(); } });
+    container.querySelector("#btn-new-user").addEventListener("click", function () {
+      openUserModal(null, roles, reload);
+    });
+
+    var byId = {};
+    items.forEach(function (u) { byId[String(u.user_id)] = u; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var user = byId[id];
+        if (!user) return;
+        if (button.getAttribute("data-act") === "edit") {
+          openUserModal(user, roles, reload);
+          return;
+        }
+        if (!(await root.confirm(t("confirmDeleteUser"), t("delete"), true))) return;
+        try {
+          await api("DELETE", "/api/v1/system/users/" + user.user_id);
+          root.toast(t("userDeleted"), "success");
+          await reload();
+        } catch (error) {
+          root.toast(t("opFailed", { msg: error.message }), "error");
+        }
+      });
+    });
+  }
+
+  function openUserModal(user, roles, onDone) {
+    var isEdit = !!user;
+    var isAdminUser = isEdit && Number(user.user_id) === 1;
+    var selectedRoles = isEdit ? (user.role_ids || []).map(String) : [];
+    var roleChecks = roles
+      .map(function (r) {
+        var checked = selectedRoles.indexOf(String(r.role_id)) >= 0;
+        var disabled = isAdminUser && Number(r.role_id) === 1 ? " disabled checked" : isAdminUser ? " disabled" : checked ? " checked" : "";
+        return (
+          '<label class="checkbox-line"><input type="checkbox" class="user-role-cb" value="' + esc(r.role_id) + '"' + disabled + ">" +
+          "<span>" + esc(r.role_name) + ' <span class="field-hint mono">' + esc(r.role_key) + "</span></span></label>"
+        );
+      })
+      .join("");
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("formUserName"), '<input class="input" id="um-name" value="' + esc(isEdit ? user.user_name : "") + '"' + (isEdit ? " disabled" : "") + ">", { required: !isEdit }) +
+      fieldHtml(t("formNickName"), '<input class="input" id="um-nick" value="' + esc(isEdit ? user.nick_name || "" : "") + '">', { required: true }) +
+      fieldHtml(t("formPassword"), '<input class="input" type="password" id="um-password" placeholder="' + esc(isEdit ? "••••••" : "") + '" autocomplete="new-password">', { required: !isEdit, hint: t("passwordHint"), full: true }) +
+      fieldHtml(t("formPhone"), '<input class="input" id="um-phone" value="' + esc(isEdit ? user.phonenumber || "" : "") + '">') +
+      fieldHtml(t("formEmail"), '<input class="input" id="um-email" value="' + esc(isEdit ? user.email || "" : "") + '">') +
+      fieldHtml(t("colStatus"), selectHtml("um-status", [{ value: "0", label: t("statusEnabled") }, { value: "1", label: t("statusDisabled") }], isEdit ? String(user.status) : "0", isAdminUser)) +
+      '<div class="field-row field-row--full"><span class="field-label">' + esc(t("colRoles")) + '</span><div class="toolbar-group">' + (roleChecks || "—") + "</div></div>" +
+      "</div>" +
+      '<p class="modal-error" id="um-error"></p>';
+
+    root.openModal({
+      title: isEdit ? t("editUser") : t("newUser"),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "user-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#um-error");
+            errEl.textContent = "";
+            var userName = h.body.querySelector("#um-name").value.trim();
+            var nickName = h.body.querySelector("#um-nick").value.trim();
+            var password = h.body.querySelector("#um-password").value;
+            if (!isEdit && !userName) { errEl.textContent = t("requiredField", { field: t("formUserName") }); return; }
+            if (!nickName) { errEl.textContent = t("requiredField", { field: t("formNickName") }); return; }
+            if (!isEdit && password.length < 6) { errEl.textContent = t("requiredField", { field: t("formPassword") }); return; }
+            if (isEdit && password && password.length < 6) { errEl.textContent = t("requiredField", { field: t("formPassword") }); return; }
+            var roleIds = [];
+            Array.prototype.forEach.call(h.body.querySelectorAll(".user-role-cb"), function (cb) {
+              if (cb.checked) roleIds.push(Number(cb.value));
+            });
+            var payload = {
+              nickName: nickName,
+              phonenumber: h.body.querySelector("#um-phone").value.trim(),
+              email: h.body.querySelector("#um-email").value.trim(),
+              status: h.body.querySelector("#um-status").value,
+              roleIds: roleIds,
+            };
+            if (!isEdit) {
+              payload.userName = userName;
+              payload.password = password;
+            } else if (password) {
+              payload.password = password;
+            }
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/system/users/" + user.user_id, payload);
+              else await api("POST", "/api/v1/system/users", payload);
+              root.toast(t("userSaved"), "success");
+              h.close();
+              await onDone();
+            } catch (error) {
+              errEl.textContent = error.message;
+            } finally {
+              btn.disabled = false;
+            }
+          },
+        },
+      ],
+    });
+  }
+
+  // ==================== 角色管理 ====================
+  function sortMenus(menus) {
+    return menus.slice().sort(function (a, b) {
+      if (Number(a.parent_id) !== Number(b.parent_id)) return Number(a.parent_id) - Number(b.parent_id);
+      if (Number(a.order_num) !== Number(b.order_num)) return Number(a.order_num) - Number(b.order_num);
+      return Number(a.menu_id) - Number(b.menu_id);
+    });
+  }
+
+  async function renderRoles(container) {
+    var query = "?page=" + roleState.page + "&pageSize=10&keyword=" + encodeURIComponent(roleState.keyword);
+    var results = await Promise.all([api("GET", "/api/v1/system/roles" + query), api("GET", "/api/v1/system/menus")]);
+    var body = results[0];
+    var menus = Array.isArray(results[1].data) ? results[1].data : [];
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pageSize = Number(data.page_size) || 10;
+    var pages = Math.max(1, Math.ceil(total / pageSize));
+    var reload = function () { return renderRoles(container); };
+
+    var rows = items
+      .map(function (r) {
+        var actions = '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(r.role_id) + '">' + esc(t("edit")) + "</button>";
+        if (Number(r.role_id) !== 1) {
+          actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(r.role_id) + '">' + esc(t("delete")) + "</button>";
+        }
+        return (
+          "<tr>" +
+          "<td>" + esc(r.role_name) + "</td>" +
+          '<td class="mono">' + esc(r.role_key) + "</td>" +
+          '<td class="num">' + esc(r.role_sort) + "</td>" +
+          '<td class="num">' + esc(r.user_count === null || r.user_count === undefined ? 0 : r.user_count) + "</td>" +
+          '<td class="num">' + esc((r.menu_ids || []).length) + "</td>" +
+          "<td>" + statusTag(r.status) + "</td>" +
+          "<td>" + esc(r.remark || "—") + "</td>" +
+          '<td class="actions-cell">' + actions + "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    container.innerHTML =
+      pageHead(t("rolesTitle"), t("rolesDesc"), '<button type="button" class="btn btn--primary" id="btn-new-role">' + esc(t("newRole")) + "</button>") +
+      '<section class="panel">' +
+      '<div class="toolbar">' +
+      '<div class="toolbar-group">' +
+      '<input class="input input--search" id="role-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(roleState.keyword) + '">' +
+      '<button type="button" class="btn" id="role-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="role-reset-btn">' + esc(t("reset")) + "</button>" +
+      "</div>" +
+      '<span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span>" +
+      "</div>" +
+      '<div class="table-wrap"><table><thead><tr>' +
+      "<th>" + esc(t("colRoleName")) + "</th><th>" + esc(t("colRoleKey")) + '</th><th class="num">' + esc(t("colSort")) + '</th><th class="num">' + esc(t("colUserCount")) + "</th>" +
+      '<th class="num">' + esc(t("formMenuIds")) + "</th><th>" + esc(t("colStatus")) + "</th><th>" + esc(t("colRemark")) + "</th><th>" + esc(t("actions")) + "</th>" +
+      "</tr></thead><tbody>" +
+      (rows || '<tr><td colspan="8" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" +
+      pagerHtml("role", roleState.page, pages, total) +
+      "</section>";
+
+    var searchInput = container.querySelector("#role-search");
+    var doSearch = function () {
+      roleState.keyword = searchInput.value.trim();
+      roleState.page = 1;
+      reload();
+    };
+    container.querySelector("#role-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) { if (event.key === "Enter") doSearch(); });
+    container.querySelector("#role-reset-btn").addEventListener("click", function () {
+      roleState.keyword = "";
+      roleState.page = 1;
+      reload();
+    });
+    container.querySelector("#role-prev").addEventListener("click", function () { if (roleState.page > 1) { roleState.page -= 1; reload(); } });
+    container.querySelector("#role-next").addEventListener("click", function () { if (roleState.page < pages) { roleState.page += 1; reload(); } });
+    container.querySelector("#btn-new-role").addEventListener("click", function () {
+      openRoleModal(null, menus, reload);
+    });
+
+    var byId = {};
+    items.forEach(function (r) { byId[String(r.role_id)] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var role = byId[button.getAttribute("data-id")];
+        if (!role) return;
+        if (button.getAttribute("data-act") === "edit") {
+          openRoleModal(role, menus, reload);
+          return;
+        }
+        if (!(await root.confirm(t("confirmDeleteRole"), t("delete"), true))) return;
+        try {
+          await api("DELETE", "/api/v1/system/roles/" + role.role_id);
+          root.toast(t("roleDeleted"), "success");
+          await reload();
+        } catch (error) {
+          root.toast(t("opFailed", { msg: error.message }), "error");
+        }
+      });
+    });
+  }
+
+  function openRoleModal(role, menus, onDone) {
+    var isEdit = !!role;
+    var isAdminRole = isEdit && role.role_key === "admin";
+    var selected = (isEdit ? role.menu_ids || [] : []).map(String);
+    var ordered = sortMenus(menus);
+    var roots = ordered.filter(function (m) { return Number(m.parent_id) === 0; });
+    var checks = roots
+      .map(function (rootMenu) {
+        var row =
+          '<div class="checkbox-line"><input type="checkbox" class="role-menu-cb role-menu-root" value="' + esc(rootMenu.menu_id) + '"' +
+          (isAdminRole || selected.indexOf(String(rootMenu.menu_id)) >= 0 ? " checked" : "") + (isAdminRole ? " disabled" : "") + ">" +
+          "<span><strong>" + esc(rootMenu.title || rootMenu.menu_name) + '</strong> <span class="field-hint mono">' + esc(rootMenu.path || rootMenu.perms || "") + "</span></span></div>";
+        var children = ordered.filter(function (m) { return Number(m.parent_id) === Number(rootMenu.menu_id); });
+        row += children
+          .map(function (child) {
+            return (
+              '<div class="checkbox-line" style="margin-inline-start:22px"><input type="checkbox" class="role-menu-cb" value="' + esc(child.menu_id) + '"' +
+              (isAdminRole || selected.indexOf(String(child.menu_id)) >= 0 ? " checked" : "") + (isAdminRole ? " disabled" : "") + ">" +
+              "<span>" + esc(child.title || child.menu_name) + ' <span class="field-hint mono">' + esc(child.perms || "") + "</span></span></div>"
+            );
+          })
+          .join("");
+        return row;
+      })
+      .join("");
+
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("formRoleName"), '<input class="input" id="role-name" value="' + esc(isEdit ? role.role_name : "") + '">', { required: true }) +
+      fieldHtml(t("formRoleKey"), '<input class="input" id="role-key" value="' + esc(isEdit ? role.role_key : "") + '"' + (isAdminRole ? " disabled" : "") + '>', { required: !isAdminRole }) +
+      fieldHtml(t("formRoleSort"), '<input class="input input--num" id="role-sort" inputmode="numeric" value="' + esc(isEdit ? role.role_sort : "10") + '">') +
+      fieldHtml(t("colStatus"), selectHtml("role-status", [{ value: "0", label: t("statusEnabled") }, { value: "1", label: t("statusDisabled") }], isEdit ? String(role.status) : "0", isAdminRole)) +
+      fieldHtml(t("colRemark"), '<input class="input" id="role-remark" value="' + esc(isEdit ? role.remark || "" : "") + '">', { full: true }) +
+      '<div class="field-row field-row--full"><span class="field-label">' + esc(t("formMenuIds")) + "</span>" +
+      '<div class="role-menu-tree">' + (checks || "—") + "</div></div>" +
+      "</div>" +
+      '<p class="modal-error" id="role-error"></p>';
+
+    root.openModal({
+      title: isEdit ? t("editRole") : t("newRole"),
+      size: "lg",
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "role-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#role-error");
+            errEl.textContent = "";
+            var roleName = h.body.querySelector("#role-name").value.trim();
+            var roleKey = h.body.querySelector("#role-key").value.trim();
+            if (!roleName) { errEl.textContent = t("requiredField", { field: t("formRoleName") }); return; }
+            if (!isAdminRole && !roleKey) { errEl.textContent = t("requiredField", { field: t("formRoleKey") }); return; }
+            var menuIds = [];
+            Array.prototype.forEach.call(h.body.querySelectorAll(".role-menu-cb"), function (cb) {
+              if (cb.checked) menuIds.push(Number(cb.value));
+            });
+            var payload = {
+              roleName: roleName,
+              roleKey: isAdminRole ? "admin" : roleKey,
+              roleSort: Number(h.body.querySelector("#role-sort").value) || 0,
+              status: h.body.querySelector("#role-status").value,
+              remark: h.body.querySelector("#role-remark").value.trim(),
+            };
+            if (!isAdminRole) payload.menuIds = menuIds;
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/system/roles/" + role.role_id, payload);
+              else await api("POST", "/api/v1/system/roles", payload);
+              root.toast(t("roleSaved"), "success");
+              h.close();
+              await onDone();
+            } catch (error) {
+              errEl.textContent = error.message;
+            } finally {
+              btn.disabled = false;
+            }
+          },
+        },
+      ],
+    });
+  }
+
+  // ==================== 菜单管理 ====================
+  var MENU_TYPE_KEY = { M: "typeDir", C: "typeMenu", F: "typeButton" };
+
+  async function renderMenus(container) {
+    var body = await api("GET", "/api/v1/system/menus");
+    var menus = Array.isArray(body.data) ? body.data : [];
+    var reload = function () { return renderMenus(container); };
+    var ordered = sortMenus(menus);
+    var roots = ordered.filter(function (m) { return Number(m.parent_id) === 0; });
+    var flat = [];
+    roots.forEach(function (rootMenu) {
+      flat.push({ menu: rootMenu, depth: 0 });
+      ordered
+        .filter(function (m) { return Number(m.parent_id) === Number(rootMenu.menu_id); })
+        .forEach(function (child) { flat.push({ menu: child, depth: 1 }); });
+    });
+    var titleById = {};
+    menus.forEach(function (m) { titleById[String(m.menu_id)] = m.title || m.menu_name; });
+
+    var rows = flat
+      .map(function (entry) {
+        var m = entry.menu;
+        var indent = entry.depth ? '<span class="cell-null">└ </span>' : "";
+        var nameHtml = indent + esc(m.title || m.menu_name) + (m.menu_name && m.menu_name !== (m.title || m.menu_name) ? ' <span class="cell-null">(' + esc(m.menu_name) + ")</span>" : "");
+        var actions = '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(m.menu_id) + '">' + esc(t("edit")) + "</button>";
+        if (Number(m.menu_id) >= 100) {
+          actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(m.menu_id) + '">' + esc(t("delete")) + "</button>";
+        }
+        return (
+          "<tr>" +
+          "<td>" + nameHtml + "</td>" +
+          '<td><span class="tag ' + (m.menu_type === "M" ? "tag--info" : m.menu_type === "F" ? "tag--muted" : "tag--ok") + '">' + esc(t(MENU_TYPE_KEY[m.menu_type] || "typeMenu")) + "</span></td>" +
+          '<td class="mono">' + esc(m.path || "—") + "</td>" +
+          '<td class="mono">' + esc(m.component || "—") + "</td>" +
+          '<td class="mono">' + esc(m.perms || "—") + "</td>" +
+          '<td class="num">' + esc(m.order_num) + "</td>" +
+          "<td>" + esc(String(m.visible) === "0" ? t("visibleYes") : t("visibleNo")) + "</td>" +
+          "<td>" + statusTag(m.status) + "</td>" +
+          '<td class="actions-cell">' + actions + "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    container.innerHTML =
+      pageHead(t("menusTitle"), t("menusDesc"), '<button type="button" class="btn btn--primary" id="btn-new-menu">' + esc(t("newMenu")) + "</button>") +
+      '<section class="panel">' +
+      '<div class="panel-head"><h2 class="panel-title">' + esc(t("menusTitle")) + '</h2><span class="panel-note">' + esc(t("totalRecords", { n: menus.length })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr>' +
+      "<th>" + esc(t("colMenuName")) + "</th><th>" + esc(t("colType")) + "</th><th>" + esc(t("colPath")) + "</th><th>" + esc(t("colComponent")) + "</th>" +
+      "<th>" + esc(t("colPerms")) + '</th><th class="num">' + esc(t("colSort")) + "</th><th>" + esc(t("colVisible")) + "</th><th>" + esc(t("colStatus")) + "</th><th>" + esc(t("actions")) + "</th>" +
+      "</tr></thead><tbody>" +
+      (rows || '<tr><td colspan="9" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div></section>";
+
+    container.querySelector("#btn-new-menu").addEventListener("click", function () {
+      openMenuModal(null, menus, titleById, reload);
+    });
+    var byId = {};
+    menus.forEach(function (m) { byId[String(m.menu_id)] = m; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var menu = byId[button.getAttribute("data-id")];
+        if (!menu) return;
+        if (button.getAttribute("data-act") === "edit") {
+          openMenuModal(menu, menus, titleById, reload);
+          return;
+        }
+        if (!(await root.confirm(t("confirmDeleteMenu"), t("delete"), true))) return;
+        try {
+          await api("DELETE", "/api/v1/system/menus/" + menu.menu_id);
+          root.toast(t("menuDeleted"), "success");
+          await reload();
+        } catch (error) {
+          root.toast(t("opFailed", { msg: error.message }), "error");
+        }
+      });
+    });
+  }
+
+  function openMenuModal(menu, menus, titleById, onDone) {
+    var isEdit = !!menu;
+    var parentOptions = [{ value: "0", label: t("topMenu") }].concat(
+      sortMenus(menus)
+        .filter(function (m) {
+          if (isEdit && Number(m.menu_id) === Number(menu.menu_id)) return false;
+          return m.menu_type === "M" || m.menu_type === "C";
+        })
+        .map(function (m) {
+          var prefix = Number(m.parent_id) === 0 ? "" : "　└ ";
+          return { value: m.menu_id, label: prefix + (m.title || m.menu_name) + " (" + m.menu_id + ")" };
+        })
+    );
+    var typeOptions = [
+      { value: "M", label: t("typeDir") },
+      { value: "C", label: t("typeMenu") },
+      { value: "F", label: t("typeButton") },
+    ];
+    var visibleOptions = [
+      { value: "0", label: t("visibleYes") },
+      { value: "1", label: t("visibleNo") },
+    ];
+    var statusOptions = [
+      { value: "0", label: t("statusEnabled") },
+      { value: "1", label: t("statusDisabled") },
+    ];
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("formParentMenu"), selectHtml("menu-parent", parentOptions, isEdit ? menu.parent_id : "0")) +
+      fieldHtml(t("formMenuType"), selectHtml("menu-type", typeOptions, isEdit ? menu.menu_type : "C")) +
+      fieldHtml(t("colMenuName"), '<input class="input" id="menu-name" value="' + esc(isEdit ? menu.menu_name : "") + '">', { required: true }) +
+      fieldHtml(t("colSort"), '<input class="input input--num" id="menu-order" inputmode="numeric" value="' + esc(isEdit ? menu.order_num : "10") + '">') +
+      fieldHtml(t("colPath"), '<input class="input" id="menu-path" value="' + esc(isEdit ? menu.path || "" : "") + '" placeholder="/system/xxx">') +
+      fieldHtml(t("colComponent"), '<input class="input" id="menu-component" value="' + esc(isEdit ? menu.component || "" : "") + '" placeholder="system/xxx">') +
+      fieldHtml(t("colIcon"), '<input class="input" id="menu-icon" value="' + esc(isEdit ? menu.icon || "" : "") + '">') +
+      fieldHtml(t("colPerms"), '<input class="input" id="menu-perms" value="' + esc(isEdit ? menu.perms || "" : "") + '">') +
+      fieldHtml(t("colVisible"), selectHtml("menu-visible", visibleOptions, isEdit ? String(menu.visible) : "0")) +
+      fieldHtml(t("colStatus"), selectHtml("menu-status", statusOptions, isEdit ? String(menu.status) : "0")) +
+      "</div>" +
+      '<p class="modal-error" id="menu-error"></p>';
+
+    root.openModal({
+      title: isEdit ? t("editMenu") : t("newMenu"),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "menu-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#menu-error");
+            errEl.textContent = "";
+            var menuName = h.body.querySelector("#menu-name").value.trim();
+            if (!menuName) { errEl.textContent = t("requiredField", { field: t("colMenuName") }); return; }
+            var payload = {
+              parentId: Number(h.body.querySelector("#menu-parent").value) || 0,
+              menuName: menuName,
+              menuType: h.body.querySelector("#menu-type").value,
+              orderNum: Number(h.body.querySelector("#menu-order").value) || 0,
+              path: h.body.querySelector("#menu-path").value.trim(),
+              component: h.body.querySelector("#menu-component").value.trim(),
+              icon: h.body.querySelector("#menu-icon").value.trim(),
+              perms: h.body.querySelector("#menu-perms").value.trim(),
+              visible: h.body.querySelector("#menu-visible").value,
+              status: h.body.querySelector("#menu-status").value,
+            };
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/system/menus/" + menu.menu_id, payload);
+              else await api("POST", "/api/v1/system/menus", payload);
+              root.toast(t("menuSaved"), "success");
+              h.close();
+              await onDone();
+            } catch (error) {
+              errEl.textContent = error.message;
+            } finally {
+              btn.disabled = false;
+            }
+          },
+        },
+      ],
+    });
+  }
+
+  root.registerPage("system/users", renderUsers);
+  root.registerPage("system/roles", renderRoles);
+  root.registerPage("system/menus", renderMenus);
+})();

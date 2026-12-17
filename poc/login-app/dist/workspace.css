@@ -1255,6 +1255,19 @@ td.actions-cell .btn-link + .btn-link {
   letter-spacing: 0;
 }
 
+
+.role-menu-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
 /* ==================== 响应式 ==================== */
 @media (max-width: 980px) {
   .report-grid {

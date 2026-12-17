@@ -10,5 +10,6 @@ pub mod legacy;
 pub mod locale;
 pub mod openapi;
 pub mod routes;
+pub mod system;
 
 pub use routes::{AppState, build_router};

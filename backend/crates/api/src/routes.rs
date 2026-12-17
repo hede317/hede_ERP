@@ -9,7 +9,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::auth::CaptchaStore;
 use crate::error::ApiResult;
-use crate::{auth, erp, generic, integration, legacy, openapi};
+use crate::{auth, erp, generic, integration, legacy, openapi, system};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -44,6 +44,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/getInfo", get(auth::get_info))
         .route("/getRouters", get(auth::get_routers))
         // ---- 领域接口 ----
+        .nest("/api/v1/system", system::router())
         .nest("/api/v1/erp", erp::router())
         .nest("/api/v1/integration", integration::router())
         .nest("/erp", legacy::router())

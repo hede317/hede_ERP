@@ -1,6 +1,11 @@
 pub mod finance;
 pub mod material;
+pub mod options;
+pub mod production;
+pub mod purchase;
 pub mod sales_order;
+pub mod util;
+pub mod warehouse;
 
 use axum::routing::{get, post, put};
 use axum::Router;
@@ -67,6 +72,57 @@ pub fn router() -> Router<AppState> {
             "/fin/receipts",
             get(finance::list_receipts).post(finance::create_receipt),
         )
+        // ---- 业务单据公共下拉选项 ----
+        .route("/common/options", get(options::list))
+        // ---- 采购订单 ----
+        .route("/pu/orders", get(purchase::list).post(purchase::create))
+        .route(
+            "/pu/orders/{order_id}",
+            get(purchase::get).put(purchase::update).delete(purchase::remove),
+        )
+        .route("/pu/orders/{order_id}/confirm", post(purchase::confirm))
+        .route("/pu/orders/{order_id}/cancel", post(purchase::cancel))
+        .route("/pu/orders/{order_id}/close", post(purchase::close))
+        .route("/pu/orders/{order_id}/receive", post(purchase::receive))
+        // ---- 库存与销售出库 ----
+        .route("/wm/stock", get(warehouse::stock_list))
+        .route("/wm/stock-tx", get(warehouse::stock_tx_list))
+        .route(
+            "/wm/sales-issues",
+            get(warehouse::issues).post(warehouse::issue_create),
+        )
+        .route(
+            "/wm/sales-issues/{issue_id}",
+            get(warehouse::issue_get)
+                .put(warehouse::issue_update)
+                .delete(warehouse::issue_remove),
+        )
+        .route(
+            "/wm/sales-issues/{issue_id}/confirm",
+            post(warehouse::issue_confirm),
+        )
+        .route(
+            "/wm/sales-issues/{issue_id}/complete",
+            post(warehouse::issue_complete),
+        )
+        .route(
+            "/wm/sales-issues/{issue_id}/cancel",
+            post(warehouse::issue_cancel),
+        )
+        // ---- 生产工单 ----
+        .route(
+            "/prd/work-orders",
+            get(production::list).post(production::create),
+        )
+        .route(
+            "/prd/work-orders/{wo_id}",
+            get(production::get).put(production::update).delete(production::remove),
+        )
+        .route("/prd/work-orders/{wo_id}/release", post(production::release))
+        .route("/prd/work-orders/{wo_id}/start", post(production::start))
+        .route("/prd/work-orders/{wo_id}/complete", post(production::complete))
+        .route("/prd/work-orders/{wo_id}/close", post(production::close))
+        .route("/prd/work-orders/{wo_id}/cancel", post(production::cancel))
 }
 
 pub(crate) fn page_params(page: Option<i64>, page_size: Option<i64>) -> (i64, i64) {

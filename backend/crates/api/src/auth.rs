@@ -135,10 +135,10 @@ struct LoginRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Claims {
-    sub: String,
-    tenant_id: String,
-    username: String,
+pub(crate) struct Claims {
+    pub(crate) sub: String,
+    pub(crate) tenant_id: String,
+    pub(crate) username: String,
     iat: usize,
     exp: usize,
 }
@@ -265,7 +265,7 @@ async fn logout(
     Json(json!({"code": 200, "msg": t(locale, "auth.logout_ok"), "data": null}))
 }
 
-fn bearer_claims(headers: &HeaderMap) -> Result<Claims, &'static str> {
+pub(crate) fn bearer_claims(headers: &HeaderMap) -> Result<Claims, &'static str> {
     let token = headers
         .get("authorization")
         .and_then(|value| value.to_str().ok())
@@ -301,7 +301,8 @@ pub async fn get_routers(
             return Json(json!({"code": code, "msg": t(locale, key)}));
         }
     };
-    let _ = claims;
+    let user_id: i64 = claims.sub.parse().unwrap_or(0);
+    let allowed = allowed_menu_ids(&state.pool, user_id).await;
 
     let rows = match sqlx::query(
         "SELECT m.menu_id, m.parent_id, m.order_num, m.path, m.component, m.menu_type, m.icon, \
@@ -342,13 +343,18 @@ pub async fn get_routers(
         })
         .collect();
 
+    let is_allowed = |menu_id: i64| match &allowed {
+        None => true,
+        Some(set) => set.contains(&menu_id),
+    };
+
     let mut routers: Vec<Value> = Vec::new();
     for menu in menus.iter().filter(|menu| menu.parent_id == 0) {
         let name = format!("Menu{}", menu.menu_id);
         if menu.menu_type == "M" {
             let children: Vec<Value> = menus
                 .iter()
-                .filter(|child| child.parent_id == menu.menu_id && child.menu_type == "C")
+                .filter(|child| child.parent_id == menu.menu_id && child.menu_type == "C" && is_allowed(child.menu_id))
                 .map(|child| {
                     json!({
                         "name": format!("Menu{}", child.menu_id),
@@ -358,6 +364,9 @@ pub async fn get_routers(
                     })
                 })
                 .collect();
+            if children.is_empty() {
+                continue;
+            }
             routers.push(json!({
                 "name": name,
                 "path": menu.path,
@@ -366,7 +375,7 @@ pub async fn get_routers(
                 "meta": {"title": menu.title, "icon": menu.icon.clone().unwrap_or_default()},
                 "children": children,
             }));
-        } else {
+        } else if is_allowed(menu.menu_id) {
             routers.push(json!({
                 "name": name,
                 "path": menu.path,
@@ -416,13 +425,88 @@ pub async fn get_info(
         "sex": row.try_get::<Option<String>, _>("sex").ok().flatten(),
         "status": row.try_get::<Option<String>, _>("status").ok().flatten(),
     });
+    let roles = user_roles(&state.pool, user_id).await;
+    let is_admin_user = roles.iter().any(|(_, key, _)| key == "admin");
+    let role_keys: Vec<String> = roles.iter().map(|(_, key, _)| key.clone()).collect();
+    let permissions: Vec<String> = if is_admin_user {
+        vec!["*:*:*".to_string()]
+    } else {
+        let rows = sqlx::query(
+            "SELECT DISTINCT m.perms FROM sys_menu m \
+             JOIN sys_role_menu rm ON rm.menu_id = m.menu_id \
+             JOIN sys_user_role ur ON ur.role_id = rm.role_id \
+             JOIN sys_role r ON r.role_id = ur.role_id \
+             WHERE ur.user_id = $1 AND r.status = '0' AND r.del_flag = '0' \
+               AND m.perms IS NOT NULL AND m.perms <> ''",
+        )
+        .bind(user_id)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+        rows.into_iter()
+            .filter_map(|row| row.try_get::<String, _>("perms").ok())
+            .collect()
+    };
     ok_l(
         locale,
         json!({
             "user": user,
-            "roles": ["admin"],
-            "permissions": ["*:*:*"],
+            "roles": role_keys,
+            "roleNames": roles.iter().map(|(_, _, name)| name.clone()).collect::<Vec<_>>(),
+            "permissions": permissions,
         }),
+    )
+}
+
+/// 查询用户启用中的角色：(role_id, role_key, role_name)。
+pub async fn user_roles(pool: &sqlx::PgPool, user_id: i64) -> Vec<(i64, String, String)> {
+    let rows = sqlx::query(
+        "SELECT r.role_id, r.role_key, r.role_name FROM sys_role r \
+         JOIN sys_user_role ur ON ur.role_id = r.role_id \
+         WHERE ur.user_id = $1 AND r.status = '0' AND r.del_flag = '0' \
+         ORDER BY r.role_sort, r.role_id",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|row| {
+            let id: i64 = row.try_get("role_id").ok()?;
+            let key: String = row.try_get("role_key").ok()?;
+            let name: String = row.try_get("role_name").ok()?;
+            Some((id, key, name))
+        })
+        .collect()
+}
+
+/// 是否拥有超级管理员角色（role_key = admin）。
+pub async fn is_admin(pool: &sqlx::PgPool, user_id: i64) -> bool {
+    user_roles(pool, user_id)
+        .await
+        .iter()
+        .any(|(_, key, _)| key == "admin")
+}
+
+/// 无角色限制时返回 None（管理员）；否则返回角色被授予的菜单 ID 集合。
+async fn allowed_menu_ids(pool: &sqlx::PgPool, user_id: i64) -> Option<std::collections::HashSet<i64>> {
+    if is_admin(pool, user_id).await {
+        return None;
+    }
+    let rows = sqlx::query(
+        "SELECT DISTINCT rm.menu_id FROM sys_role_menu rm \
+         JOIN sys_user_role ur ON ur.role_id = rm.role_id \
+         JOIN sys_role r ON r.role_id = ur.role_id \
+         WHERE ur.user_id = $1 AND r.status = '0' AND r.del_flag = '0'",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    Some(
+        rows.into_iter()
+            .filter_map(|row| row.try_get::<i64, _>("menu_id").ok())
+            .collect(),
     )
 }
 

@@ -26,6 +26,8 @@ pub fn error_message(err: &AppError) -> String {
         AppError::NotFound(message)
         | AppError::BadRequest(message)
         | AppError::Conflict(message)
+        | AppError::Forbidden(message)
+        | AppError::Unauthorized(message)
         | AppError::Unavailable(message) => message.clone(),
     }
 }
@@ -37,6 +39,8 @@ impl IntoResponse for ApiError {
             AppError::NotFound(_) => StatusCode::NOT_FOUND,
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::Conflict(_) => StatusCode::CONFLICT,
+            AppError::Forbidden(_) => StatusCode::FORBIDDEN,
+            AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             AppError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
         };
         (status, Json(ApiEnvelope::<()>::err(error_message(&self.0)))).into_response()

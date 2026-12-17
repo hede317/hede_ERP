@@ -25,6 +25,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/auth", auth::router())
         .route("/system/user/getInfo", get(auth::get_info))
         .route("/getInfo", get(auth::get_info))
+        .route("/getRouters", get(auth::get_routers))
         .nest("/api/v1/erp", erp::router())
         .nest("/api/v1/integration", integration::router())
         .nest("/erp", legacy::router())

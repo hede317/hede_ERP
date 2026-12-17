@@ -7,7 +7,7 @@ const out = join(root, "dist");
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-for (const name of ["index.html", "styles.css", "app.js"]) {
+for (const name of ["index.html", "styles.css", "app.js", "workspace.html", "workspace.css", "workspace.js"]) {
   cpSync(join(root, name), join(out, name));
 }
 console.log("Built static files into " + out);

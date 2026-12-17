@@ -327,6 +327,9 @@
         }
       }
       showToast("登录成功，欢迎你，" + displayName, "success");
+      window.setTimeout(function () {
+        window.location.href = "workspace.html";
+      }, 700);
     } catch (error) {
       showToast("无法连接认证服务，请确认 hede-ERP 后端已启动", "error");
       await refreshCaptcha();

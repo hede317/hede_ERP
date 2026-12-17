@@ -235,6 +235,57 @@ async fn logout() -> Json<Value> {
     Json(json!({"code": 200, "msg": "退出成功", "data": null}))
 }
 
+/// 登录后菜单骨架（RuoYi `/getRouters` 兼容）。POC 阶段为静态菜单；
+/// `sys_menu` 表结构已迁移但尚无业务种子数据，接入权限时改为查表并按角色裁剪。
+pub async fn get_routers(headers: HeaderMap) -> Json<Value> {
+    let token = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let Some(token) = token else {
+        return Json(json!({"code": 401, "msg": "未登录"}));
+    };
+    let mut validation = Validation::default();
+    validation.validate_exp = true;
+    if decode::<Claims>(
+        token,
+        &DecodingKey::from_secret(jwt_secret().as_bytes()),
+        &validation,
+    )
+    .is_err()
+    {
+        return Json(json!({"code": 401, "msg": "登录状态已失效"}));
+    }
+    ok(json!([
+        {
+            "name": "Index",
+            "path": "/index",
+            "component": "dashboard/index",
+            "meta": {"title": "工作台", "icon": "dashboard"}
+        },
+        {
+            "name": "Material",
+            "path": "/erp/bd/material",
+            "component": "erp/material/index",
+            "meta": {"title": "物料管理", "icon": "material"}
+        },
+        {
+            "name": "SalesOrder",
+            "path": "/erp/so/orderheader",
+            "component": "erp/order/index",
+            "meta": {"title": "销售订单", "icon": "order"}
+        },
+        {
+            "name": "System",
+            "path": "/system",
+            "component": "system/index",
+            "meta": {"title": "系统管理", "icon": "system"}
+        }
+    ]))
+}
+
 pub async fn get_info(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
     let token = headers
         .get("authorization")

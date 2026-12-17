@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>hede-ERP 工作台</title>
+    <link rel="stylesheet" href="workspace.css" />
+  </head>
+  <body>
+    <div class="app" id="app" hidden>
+      <aside class="sidebar">
+        <div class="side-brand">
+          <span class="side-mark" aria-hidden="true">
+            <svg viewBox="0 0 44 44" width="28" height="28" fill="none">
+              <path d="M22 3 39 12.5v19L22 41 5 31.5v-19L22 3Z" stroke="url(#sideGrad)" stroke-width="1.8"/>
+              <path d="M15 14v16M29 14v16M15 22h14" stroke="#dbeafe" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+              <defs>
+                <linearGradient id="sideGrad" x1="5" y1="3" x2="39" y2="41" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#60a5fa"/><stop offset="1" stop-color="#22d3ee"/>
+                </linearGradient>
+              </defs>
+            </svg>
+          </span>
+          <span class="side-name">hede-ERP</span>
+        </div>
+        <nav class="nav" id="nav" aria-label="主导航"></nav>
+        <div class="side-foot">POC 演示环境 · 非生产数据</div>
+      </aside>
+
+      <div class="main">
+        <header class="topbar">
+          <div class="crumb">
+            <span class="crumb-root">hede-ERP</span>
+            <span class="crumb-sep">/</span>
+            <span class="crumb-current" id="page-title">工作台</span>
+          </div>
+          <div class="top-right">
+            <span class="user-chip">
+              <span class="avatar" id="avatar">管</span>
+              <span class="user-meta">
+                <span class="user-name" id="user-name">系统管理员</span>
+                <span class="user-sub" id="user-sub">租户 000000</span>
+              </span>
+            </span>
+            <button class="logout-btn" id="logout-btn" type="button">退出登录</button>
+          </div>
+        </header>
+
+        <main class="content" id="content" aria-live="polite"></main>
+      </div>
+    </div>
+
+    <div class="boot" id="boot">正在加载工作台…</div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="workspace.js"></script>
+  </body>
+</html>

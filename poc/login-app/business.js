@@ -1365,6 +1365,362 @@
     });
   }
 
+  // ==================== 采购申请 ====================
+  var reqState = { page: 1, keyword: "", status: "" };
+  var REQ_TAG = { DRAFT: "tag--muted", SUBMITTED: "tag--warn", APPROVED: "tag--info", REJECTED: "tag--danger", CONVERTED: "tag--ok", CANCELLED: "tag--muted" };
+
+  async function renderRequisitions(container) {
+    var query = "?page=" + reqState.page + "&pageSize=10&keyword=" + encodeURIComponent(reqState.keyword) + "&status=" + encodeURIComponent(reqState.status);
+    var body = await api("GET", "/api/v1/erp/pu/requisitions" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && reqState.page > 1) { reqState.page = 1; return renderRequisitions(container); }
+    var reload = function () { return renderRequisitions(container); };
+
+    var rows = items.map(function (r) {
+      var status = String(r.status || "");
+      var tag = REQ_TAG[status] || "tag--muted";
+      var base = ' data-id="' + esc(r.requisition_id) + '">';
+      var actions = '<button type="button" class="btn-link" data-act="detail"' + base + esc(t("detail")) + "</button>";
+      if (status === "DRAFT") {
+        if (can("pu:requisition:edit")) actions += '<button type="button" class="btn-link" data-act="edit"' + base + esc(t("edit")) + "</button>";
+        if (can("pu:requisition:submit")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="submit"' + base + esc(t("reqSubmit")) + "</button>";
+        if (can("pu:requisition:cancel")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="cancel"' + base + esc(tEnum("req", "CANCELLED")) + "</button>";
+        if (can("pu:requisition:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
+      } else if (status === "SUBMITTED") {
+        if (can("pu:requisition:approve")) {
+          actions += '<button type="button" class="btn-link btn-link--ok" data-act="approve"' + base + esc(t("reqApprove")) + "</button>";
+          actions += '<button type="button" class="btn-link btn-link--danger" data-act="reject"' + base + esc(t("reqReject")) + "</button>";
+        }
+        if (can("pu:requisition:cancel")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="cancel"' + base + esc(tEnum("req", "CANCELLED")) + "</button>";
+      } else if (status === "APPROVED") {
+        if (can("pu:requisition:convert")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="convert"' + base + esc(t("reqConvert")) + "</button>";
+        if (can("pu:requisition:cancel")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="cancel"' + base + esc(tEnum("req", "CANCELLED")) + "</button>";
+      }
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.requisition_no) + "</td>" +
+        "<td>" + esc(r.requisition_name || "—") + "</td>" +
+        "<td>" + esc(r.applicant_name || "—") + "</td>" +
+        '<td class="num">' + esc(root.formatDate(r.requisition_date)) + "</td>" +
+        '<td class="num">' + esc(r.line_count === null || r.line_count === undefined ? 0 : r.line_count) + "</td>" +
+        '<td><span class="tag ' + tag + '">' + esc(tEnum("req", status)) + "</span>" +
+        (r.converted_order_no ? ' <span class="mono cell-null">' + esc(r.converted_order_no) + "</span>" : "") + "</td>" +
+        '<td class="actions-cell">' + actions + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+
+    var statusOptions = [{ value: "", label: t("allStatus") }].concat(
+      ["DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "CONVERTED", "CANCELLED"].map(function (v) { return { value: v, label: tEnum("req", v) }; })
+    );
+    container.innerHTML =
+      pageHead(t("requisitionTitle"), t("requisitionDesc"), can("pu:requisition:add") ? '<button type="button" class="btn btn--primary" id="btn-new-req">' + esc(t("newRequisition")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="req-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(reqState.keyword) + '">' +
+      selectHtml("req-status", statusOptions, reqState.status) +
+      '<button type="button" class="btn" id="req-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="req-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr>' +
+      "<th>" + esc(t("colReqNo")) + "</th><th>" + esc(t("colReqName")) + "</th><th>" + esc(t("colApplicant")) + '</th><th class="num">' + esc(t("colReqDate")) + '</th><th class="num">' + esc(t("colLines")) + "</th><th>" + esc(t("colStatus")) + "</th><th>" + esc(t("actions")) + "</th>" +
+      "</tr></thead><tbody>" + (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" + pagerHtml("req", reqState.page, pages, total) + "</section>";
+
+    container.querySelector("#req-status").addEventListener("change", function (event) { reqState.status = event.target.value; reqState.page = 1; reload(); });
+    var searchInput = container.querySelector("#req-search");
+    var doSearch = function () { reqState.keyword = searchInput.value.trim(); reqState.page = 1; reload(); };
+    container.querySelector("#req-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) { if (event.key === "Enter") doSearch(); });
+    container.querySelector("#req-reset-btn").addEventListener("click", function () { reqState.keyword = ""; reqState.status = ""; reqState.page = 1; reload(); });
+    container.querySelector("#req-prev").addEventListener("click", function () { if (reqState.page > 1) { reqState.page -= 1; reload(); } });
+    container.querySelector("#req-next").addEventListener("click", function () { if (reqState.page < pages) { reqState.page += 1; reload(); } });
+    var newBtn = container.querySelector("#btn-new-req");
+    if (newBtn) newBtn.addEventListener("click", function () { openReqEditor(null, reload); });
+
+    var byId = {};
+    items.forEach(function (r) { byId[String(r.requisition_id)] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var r = byId[button.getAttribute("data-id")];
+        var act = button.getAttribute("data-act");
+        if (!r) return;
+        try {
+          if (act === "detail") await openReqDetail(r.requisition_id);
+          else if (act === "edit") await openReqEditor(r.requisition_id, reload);
+          else if (act === "submit") {
+            if (!(await root.confirm(t("reqSubmitMsg"), t("reqSubmit")))) return;
+            await api("POST", "/api/v1/erp/pu/requisitions/" + r.requisition_id + "/submit");
+            root.toast(t("reqSubmitted"), "success");
+            await reload();
+          } else if (act === "approve") await openReqApproveModal(r.requisition_id, reload);
+          else if (act === "reject") {
+            if (!(await root.confirm(t("reqRejectMsg"), t("reqReject"), true))) return;
+            await api("POST", "/api/v1/erp/pu/requisitions/" + r.requisition_id + "/reject");
+            root.toast(t("reqRejected"), "success");
+            await reload();
+          } else if (act === "cancel") {
+            if (!(await root.confirm(t("reqCancelMsg"), tEnum("req", "CANCELLED"), true))) return;
+            await api("POST", "/api/v1/erp/pu/requisitions/" + r.requisition_id + "/cancel");
+            root.toast(t("reqCancelled"), "success");
+            await reload();
+          } else if (act === "delete") {
+            if (!(await root.confirm(t("reqDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", "/api/v1/erp/pu/requisitions/" + r.requisition_id);
+            root.toast(t("reqDeleted"), "success");
+            await reload();
+          } else if (act === "convert") await openReqConvertModal(r, reload);
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  async function openReqDetail(reqId) {
+    var res = await api("GET", "/api/v1/erp/pu/requisitions/" + reqId);
+    var r = res.data || {};
+    var status = String(r.status || "");
+    var lines = Array.isArray(r.lines) ? r.lines : [];
+    var html =
+      '<div class="detail-grid">' +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colReqNo")) + '</span><span class="detail-value mono">' + esc(r.requisition_no || "—") + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colStatus")) + '</span><span class="detail-value"><span class="tag ' + (REQ_TAG[status] || "tag--muted") + '">' + esc(tEnum("req", status)) + "</span></span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colReqName")) + '</span><span class="detail-value">' + esc(r.requisition_name || "—") + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colApplicant")) + '</span><span class="detail-value">' + esc(r.applicant_name || "—") + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colReqDate")) + '</span><span class="detail-value">' + esc(root.formatDate(r.requisition_date)) + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colRequiredDate")) + '</span><span class="detail-value">' + esc(r.required_date ? root.formatDate(r.required_date) : "—") + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colConvertedOrder")) + '</span><span class="detail-value mono">' + esc(r.converted_order_no || "—") + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colRemark")) + '</span><span class="detail-value">' + esc(r.remark || "—") + "</span></div>" +
+      "</div>" +
+      '<div class="table-wrap"><table><thead><tr>' +
+      "<th>" + esc(t("colMaterialCode")) + "</th><th>" + esc(t("colMaterialName")) + "</th><th>" + esc(t("colSpec")) + "</th><th>" + esc(t("colUnit")) + "</th>" +
+      '<th class="num">' + esc(t("colApplyQty")) + '</th><th class="num">' + esc(t("colApprovedQty")) + '</th><th class="num">' + esc(t("colRequiredDate")) + "</th><th>" + esc(t("colRemark")) + "</th>" +
+      "</tr></thead><tbody>" +
+      (lines.length ? lineRowsHtml(lines, [
+        { render: function (l) { return esc(l.material_code || "—"); } },
+        { render: function (l) { return esc(l.material_name || "—"); } },
+        { render: function (l) { return esc(l.material_spec || "—"); } },
+        { render: function (l) { return esc(l.unit || "—"); } },
+        { num: true, render: function (l) { return esc(formatQty(l.apply_quantity)); } },
+        { num: true, render: function (l) { return esc(formatQty(l.approved_quantity)); } },
+        { num: true, render: function (l) { return esc(l.required_date ? root.formatDate(String(l.required_date).slice(0, 10)) : "—"); } },
+        { render: function (l) { return esc(l.remark || "—"); } },
+      ]) : '<tr><td colspan="8" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>";
+    root.openModal({ title: t("requisitionTitle") + " · " + (r.requisition_no || ""), size: "lg", body: html, footer: [{ label: t("close"), onClick: function (h) { h.close(); } }] });
+  }
+
+  async function openReqEditor(reqId, onDone) {
+    var options = await fetchOptions(true);
+    var isEdit = !!reqId;
+    var req = null;
+    if (isEdit) req = (await api("GET", "/api/v1/erp/pu/requisitions/" + reqId)).data || {};
+    var materials = options.materials || [];
+    var lines = [];
+    if (req && Array.isArray(req.lines)) {
+      lines = req.lines.map(function (l) {
+        return { materialId: String(l.material_id || ""), quantity: formatQty(l.apply_quantity), requiredDate: l.required_date ? String(l.required_date).slice(0, 10) : "", remark: l.remark || "" };
+      });
+    }
+    if (!lines.length) lines = [{ materialId: "", quantity: "1", requiredDate: "", remark: "" }];
+    var userNick = root.state && root.state.user ? root.state.user.nickName || root.state.user.userName || "" : "";
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("formReqName"), '<input class="input" id="rq-name" value="' + esc(req ? req.requisition_name || "" : "") + '" placeholder="' + esc(t("formReqName")) + '">', { full: true }) +
+      fieldHtml(t("formApplicant"), '<input class="input" id="rq-applicant" value="' + esc(req ? req.applicant_name || "" : userNick) + '">') +
+      fieldHtml(t("formReqDate"), '<input class="input" type="date" id="rq-date" value="' + esc(req && req.requisition_date ? String(req.requisition_date).slice(0, 10) : todayStr()) + '">') +
+      fieldHtml(t("formRequiredDate"), '<input class="input" type="date" id="rq-required" value="' + esc(req && req.required_date ? String(req.required_date).slice(0, 10) : "") + '">') +
+      fieldHtml(t("formRemark"), '<input class="input" id="rq-remark" value="' + esc(req ? req.remark || "" : "") + '">') +
+      "</div>" +
+      '<div class="modal-subhead"><h4 class="panel-title">' + esc(t("reqLines")) + '</h4><button type="button" class="btn btn--sm" id="rq-add-line">' + esc(t("addRow")) + "</button></div>" +
+      '<div class="table-wrap"><table class="lines-table"><thead><tr>' +
+      '<th class="num">#</th><th>' + esc(t("formMaterial")) + '</th><th class="num">' + esc(t("colQuantity")) + '</th><th>' + esc(t("colRequiredDate")) + "</th><th>" + esc(t("colRemark")) + "</th><th></th>" +
+      '</tr></thead><tbody id="rq-lines-body"></tbody></table></div>' +
+      '<p class="modal-error" id="rq-error"></p>';
+
+    function renderLines() {
+      var tbody = modal.body.querySelector("#rq-lines-body");
+      tbody.innerHTML = lines.map(function (line, index) {
+        return (
+          '<tr data-line="' + index + '">' +
+          '<td class="num">' + (index + 1) + "</td>" +
+          '<td class="col-account"><select class="select rq-line-material">' + materialOptionsHtml(materials, line.materialId) + "</select></td>" +
+          '<td class="col-amount"><input class="input input--num rq-line-qty" inputmode="decimal" value="' + esc(line.quantity) + '"></td>' +
+          '<td><input class="input rq-line-date" type="date" value="' + esc(line.requiredDate || "") + '"></td>' +
+          '<td><input class="input rq-line-remark" value="' + esc(line.remark || "") + '"></td>' +
+          '<td><button type="button" class="btn-link btn-link--danger rq-line-remove" aria-label="' + esc(t("delete")) + '">×</button></td>' +
+          "</tr>"
+        );
+      }).join("");
+      Array.prototype.forEach.call(tbody.querySelectorAll("tr"), function (tr, i) {
+        var sel = tr.querySelector(".rq-line-material");
+        var qty = tr.querySelector(".rq-line-qty");
+        var date = tr.querySelector(".rq-line-date");
+        var rmk = tr.querySelector(".rq-line-remark");
+        sel.addEventListener("change", function () { lines[i].materialId = sel.value; });
+        qty.addEventListener("input", function () { lines[i].quantity = qty.value; });
+        date.addEventListener("input", function () { lines[i].requiredDate = date.value; });
+        rmk.addEventListener("input", function () { lines[i].remark = rmk.value; });
+        tr.querySelector(".rq-line-remove").addEventListener("click", function () {
+          if (lines.length <= 1) lines[0] = { materialId: "", quantity: "1", requiredDate: "", remark: "" };
+          else lines.splice(i, 1);
+          renderLines();
+        });
+      });
+    }
+
+    var modal = root.openModal({
+      title: isEdit ? t("editRequisition") : t("newRequisition"),
+      size: "xl",
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "rq-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#rq-error");
+            errEl.textContent = "";
+            var cleanLines = [];
+            for (var i = 0; i < lines.length; i++) {
+              var line = lines[i];
+              if (!line.materialId && String(line.quantity).trim() === "1" && !line.remark) continue;
+              if (!line.materialId || !isNumber(line.quantity) || Number(line.quantity) <= 0) { errEl.textContent = t("requiredField", { field: t("formMaterial") + " / " + t("colQuantity") }); return; }
+              cleanLines.push({ materialId: String(line.materialId), quantity: String(line.quantity).trim(), requiredDate: line.requiredDate || "", remark: String(line.remark || "").trim() });
+            }
+            if (!cleanLines.length) { errEl.textContent = t("requiredField", { field: t("reqLines") }); return; }
+            var payload = {
+              requisitionName: h.body.querySelector("#rq-name").value.trim(),
+              applicantName: h.body.querySelector("#rq-applicant").value.trim(),
+              requisitionDate: h.body.querySelector("#rq-date").value,
+              requiredDate: h.body.querySelector("#rq-required").value,
+              remark: h.body.querySelector("#rq-remark").value.trim(),
+              lines: cleanLines,
+            };
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/erp/pu/requisitions/" + reqId, payload);
+              else await api("POST", "/api/v1/erp/pu/requisitions", payload);
+              root.toast(t("reqSaved"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+    modal.body.querySelector("#rq-add-line").addEventListener("click", function () {
+      lines.push({ materialId: "", quantity: "1", requiredDate: "", remark: "" });
+      renderLines();
+    });
+    renderLines();
+  }
+
+  async function openReqApproveModal(reqId, onDone) {
+    var res = await api("GET", "/api/v1/erp/pu/requisitions/" + reqId);
+    var r = res.data || {};
+    var lines = Array.isArray(r.lines) ? r.lines : [];
+    var rowsHtml = lines.map(function (l) {
+      return (
+        '<tr data-line-id="' + esc(l.line_id) + '" data-apply="' + esc(formatQty(l.apply_quantity)) + '">' +
+        '<td class="mono">' + esc(l.material_code || "—") + "</td>" +
+        "<td>" + esc(l.material_name || "—") + "</td>" +
+        '<td class="num">' + esc(formatQty(l.apply_quantity)) + "</td>" +
+        '<td class="col-amount"><input class="input input--num rq-approve-qty" inputmode="decimal" value="' + esc(formatQty(l.apply_quantity)) + '"></td>' +
+        "</tr>"
+      );
+    }).join("");
+    var bodyHtml =
+      '<p class="field-hint">' + esc(t("reqApproveHint")) + "</p>" +
+      '<div class="table-wrap"><table class="lines-table"><thead><tr>' +
+      "<th>" + esc(t("colMaterialCode")) + "</th><th>" + esc(t("colMaterialName")) + '</th><th class="num">' + esc(t("colApplyQty")) + '</th><th class="num">' + esc(t("colApprovedQty")) + "</th>" +
+      "</tr></thead><tbody>" + rowsHtml + "</tbody></table></div>" +
+      '<p class="modal-error" id="rq-approve-error"></p>';
+    root.openModal({
+      title: t("reqApproveTitle") + " · " + (r.requisition_no || ""),
+      size: "lg",
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("reqApprove"),
+          kind: "primary",
+          id: "rq-approve-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#rq-approve-error");
+            errEl.textContent = "";
+            var payloadLines = [];
+            var invalid = false;
+            Array.prototype.forEach.call(h.body.querySelectorAll("tbody tr"), function (tr) {
+              var raw = tr.querySelector(".rq-approve-qty").value.trim();
+              var apply = Number(tr.getAttribute("data-apply"));
+              var val = raw === "" ? 0 : Number(raw);
+              if (!isFinite(val) || val < 0 || val > apply) invalid = true;
+              payloadLines.push({ lineId: tr.getAttribute("data-line-id"), approvedQuantity: raw === "" ? "0" : raw });
+            });
+            if (invalid) { errEl.textContent = t("reqApproveInvalid"); return; }
+            btn.disabled = true;
+            try {
+              await api("POST", "/api/v1/erp/pu/requisitions/" + reqId + "/approve", { lines: payloadLines });
+              root.toast(t("reqApproved"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  async function openReqConvertModal(req, onDone) {
+    var options = await fetchOptions(true);
+    var vendors = options.vendors || [];
+    var required = req.required_date ? String(req.required_date).slice(0, 10) : "";
+    var bodyHtml =
+      '<p class="field-hint">' + esc(t("reqConvertHint")) + "</p>" +
+      '<div class="form-grid">' +
+      fieldHtml(t("reqConvertVendor"), selectHtml("rqc-vendor", entityOptions(vendors, "vendor_id", function (v) { return (v.vendor_code ? v.vendor_code + " · " : "") + (v.vendor_name || v.vendor_id); }, t("selectVendor")), ""), { required: true }) +
+      fieldHtml(t("reqConvertDate"), '<input class="input" type="date" id="rqc-date" value="' + esc(todayStr()) + '">', { required: true }) +
+      fieldHtml(t("reqConvertExpected"), '<input class="input" type="date" id="rqc-expected" value="' + esc(required) + '">') +
+      fieldHtml(t("reqConvertRemark"), '<input class="input" id="rqc-remark" placeholder="' + esc(t("reqConvertRemark")) + '">', { full: true }) +
+      "</div>" +
+      '<p class="modal-error" id="rqc-error"></p>';
+    root.openModal({
+      title: t("reqConvertTitle") + " · " + (req.requisition_no || ""),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("reqConvertConfirm"),
+          kind: "primary",
+          id: "rqc-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#rqc-error");
+            errEl.textContent = "";
+            var vendorId = h.body.querySelector("#rqc-vendor").value;
+            if (!vendorId) { errEl.textContent = t("requiredField", { field: t("reqConvertVendor") }); return; }
+            btn.disabled = true;
+            try {
+              var result = await api("POST", "/api/v1/erp/pu/requisitions/" + req.requisition_id + "/convert", {
+                vendorId: vendorId,
+                orderDate: h.body.querySelector("#rqc-date").value,
+                expectedArrivalDate: h.body.querySelector("#rqc-expected").value,
+                remark: h.body.querySelector("#rqc-remark").value.trim(),
+              });
+              var orderNo = result && result.data && result.data.order ? result.data.order.order_no : "";
+              root.toast(t("reqConverted", { no: orderNo }), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);
   root.registerPage("erp/sales-issue/index", renderSalesIssue);
   root.registerPage("erp/stock/index", renderStock);

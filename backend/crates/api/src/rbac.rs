@@ -125,6 +125,28 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
         }
         return Some(&["system:config:edit"]);
     }
+    // 采购申请
+    if path.starts_with("/api/v1/erp/pu/requisitions") {
+        if path.ends_with("/submit") {
+            return Some(&["pu:requisition:submit"]);
+        }
+        if path.ends_with("/approve") || path.ends_with("/reject") {
+            return Some(&["pu:requisition:approve"]);
+        }
+        if path.ends_with("/cancel") {
+            return Some(&["pu:requisition:cancel"]);
+        }
+        if path.ends_with("/convert") {
+            return Some(&["pu:requisition:convert"]);
+        }
+        if path == "/api/v1/erp/pu/requisitions" && is_post {
+            return Some(&["pu:requisition:add"]);
+        }
+        if is_del {
+            return Some(&["pu:requisition:delete"]);
+        }
+        return Some(&["pu:requisition:edit"]);
+    }
     // 采购订单
     if path.starts_with("/api/v1/erp/pu/orders") {
         if path.ends_with("/confirm") {

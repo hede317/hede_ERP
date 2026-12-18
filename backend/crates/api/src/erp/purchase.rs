@@ -236,6 +236,19 @@ pub async fn create(
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let result = create_order_in_conn(conn, locale, &body).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(result)))
+}
+
+/// 在已有事务连接中按请求体创建采购订单草稿（供下单接口与「采购申请转订单」复用）。
+pub(super) async fn create_order_in_conn(
+    conn: &mut PgConnection,
+    locale: Locale,
+    body: &Value,
+) -> Result<Value, ApiError> {
     let vendor_id = body
         .get("vendorId")
         .and_then(util::value_as_i64)
@@ -251,8 +264,6 @@ pub async fn create(
         .unwrap_or("")
         .trim()
         .to_string();
-    let mut tx = state.pool.begin().await?;
-    let conn = &mut *tx;
     let vendor = vendor_row(conn, locale, vendor_id).await?;
     let order_id = util::next_id(conn, "pu_purchase_order", "order_id").await?;
     let prefix = format!("CGDD{}", order_date.replace('-', ""));
@@ -287,8 +298,7 @@ pub async fn create(
     )
     .await?;
     let result = detail(conn, locale, order_id).await?;
-    tx.commit().await?;
-    Ok(Json(ApiEnvelope::ok(result)))
+    Ok(result)
 }
 
 pub async fn update(

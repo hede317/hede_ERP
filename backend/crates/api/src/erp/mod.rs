@@ -3,6 +3,7 @@ pub mod material;
 pub mod options;
 pub mod production;
 pub mod purchase;
+pub mod requisition;
 pub mod sales_order;
 pub mod util;
 pub mod warehouse;
@@ -74,6 +75,20 @@ pub fn router() -> Router<AppState> {
         )
         // ---- 业务单据公共下拉选项 ----
         .route("/common/options", get(options::list))
+        // ---- 采购申请 ----
+        .route(
+            "/pu/requisitions",
+            get(requisition::list).post(requisition::create),
+        )
+        .route(
+            "/pu/requisitions/{req_id}",
+            get(requisition::get).put(requisition::update).delete(requisition::remove),
+        )
+        .route("/pu/requisitions/{req_id}/submit", post(requisition::submit))
+        .route("/pu/requisitions/{req_id}/approve", post(requisition::approve))
+        .route("/pu/requisitions/{req_id}/reject", post(requisition::reject))
+        .route("/pu/requisitions/{req_id}/cancel", post(requisition::cancel))
+        .route("/pu/requisitions/{req_id}/convert", post(requisition::convert))
         // ---- 采购订单 ----
         .route("/pu/orders", get(purchase::list).post(purchase::create))
         .route(

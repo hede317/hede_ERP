@@ -260,3 +260,17 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | 后端 `phase4_test.py` 53/53；前端 `e2e_phase4.py` 18/18；连同前序套件全部通过（共 429 项）；截图归档 `poc/intl-shots/`（含 zh_dicts、zh_configs、zh_dict_modal、dict_viewer_readonly 等） |
 | Wave 0 剩余 | 部门/岗位/公告/OSS 专用页面；字段级/数据级权限与租户隔离；验证码 Redis 化；CORS/Webhook SSRF/MCP 收紧；关闭调试开关与替换演示密钥。下一步 Wave 1 业务模块完整版（见 ROADMAP） |
 
+## 12. Wave 1-1 采购完整版（一）：采购申请（2026-12-18 续）
+
+| 项目 | 状态 |
+| --- | --- |
+| 接口 | `GET/POST /api/v1/erp/pu/requisitions`、`GET/PUT/DELETE /requisitions/{req_id}`、`POST /{id}/submit`、`/{id}/approve`、`/{id}/reject`、`/{id}/cancel`、`/{id}/convert`（10 个方法，合计 135） |
+| 状态机 | `DRAFT → SUBMITTED → APPROVED / REJECTED`，`DRAFT/SUBMITTED/APPROVED → CANCELLED`，`REJECTED` 重新保存回 `DRAFT`；`APPROVED` 转订单后 `CONVERTED` 并回写订单；仅 `DRAFT` 可修改/删除 |
+| 审批 | 逐行批准数量 `0 ~ 申请数量`、至少一行 `> 0`；非法数量返回六语言本地化错误；提单/审批/驳回/取消/转单均有对应按钮权限点 |
+| 转订单联动 | 按批准数量大于 0 的行生成采购订单草稿（复用 `purchase::create_order_in_conn`），单价取物料参考价，备注附来源申请单号；返回新订单详情 |
+| 权限 | `pu:requisition:add/edit/delete/submit/approve/convert/cancel`（7 个按钮权限点，`admin` 通配、`buyer` 角色全部授予；只读角色写接口 403） |
+| 六语言 | 迁移 010：菜单 502 + 按钮 567~573、菜单/表/列/状态词条 23 键 × 6 = 138 条（`sys_i18n_entry` 合计 1,860 条、310 键零缺失）；`i18n.rs` +7 键；前端 `DICT6` 42 键（合计 544 键 × 6 语言） |
+| 前端页面 | 路由 `erp/requisition/index`（菜单「采购管理 → 采购申请」）：列表筛选/分页、新建/编辑（明细行）、详情、提交、审批（逐行调整批准数量）、驳回、取消、删除、转采购订单弹窗；操作按钮按 `can(perm)` 显隐 |
+| 验收 | 后端 `phase5_test.py` 37/37；前端 `e2e_phase5.py` 12/12；干净库全量 10 套 478 项全绿（smoke 50、phase2 84、phase3 68、phase4 53、phase5 37、e2e_intl 87、e2e_phase2 42、e2e_phase3 27、e2e_phase4 18、e2e_phase5 12）；截图含 zh_requisition_list/editor/approve、zh_purchase_from_requisition、en_requisition、ur_requisition_rtl |
+| 下一步 | Wave 1-1 采购完整版其余子模块：采购合同、采购发票、采购退货、供应商评价（与入库/应付联动） |
+

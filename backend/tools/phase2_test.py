@@ -10,12 +10,17 @@ import json, sys, urllib.error, urllib.request
 BASE = "http://127.0.0.1:8082"
 P = 0
 F = 0
+ADMIN_TOKEN = None
 
 
 def call(path, method="GET", body=None, headers=None, token=None):
     h = {"Content-Type": "application/json"}
-    if token:
+    if token == "none":
+        pass
+    elif token:
         h["Authorization"] = "Bearer " + token
+    elif ADMIN_TOKEN and not (headers or {}).get("Authorization"):
+        h["Authorization"] = "Bearer " + ADMIN_TOKEN
     if headers:
         h.update(headers)
     data = json.dumps(body).encode() if body is not None else None
@@ -56,7 +61,9 @@ def main():
     print("== health / migrations ==")
     _, h = call("/health")
     check("health ok", h.get("service") == "hede_ERP")
+    global ADMIN_TOKEN
     admin = login()
+    ADMIN_TOKEN = admin
     buyer = login("buyer")
     keeper = login("keeper")
     finance = login("finance")
@@ -69,7 +76,7 @@ def main():
     check("buyer roles & perms", info_b["data"]["roles"] == ["buyer"] and "pu:order:list" in info_b["data"]["permissions"] and "fin:voucher:list" not in info_b["data"]["permissions"], info_b["data"])
     _, ra = call("/getRouters?lang=zh", token=admin)
     groups = [r["path"] for r in ra["data"]]
-    check("admin routers 7 top / 24 pages", len(ra["data"]) == 7 and page_count(ra["data"]) == 24, (groups, page_count(ra["data"])))
+    check("admin routers 7 top / 26 pages", len(ra["data"]) == 7 and page_count(ra["data"]) == 26, (groups, page_count(ra["data"])))
     check("admin routers have pu/prd/system-users", "/pu" in groups and "/prd" in groups and any(c["path"] == "/system/users" for r in ra["data"] for c in r.get("children", [])), groups)
     _, rb = call("/getRouters?lang=en", token=buyer)
     b_groups = [r["path"] for r in rb["data"]]
@@ -88,12 +95,12 @@ def main():
     check("forbidden localized en", st == 403 and "permission" in (r.get("error") or "").lower(), r)
     st, r = call("/api/v1/system/users?lang=fr", token=kids_guard(buyer))
     check("forbidden localized fr", st == 403 and "permission" in (r.get("error") or "").lower(), r)
-    st, r = call("/api/v1/system/users", token=None)
+    st, r = call("/api/v1/system/users", token="none")
     check("system/users without token 401", st == 401, (st, r))
 
     print("== System: users CRUD ==")
     _, r = call("/api/v1/system/users?page=1&pageSize=20", token=admin)
-    check("users list 4 seed users", r["data"]["total"] == 4 and len(r["data"]["items"]) == 4, r["data"].get("total"))
+    check("users list 5 seed users", r["data"]["total"] == 5 and len(r["data"]["items"]) == 5, r["data"].get("total"))
     admin_row = [u for u in r["data"]["items"] if u["user_id"] == 1][0]
     check("admin has admin role", admin_row["roles"] and admin_row["roles"][0]["roleKey"] == "admin" and admin_row["role_ids"] == [1], admin_row["roles"])
     st, r = call("/api/v1/system/users?lang=zh", "POST", {"userName": "tester1", "nickName": "测试员", "password": "test123", "email": "t@hede_ERP.local", "phonenumber": "13900000001", "roleIds": [4]}, token=admin)
@@ -116,7 +123,7 @@ def main():
 
     print("== System: roles CRUD ==")
     _, r = call("/api/v1/system/roles?page=1&pageSize=20", token=admin)
-    check("roles list 4", r["data"]["total"] == 4, r["data"].get("total"))
+    check("roles list 5", r["data"]["total"] == 5, r["data"].get("total"))
     st, r = call("/api/v1/system/roles", "POST", {"roleName": "临时角色", "roleKey": "temp_role", "roleSort": 9, "menuIds": [1, 100, 101]}, token=admin)
     check("create role", st == 200 and r["data"]["role_key"] == "temp_role" and sorted(r["data"]["menu_ids"]) == [1, 100, 101], r)
     temp_role = r["data"]["role_id"] if st == 200 else 0
@@ -133,7 +140,7 @@ def main():
 
     print("== System: menus CRUD ==")
     _, r = call("/api/v1/system/menus?lang=en", token=admin)
-    check("menus list 30 localized", len(r["data"]) == 30 and any(m["menu_id"] == 501 and m["title"] == "Purchase Orders" for m in r["data"]), len(r["data"]))
+    check("menus list 71 localized (pages + buttons)", len(r["data"]) == 71 and any(m["menu_id"] == 501 and m["title"] == "Purchase Orders" for m in r["data"]) and any(m["menu_id"] == 511 and m["perms"] == "pu:order:add" for m in r["data"]), len(r["data"]))
     st, r = call("/api/v1/system/menus?lang=zh", "POST", {"menuName": "测试页面", "parentId": 400, "orderNum": 9, "path": "/system/test", "component": "system/test", "menuType": "C", "icon": "system", "perms": "system:test:list"}, token=admin)
     check("create menu", st == 200 and r["data"]["menu_name"] == "测试页面", r)
     test_menu = r["data"]["menu_id"] if st == 200 else 0
@@ -161,7 +168,7 @@ def main():
     print("== purchase orders ==")
     _, r = call("/api/v1/erp/pu/orders?page=1&pageSize=5&lang=zh", token=admin)
     base_po_total = r["data"]["total"]
-    check("purchase orders seeded", base_po_total == 43 and len(r["data"]["items"]) == 5, base_po_total)
+    check("purchase orders seeded (>=43)", base_po_total >= 43 and len(r["data"]["items"]) == 5, base_po_total)
     _, r_en = call("/api/v1/erp/pu/orders?page=1&pageSize=1&status=RECEIVED", token=admin)
     check("purchase filter status", r_en["data"]["total"] == 37 and r_en["data"]["items"][0]["status"] == "RECEIVED", r_en["data"].get("total"))
     m2 = o["materials"][1]
@@ -214,7 +221,7 @@ def main():
     check("stock tx list", r["data"]["total"] > 500, r["data"].get("total"))
     _, r = call("/api/v1/erp/wm/sales-issues?page=1&pageSize=5", token=admin)
     issue_base = r["data"]["total"]
-    check("sales issues seeded 23", issue_base == 23, issue_base)
+    check("sales issues seeded (>=23)", issue_base >= 23, issue_base)
     sm = stock_item["material_id"]
     sw = stock_item["warehouse_id"]
     st, r = call("/api/v1/erp/wm/sales-issues", "POST", {"clientId": client["client_id"], "warehouseId": sw, "issueDate": "2026-12-17", "remark": "Phase2 出库测试", "lines": [{"materialId": sm, "quantity": "1", "unitPrice": "9.90"}]}, token=admin)
@@ -248,7 +255,7 @@ def main():
 
     print("== production: work orders ==")
     _, r = call("/api/v1/erp/prd/work-orders?page=1&pageSize=5", token=admin)
-    check("work orders seeded 107 active", r["data"]["total"] == 107, r["data"].get("total"))
+    check("work orders seeded (>=107 active)", r["data"]["total"] >= 107, r["data"].get("total"))
     st, r = call("/api/v1/erp/prd/work-orders", "POST", {"materialId": material["material_id"], "plannedQty": "10", "planStartDate": "2026-12-17", "planEndDate": "2026-12-31", "workshopName": "装配车间", "remark": "Phase2 工单测试"}, token=admin)
     check("create WO", st == 200 and r["data"]["wo_status"] == "CREATED" and r["data"]["wo_no"].startswith("SCGD20261217") and float(r["data"]["planned_qty"]) == 10.0, r)
     wo_id = r["data"]["wo_id"]

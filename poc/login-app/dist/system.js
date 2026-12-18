@@ -614,7 +614,341 @@
     });
   }
 
+  // ==================== 翻译工作台（多语言特色） ====================
+  var transState = { namespace: "menu", keyword: "", page: 1 };
+  var logState = { tab: "oper", page: 1, keyword: "" };
+
+  async function renderTranslations(container) {
+    var query =
+      "?namespace=" + encodeURIComponent(transState.namespace) +
+      "&keyword=" + encodeURIComponent(transState.keyword) +
+      "&page=" + transState.page + "&pageSize=10";
+    var results = await Promise.all([
+      api("GET", "/api/v1/system/i18n/coverage"),
+      api("GET", "/api/v1/system/i18n/entries" + query),
+    ]);
+    var cov = results[0].data || {};
+    var data = results[1].data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && transState.page > 1) {
+      transState.page = 1;
+      return renderTranslations(container);
+    }
+    var reload = function () { return renderTranslations(container); };
+    var locales = cov.locales || [];
+    var namespaces = cov.namespaces || [];
+
+    var cards = locales
+      .map(function (loc) {
+        var miss = Number((cov.missing || {})[loc.code] || 0);
+        return (
+          '<div class="stat"><div class="stat-label">' + esc(loc.native) + ' <span class="mono">' + esc(loc.code) + (loc.rtl ? " · RTL" : "") + "</span></div>" +
+          '<div class="stat-value" style="font-size:22px">' + esc((cov.totals || {})[loc.code] || 0) + "</div>" +
+          "<div class=\"stat-foot\">" +
+          (miss
+            ? '<span class="tag tag--warn">' + esc(t("translationMissing")) + " " + miss + "</span>"
+            : '<span class="tag tag--ok">100%</span>') +
+          "</div></div>"
+        );
+      })
+      .join("");
+
+    var nsOptions = namespaces.map(function (n) {
+      return { value: n.namespace, label: n.namespace + " (" + n.keys + ")" };
+    });
+    var headCols = locales
+      .map(function (loc) {
+        return "<th>" + esc(loc.native) + ' <span class="field-hint mono">' + esc(loc.code) + "</span></th>";
+      })
+      .join("");
+    var rows = items
+      .map(function (item) {
+        var cells = locales
+          .map(function (loc) {
+            var text = item.texts ? item.texts[loc.code] : null;
+            if (text === null || text === undefined || text === "") {
+              return (
+                '<td><button type="button" class="btn-link btn-link--warn trans-cell" data-key="' + esc(item.entityKey) +
+                '" data-locale="' + esc(loc.code) + '" data-text="">' + esc(t("translationEmpty")) + "</button></td>"
+              );
+            }
+            return (
+              '<td><button type="button" class="btn-link trans-cell" data-key="' + esc(item.entityKey) +
+              '" data-locale="' + esc(loc.code) + '" data-text="' + esc(text) + '"><span class="cell-clip" title="' + esc(text) + '">' +
+              esc(text) + "</span></button></td>"
+            );
+          })
+          .join("");
+        return '<tr><td class="mono">' + esc(item.entityKey) + "</td>" + cells + "</tr>";
+      })
+      .join("");
+
+    container.innerHTML =
+      pageHead(
+        t("translationTitle"),
+        t("translationDesc"),
+        '<button type="button" class="btn btn--primary" id="btn-new-trans">' + esc(t("translationAdd")) + "</button>"
+      ) +
+      '<section class="stats">' + cards + "</section>" +
+      '<section class="panel">' +
+      '<div class="toolbar">' +
+      '<div class="toolbar-group">' +
+      selectHtml("trans-namespace", nsOptions, transState.namespace) +
+      '<input class="input input--search" id="trans-search" placeholder="' + esc(t("translationSearchPlaceholder")) + '" value="' + esc(transState.keyword) + '">' +
+      '<button type="button" class="btn" id="trans-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="trans-reset-btn">' + esc(t("reset")) + "</button>" +
+      "</div>" +
+      '<span class="panel-note">' + esc(t("translationKeys") + ": " + (cov.keyCount || 0) + " · " + t("translationEntries") + ": " + (cov.entriesTotal || 0)) + "</span>" +
+      "</div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("translationKey")) + "</th>" + headCols + "</tr></thead><tbody>" +
+      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" +
+      pagerHtml("trans", transState.page, pages, total) +
+      "</section>";
+
+    container.querySelector("#trans-namespace").addEventListener("change", function (event) {
+      transState.namespace = event.target.value;
+      transState.page = 1;
+      reload();
+    });
+    var searchInput = container.querySelector("#trans-search");
+    var doSearch = function () {
+      transState.keyword = searchInput.value.trim();
+      transState.page = 1;
+      reload();
+    };
+    container.querySelector("#trans-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") doSearch();
+    });
+    container.querySelector("#trans-reset-btn").addEventListener("click", function () {
+      transState.keyword = "";
+      transState.page = 1;
+      reload();
+    });
+    container.querySelector("#trans-prev").addEventListener("click", function () {
+      if (transState.page > 1) {
+        transState.page -= 1;
+        reload();
+      }
+    });
+    container.querySelector("#trans-next").addEventListener("click", function () {
+      if (transState.page < pages) {
+        transState.page += 1;
+        reload();
+      }
+    });
+    container.querySelector("#btn-new-trans").addEventListener("click", function () {
+      openTransModal({ isNew: true, namespace: transState.namespace, entityKey: "", locale: "zh-CN", text: "" }, reload);
+    });
+    Array.prototype.forEach.call(container.querySelectorAll(".trans-cell"), function (button) {
+      button.addEventListener("click", function () {
+        openTransModal(
+          {
+            isNew: false,
+            namespace: transState.namespace,
+            entityKey: button.getAttribute("data-key"),
+            locale: button.getAttribute("data-locale"),
+            text: button.getAttribute("data-text"),
+          },
+          reload
+        );
+      });
+    });
+  }
+
+  function openTransModal(opts, onDone) {
+    var locales = i18n.localeList().map(function (item) {
+      return { value: item.tag, label: item.native + " (" + item.tag + ")" };
+    });
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(
+        t("translationNamespace"),
+        '<input class="input" id="tr-namespace" value="' + esc(opts.namespace || "") + '" placeholder="' + esc(t("translationNsPlaceholder")) + '"' + (opts.isNew ? "" : " readonly") + ">",
+        { required: true }
+      ) +
+      fieldHtml(t("translationLocale"), selectHtml("tr-locale", locales, opts.locale || "zh-CN", !opts.isNew), { required: true }) +
+      fieldHtml(
+        t("translationKey"),
+        '<input class="input" id="tr-key" value="' + esc(opts.entityKey || "") + '" placeholder="' + esc(t("translationKeyPlaceholder")) + '"' + (opts.isNew ? "" : " readonly") + ">",
+        { required: true, full: true }
+      ) +
+      '<label class="field-row field-row--full"><span class="field-label">' + esc(t("translationText")) + '<span class="req">*</span></span>' +
+      '<textarea class="textarea" id="tr-text" rows="3">' + esc(opts.text || "") + "</textarea></label>" +
+      "</div>" +
+      '<p class="field-hint">' + esc(t("translationEffective")) + "</p>" +
+      '<p class="modal-error" id="tr-error"></p>';
+
+    root.openModal({
+      title: t("translationEdit"),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "tr-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#tr-error");
+            errEl.textContent = "";
+            var payload = {
+              namespace: h.body.querySelector("#tr-namespace").value.trim(),
+              entityKey: h.body.querySelector("#tr-key").value.trim(),
+              locale: h.body.querySelector("#tr-locale").value,
+              text: h.body.querySelector("#tr-text").value.trim(),
+            };
+            if (!payload.namespace || !payload.entityKey) {
+              errEl.textContent = t("requiredField", { field: t("translationKey") });
+              return;
+            }
+            if (!payload.text) {
+              errEl.textContent = t("requiredField", { field: t("translationText") });
+              return;
+            }
+            btn.disabled = true;
+            try {
+              await api("PUT", "/api/v1/system/i18n/entries", payload);
+              root.toast(t("translationSaved"), "success");
+              h.close();
+              await onDone();
+            } catch (error) {
+              errEl.textContent = error.message;
+            } finally {
+              btn.disabled = false;
+            }
+          },
+        },
+      ],
+    });
+  }
+
+  // ==================== 日志审计（操作日志 / 登录日志） ====================
+  async function renderLogs(container) {
+    var isOper = logState.tab === "oper";
+    var endpoint = isOper ? "/api/v1/system/oper-logs" : "/api/v1/system/login-logs";
+    var body = await api("GET", endpoint + "?page=" + logState.page + "&pageSize=15&keyword=" + encodeURIComponent(logState.keyword));
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 15)));
+    if (items.length === 0 && total > 0 && logState.page > 1) {
+      logState.page = 1;
+      return renderLogs(container);
+    }
+    var reload = function () { return renderLogs(container); };
+    var tabs =
+      '<div class="toolbar-group">' +
+      '<button type="button" class="btn' + (isOper ? " btn--primary" : "") + '" id="log-tab-oper">' + esc(t("logOper")) + "</button>" +
+      '<button type="button" class="btn' + (!isOper ? " btn--primary" : "") + '" id="log-tab-login">' + esc(t("logLogin")) + "</button>" +
+      "</div>";
+    var head;
+    var rows;
+    if (isOper) {
+      head =
+        "<th>" + esc(t("colLogTime")) + "</th><th>" + esc(t("colLogUser")) + "</th><th>" + esc(t("colLogMethod")) + "</th>" +
+        "<th>" + esc(t("colLogAction")) + "</th><th>" + esc(t("colLogPath")) + "</th><th>" + esc(t("colLogResult")) + "</th>" +
+        '<th class="num">' + esc(t("colLogCost")) + "</th>";
+      rows = items
+        .map(function (x) {
+          var ok = Number(x.status) === 0;
+          return (
+            "<tr>" +
+            '<td class="num">' + esc(root.formatDateTime(x.oper_time)) + "</td>" +
+            "<td>" + esc(x.oper_name || "—") + "</td>" +
+            '<td class="mono">' + esc(x.request_method || "—") + "</td>" +
+            '<td><span class="cell-clip" title="' + esc(x.title || "") + '">' + esc(x.title || "—") + "</span></td>" +
+            '<td class="mono"><span class="cell-clip" title="' + esc(x.oper_url || "") + '">' + esc(x.oper_url || "—") + "</span></td>" +
+            '<td><span class="tag ' + (ok ? "tag--ok" : "tag--danger") + '">' + esc(ok ? t("logSuccess") : t("logFail")) + "</span>" +
+            (ok ? "" : ' <span class="field-hint">' + esc(x.error_msg || "") + "</span>") + "</td>" +
+            '<td class="num">' + esc(x.cost_time === null || x.cost_time === undefined ? "—" : x.cost_time) + "</td>" +
+            "</tr>"
+          );
+        })
+        .join("");
+    } else {
+      head =
+        "<th>" + esc(t("colLogTime")) + "</th><th>" + esc(t("colLogUser")) + "</th><th>" + esc(t("colLogIp")) + "</th>" +
+        "<th>" + esc(t("colLogResult")) + "</th><th>" + esc(t("colLogMsg")) + "</th>";
+      rows = items
+        .map(function (x) {
+          var ok = String(x.status) === "0";
+          return (
+            "<tr>" +
+            '<td class="num">' + esc(root.formatDateTime(x.login_time)) + "</td>" +
+            "<td>" + esc(x.user_name || "—") + "</td>" +
+            '<td class="mono">' + esc(x.ipaddr || "—") + "</td>" +
+            '<td><span class="tag ' + (ok ? "tag--ok" : "tag--danger") + '">' + esc(ok ? t("logSuccess") : t("logFail")) + "</span></td>" +
+            "<td>" + esc(x.msg || "—") + "</td>" +
+            "</tr>"
+          );
+        })
+        .join("");
+    }
+    container.innerHTML =
+      pageHead(t("logsTitle"), t("logsDesc")) +
+      '<section class="panel">' +
+      '<div class="toolbar">' +
+      tabs +
+      '<div class="toolbar-group">' +
+      '<input class="input input--search" id="log-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(logState.keyword) + '">' +
+      '<button type="button" class="btn" id="log-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="log-reset-btn">' + esc(t("reset")) + "</button>" +
+      "</div>" +
+      '<span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span>" +
+      "</div>" +
+      '<div class="table-wrap"><table><thead><tr>' + head + "</tr></thead><tbody>" +
+      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" +
+      pagerHtml("log", logState.page, pages, total) +
+      "</section>";
+
+    container.querySelector("#log-tab-oper").addEventListener("click", function () {
+      logState.tab = "oper";
+      logState.page = 1;
+      logState.keyword = "";
+      reload();
+    });
+    container.querySelector("#log-tab-login").addEventListener("click", function () {
+      logState.tab = "login";
+      logState.page = 1;
+      logState.keyword = "";
+      reload();
+    });
+    var searchInput = container.querySelector("#log-search");
+    var doSearch = function () {
+      logState.keyword = searchInput.value.trim();
+      logState.page = 1;
+      reload();
+    };
+    container.querySelector("#log-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") doSearch();
+    });
+    container.querySelector("#log-reset-btn").addEventListener("click", function () {
+      logState.keyword = "";
+      logState.page = 1;
+      reload();
+    });
+    container.querySelector("#log-prev").addEventListener("click", function () {
+      if (logState.page > 1) {
+        logState.page -= 1;
+        reload();
+      }
+    });
+    container.querySelector("#log-next").addEventListener("click", function () {
+      if (logState.page < pages) {
+        logState.page += 1;
+        reload();
+      }
+    });
+  }
+
   root.registerPage("system/users", renderUsers);
   root.registerPage("system/roles", renderRoles);
   root.registerPage("system/menus", renderMenus);
+  root.registerPage("system/translations", renderTranslations);
+  root.registerPage("system/logs", renderLogs);
 })();

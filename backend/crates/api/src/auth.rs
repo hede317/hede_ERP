@@ -148,6 +148,20 @@ fn jwt_secret() -> String {
         .unwrap_or_else(|_| "hede_ERP-dev-secret-change-me".to_string())
 }
 
+/// 写入登录日志（`sys_logininfor`），成功/失败都记录，供「日志审计」页面查询。
+async fn record_login(state: &AppState, user_name: &str, ok: bool, msg: &str) {
+    let text: String = msg.chars().take(200).collect();
+    let _ = sqlx::query(
+        "INSERT INTO sys_logininfor (info_id, tenant_id, user_name, ipaddr, status, msg, login_time) \
+         VALUES ((SELECT COALESCE(MAX(info_id), 0) + 1 FROM sys_logininfor), '000000', $1, '127.0.0.1', $2, $3, now())",
+    )
+    .bind(user_name)
+    .bind(if ok { "0" } else { "1" })
+    .bind(text)
+    .execute(&state.pool)
+    .await;
+}
+
 async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -166,16 +180,24 @@ async fn login(
         .unwrap_or_else(|| "hede_ERP-poc".to_string());
 
     if tenant_id.is_empty() {
-        return fail_l(locale, t(locale, "auth.tenant_required"));
+        let m = t(locale, "auth.tenant_required");
+        record_login(&state, &username, false, m).await;
+        return fail_l(locale, m);
     }
     if username.is_empty() {
-        return fail_l(locale, t(locale, "auth.username_required"));
+        let m = t(locale, "auth.username_required");
+        record_login(&state, &username, false, m).await;
+        return fail_l(locale, m);
     }
     if password.is_empty() {
-        return fail_l(locale, t(locale, "auth.password_required"));
+        let m = t(locale, "auth.password_required");
+        record_login(&state, &username, false, m).await;
+        return fail_l(locale, m);
     }
     if code.is_empty() || uuid.is_empty() {
-        return fail_l(locale, t(locale, "auth.captcha_required"));
+        let m = t(locale, "auth.captcha_required");
+        record_login(&state, &username, false, m).await;
+        return fail_l(locale, m);
     }
 
     let captcha_ok = {
@@ -191,6 +213,7 @@ async fn login(
         }
     };
     if let Err(message) = captcha_ok {
+        record_login(&state, &username, false, message).await;
         return fail_l(locale, message);
     }
 
@@ -204,19 +227,29 @@ async fn login(
     .await
     {
         Ok(row) => row,
-        Err(_) => return fail_l(locale, t(locale, "auth.user_query_failed")),
+        Err(_) => {
+            let m = t(locale, "auth.user_query_failed");
+            record_login(&state, &username, false, m).await;
+            return fail_l(locale, m);
+        }
     };
     let Some(row) = row else {
-        return fail_l(locale, t(locale, "auth.user_not_found"));
+        let m = t(locale, "auth.user_not_found");
+        record_login(&state, &username, false, m).await;
+        return fail_l(locale, m);
     };
     let status: Option<String> = row.try_get("status").ok();
     if status.as_deref().unwrap_or("0") != "0" {
-        return fail_l(locale, t(locale, "auth.user_disabled"));
+        let m = t(locale, "auth.user_disabled");
+        record_login(&state, &username, false, m).await;
+        return fail_l(locale, m);
     }
     let hash: String = row.try_get("password").unwrap_or_default();
     let password_ok = bcrypt::verify(&password, &hash).unwrap_or(false);
     if !password_ok {
-        return fail_l(locale, t(locale, "auth.password_wrong"));
+        let m = t(locale, "auth.password_wrong");
+        record_login(&state, &username, false, m).await;
+        return fail_l(locale, m);
     }
 
     let user_id: i64 = row.try_get("user_id").unwrap_or(0);
@@ -242,6 +275,7 @@ async fn login(
         .bind(user_id)
         .execute(&state.pool)
         .await;
+    record_login(&state, &user_name, true, t(locale, "ok")).await;
 
     ok_l(
         locale,
@@ -401,7 +435,7 @@ pub async fn get_info(
     let user_id: i64 = claims.sub.parse().unwrap_or(0);
 
     let row = match sqlx::query(
-        "SELECT user_id, tenant_id, user_name, nick_name, user_type, email, phonenumber, sex, status \
+        "SELECT user_id, tenant_id, user_name, nick_name, user_type, email, phonenumber, sex, status, lang \
          FROM sys_user WHERE user_id = $1 LIMIT 1",
     )
     .bind(user_id)
@@ -424,6 +458,7 @@ pub async fn get_info(
         "phonenumber": row.try_get::<Option<String>, _>("phonenumber").ok().flatten(),
         "sex": row.try_get::<Option<String>, _>("sex").ok().flatten(),
         "status": row.try_get::<Option<String>, _>("status").ok().flatten(),
+        "lang": row.try_get::<Option<String>, _>("lang").ok().flatten(),
     });
     let roles = user_roles(&state.pool, user_id).await;
     let is_admin_user = roles.iter().any(|(_, key, _)| key == "admin");

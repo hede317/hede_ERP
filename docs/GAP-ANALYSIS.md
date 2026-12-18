@@ -7,15 +7,15 @@
 
 | 维度 | 原版 NexusERP | hede_ERP 现状 | 说明 |
 | --- | --- | --- | --- |
-| Java 主代码文件（src/main） | 4,562 个（含 404 个 Controller；另有测试 1,627 个） | 33 个 Rust 源文件 / 约 9,900 行（`backend/crates` + `backend/apps`） | — |
-| 后端接口（@*Mapping） | **3,062 个** | **105 个方法**：认证与菜单 7、国际化 2、元数据与通用数据 7、财务 17、系统管理与 RBAC 12、采购 9、仓储与库存 10、生产工单 10、公共下拉 1、原 Vue 兼容层 14、对接层 13、健康/OpenAPI/模块 3 | 数量约 3.4%；系统管理、财务、采购、库存出库、生产工单具备可用闭环 |
+| Java 主代码文件（src/main） | 4,562 个（含 404 个 Controller；另有测试 1,627 个） | 35 个 Rust 源文件 / 约 10,700 行（`backend/crates` + `backend/apps`） | — |
+| 后端接口（@*Mapping） | **3,062 个** | **112 个方法**：认证与菜单 7、国际化 2、元数据与通用数据 7、财务 17、系统管理/语言偏好/日志 15、翻译工作台 4、采购 9、仓储与库存 10、生产工单 10、公共下拉 1、原 Vue 兼容层 14、对接层 13、健康/OpenAPI/模块 3 | 数量约 3.7%；全部受全局 JWT + 模块级 RBAC 保护；系统管理、财务、采购、库存出库、生产工单具备可用闭环 |
 | 数据库表 | 639 张 | **646 张**（636 自动转换 + 3 张手写业务表 + `core_module` + 5 张 `int_*` 对接表 + `sys_i18n_entry`），另有 `_sqlx_migrations` | 结构 100% + 8 张扩展表 |
-| 有专用业务逻辑的表 | 639 张 | **23 张**：物料/销售订单 3 张；财务总账 6 张；认证/多语言/菜单/RBAC 7 张（`sys_user`、`sys_tenant`、`sys_menu`、`sys_i18n_entry`、`sys_role`、`sys_user_role`、`sys_role_menu`）；采购 2 张；仓储/出库 4 张（`wm_sales_issue`、`wm_sales_issue_line`、`wm_material_stock`、`wm_material_stock_tx`）；生产 1 张（`prd_work_order`） | 其余 623 张通过通用 CRUD 提供数据访问，无业务规则 |
-| 业务数据 | 原库业务数据 | 从原版 `ry-erp` 迁移 **25 张表**真实数据（物料 349、客户 9、供应商 16、仓库 10、库位 182、凭证 31/分录 71、科目余额 18、收款单 7、结算 17、销售订单 49/52、发票 11/11、销售出库 23/25、库存台账 364、库存流水 607、采购订单 43/47、工单 137、BOM 152/明细 1,486 等）；另有 32 个总账科目、12 个期间、30 条菜单、4 个角色、4 个用户、1,368 条六语言词条种子 | 其余表为空表 |
-| 前端页面 | **679 个 Vue**（菜单页面 252 个） | 2 个静态 HTML 页面 + 9 个 JS/CSS 模块（约 9,900 行）；`/getRouters` 动态分组菜单 **7 组 / 24 个页面**（按角色裁剪）：工作台、物料/客户/供应商/仓库、销售订单/销售出库/库存台账/销售发票/库存流水、采购订单、生产工单/物料清单、会计科目/记账凭证/收款单/试算平衡/资产负债表/利润表、数据表浏览器/系统信息/用户管理/角色管理/菜单管理 | 以六语言静态页 + 元数据驱动浏览器替代原 679 个 Vue 页面 |
-| 菜单条目 | **1,344 条**（75 目录 / 252 页面 / 1,017 按钮） | 30 条（`sys_menu`：6 目录 + 24 页面，六语言），无按钮级权限 | 角色菜单裁剪已实现 |
-| 国际化 | 前端无 i18n（约 3.5 万中文片段）；后端仅 2 个 messages 文件 | **六语言**（zh-CN / en-US / pt-BR / fr-FR / ur-PK（RTL）/ bn-BD）：后端语言解析 + 1,368 条 `sys_i18n_entry` 词条 + 42 个六语言静态错误词条；前端 423 键 × 6 语言词典 + RTL | 新增能力 |
-| 原版子模块 | 16 个 Maven 模块 | 无模块级对应；按领域组织为 auth / finance / purchase / warehouse / production / system / generic / integration / legacy | — |
+| 有专用业务逻辑的表 | 639 张 | **25 张**：物料/销售订单 3 张；财务总账 6 张；认证/多语言/菜单/RBAC 7 张（`sys_user`、`sys_tenant`、`sys_menu`、`sys_i18n_entry`、`sys_role`、`sys_user_role`、`sys_role_menu`）+ 日志 2 张（`sys_oper_log`、`sys_logininfor`）；采购 2 张；仓储/出库 4 张；生产 1 张（`prd_work_order`） | 其余 621 张通过通用 CRUD 提供数据访问，无业务规则 |
+| 业务数据 | 原库业务数据 | 从原版 `ry-erp` 迁移 **25 张表**真实数据（物料 349、客户 9、供应商 16、仓库 10、库位 182、凭证 31/分录 71、科目余额 18、收款单 7、结算 17、销售订单 49/52、发票 11/11、销售出库 23/25、库存台账 364、库存流水 607、采购订单 43/47、工单 137、BOM 152/明细 1,486 等）；另有 32 个总账科目、12 个期间、71 条菜单（6 目录 + 26 页面 + 39 按钮权限）、5 个角色、5 个用户、1,614 条六语言词条种子 | 其余表为空表 |
+| 前端页面 | **679 个 Vue**（菜单页面 252 个） | 2 个静态 HTML 页面 + 9 个 JS/CSS 模块（约 10,400 行）；`/getRouters` 动态分组菜单 **7 组 / 26 个页面**（按角色裁剪）：工作台、物料/客户/供应商/仓库、销售订单/销售出库/库存台账/销售发票/库存流水、采购订单、生产工单/物料清单、会计科目/记账凭证/收款单/试算平衡/资产负债表/利润表、数据表浏览器/系统信息/用户管理/角色管理/菜单管理/**翻译工作台**/**日志审计** | 以六语言静态页 + 元数据驱动浏览器替代原 679 个 Vue 页面 |
+| 菜单条目 | **1,344 条**（75 目录 / 252 页面 / 1,017 按钮） | 71 条（`sys_menu`：6 目录 + 26 页面 + 39 按钮权限，六语言）；按钮级权限在采购订单/销售出库/生产工单前端生效，后端按模块前缀校验 | 菜单级 + 部分按钮级权限已实现 |
+| 国际化 | 前端无 i18n（约 3.5 万中文片段）；后端仅 2 个 messages 文件 | **六语言**（zh-CN / en-US / pt-BR / fr-FR / ur-PK（RTL）/ bn-BD）：后端语言解析 + 1,614 条 `sys_i18n_entry` 词条 + 47 个六语言静态错误词条；前端 456 键 × 6 语言词典 + RTL；**翻译工作台**（覆盖率/缺失/在线编辑/删除）+ **用户语言偏好持久化** | 新增差异化能力 |
+| 原版子模块 | 16 个 Maven 模块 | 无模块级对应；按领域组织为 auth / rbac / i18n_admin / finance / purchase / warehouse / production / system / generic / integration / legacy | — |
 
 ## 2. 模块级对照矩阵
 
@@ -37,9 +37,9 @@
 | **AI**（知识库/对话/Agent/流程设计） | 36 | 282 | 37 | 96 | 仅对接层 4 个简化接口（知识文档 2、搜索 1、对话 1） |
 | **工作流**（Flowable + Flow 设计器） | 19 | 184 | 23 | 60 | 空白（仅表结构 + 通用数据访问） |
 | **报表**（报表设计/查询/打印） | 11 | 103 | 13 | 38 | 空白（仅表结构 + 通用数据访问） |
-| **系统管理**（用户/角色/菜单/部门/字典/参数/租户/OSS） | 27 | 203 | 29 | 27 | **RBAC 基础**：用户/角色/菜单 CRUD 页面与接口（仅 admin）；`/getInfo` 返回真实角色与权限；`/getRouters` 与前端菜单按角色裁剪；种子角色 admin/buyer/keeper/finance 与演示用户；部门/字典/参数/公告/租户管理/OSS 为通用数据访问，无按钮级权限 |
+| **系统管理**（用户/角色/菜单/部门/字典/参数/租户/OSS） | 27 | 203 | 29 | 27 | **RBAC + 多语言运维**：全局 JWT 鉴权与模块级 RBAC 中间件（`rbac.rs`）；用户/角色/菜单 CRUD（仅 admin）；按钮级权限 39 项；`/getInfo` 返回角色/权限/语言偏好；`/getRouters` 按角色裁剪；5 个角色（admin/buyer/keeper/finance/translator）+ 5 个用户；**翻译工作台**（覆盖率/缺失检测/在线编辑/删除，4 接口 + 页面）；**日志审计**（操作日志自动写入 + 登录日志 + 查询页面）；用户语言偏好持久化；部门/字典/参数/公告/租户管理/OSS 仍为通用数据访问，未做专用页面与按钮权限后端强制 |
 | **IM / Pay / Station / Campus** | 19 | 151 | 13 | 12 | 空白 |
-| **总计** | **404** | **3,062** | **679** | **639** | **105 个接口方法 / 24 个路由页面 / 646 张表可访问（23 张有专用逻辑） / 4 个角色 RBAC** |
+| **总计** | **404** | **3,062** | **679** | **639** | **112 个接口方法 / 26 个路由页面 / 646 张表可访问（25 张有专用逻辑） / 5 个角色 RBAC / 71 条菜单（含 39 按钮权限） / 1,614 条六语言词条** |
 
 ## 3. 当前真实可跑的链路
 
@@ -54,7 +54,7 @@
       ├─ 生产管理：生产工单（创建→下达→开工→完工登记完工/报废→关闭；可取消/删除草稿）、物料清单（元数据页）
       ├─ 财务中心：会计科目 → 记账凭证（草稿→过账→反过账）→ 收付款单（自动凭证）
       │            → 试算平衡 / 资产负债表 / 利润表（按期间）
-      └─ 系统工具：数据表浏览器（646 张表按元数据增删改查）、系统信息、用户管理、角色管理（菜单授权）、菜单管理（仅 admin）
+      └─ 系统工具：数据表浏览器（646 张表按元数据增删改查）、系统信息、用户管理、角色管理（菜单授权）、菜单管理（仅 admin）、翻译工作台（admin / translator）、日志审计（admin）
 ```
 
 其它模块（排程、MES、IoT 平台、AI 平台、工作流、报表设计器、IM、支付、成本、固定资产、关账等）：
@@ -62,15 +62,16 @@
 1. **表结构与通用数据访问可用**：646 张表都能通过 `/api/v1/meta/*`、`/api/v1/generic/*` 与数据表浏览器查看和维护数据；但这是数据访问层，不含审批、成本核算、状态机等业务规则。
 2. **真实数据覆盖 25 张业务表**（见 README 列表）；其余表为迁移种子或空表。
 3. **没有迁移原 679 个 Vue 页面**：以 24 个六语言静态路由页面 + 数据表浏览器替代。
-4. **权限覆盖不完整**：`/getRouters` 与前端菜单按角色裁剪，`/api/v1/system/*` 仅 admin 可访问；其余业务/数据接口尚未统一强制 token/RBAC 与租户隔离，无按钮级权限。
+4. **权限覆盖情况**：全局 JWT 鉴权与模块级 RBAC 已落地（`/api/v1/*`、`/erp/*`）；`/api/v1/system/*` 仅 admin，翻译工作台需 `system:translation:manage`；前端按钮级权限已用于采购/出库/工单；仍缺：按钮权限后端强制校验、字段级/数据级权限、租户数据隔离、登录失败限流/验证码 Redis。
 5. **外部中间件未等价迁移**：Flowable、RocketMQ、MinIO、内置 MQTT Broker 未迁移，对接层为简化替代；验证码存单实例内存。
 
 ## 4. 后续补齐路线
 
-### 第一优先：安全收口（P0）
+### 第一优先：安全与系统管理收尾（P0，Wave 0 剩余项）
 
-- 为财务/采购/仓储/生产/通用数据/对接层接口统一增加 JWT 认证与细粒度 RBAC 校验（按 `sys_menu.perms` 或角色权限）、租户数据隔离；登录失败锁定；验证码迁移 Redis；关闭 `HEDE_ERP_CAPTCHA_DEBUG` 并替换演示账号与 JWT 密钥；收紧 CORS / Webhook SSRF / MCP 回调权限。
-- 系统管理补全：部门、字典、参数、公告、租户、OSS、登录日志/操作日志页面。
+- 已完成：全局 JWT + 模块级 RBAC 中间件、按钮级权限（前端）、操作/登录日志、翻译工作台、用户语言偏好、多语言管理员角色。
+- 待补：按钮权限的后端强制校验（写接口按 `add/edit/delete/confirm/...` 按钮权限点校验）、字段级/数据级权限与租户数据隔离；登录失败限流/锁定；验证码迁移 Redis；关闭 `HEDE_ERP_CAPTCHA_DEBUG` 并替换演示账号与 JWT 密钥；收紧 CORS / Webhook SSRF / MCP 回调权限。
+- 系统管理补全：部门、岗位、字典、参数、公告、租户、OSS 专用页面与接口（当前为通用数据访问）。
 
 ### 第二优先：业务单据主链深化（P0/P1）
 
@@ -98,18 +99,20 @@ grep -rhoE '@(Get|Post|Put|Delete|Request)Mapping' nexus-erp/ruoyi-modules nexus
 find nexus-erp/plus-ui/src -name '*.vue' | wc -l                       # 679
 
 # hede_ERP 规模
-find backend/crates backend/apps -name '*.rs' | wc -l                  # 33
+find backend/crates backend/apps -name '*.rs' | wc -l                  # 35
 grep -c "CREATE TABLE" backend/migrations/003_full_schema.sql          # 636
 
 # hede_ERP 数据库（本地开发）
 PGPASSWORD=hede_ERP_dev psql -h 127.0.0.1 -U hede_ERP -d hede_ERP -Atc \
   "select count(*) from pg_tables where schemaname='public' and tablename<>'_sqlx_migrations';"  # 646
 PGPASSWORD=hede_ERP_dev psql -h 127.0.0.1 -U hede_ERP -d hede_ERP -Atc \
-  "select count(*) from sys_i18n_entry; select count(*) from sys_menu; select count(*) from sys_role where del_flag='0';"  # 1368 / 30 / 4
+  "select count(*) from sys_i18n_entry; select count(*) from sys_menu; select count(*) from sys_role where del_flag='0';"  # 1614 / 71 / 5
 
 # 自动化验收（干净库上顺序执行）
 python3 backend/tools/smoke_test.py http://127.0.0.1:8082               # 50 passed, 0 failed
 python3 backend/tools/phase2_test.py                                    # 84 passed, 0 failed
+python3 backend/tools/phase3_test.py                                    # 68 passed, 0 failed
 python3 poc/e2e_intl.py http://127.0.0.1:8100 poc/intl-shots            # 87 passed, 0 failed
 python3 poc/e2e_phase2.py poc/intl-shots                                # 42 passed, 0 failed
+python3 poc/e2e_phase3.py poc/intl-shots                                # 27 passed, 0 failed
 ```

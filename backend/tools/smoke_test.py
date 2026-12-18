@@ -15,10 +15,13 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8082"
 LANGS = ["zh", "en", "pt", "fr", "ur", "bn"]
 PASSED = 0
 FAILED = 0
+ADMIN_TOKEN = None
 
 
 def call(path, method="GET", body=None, headers=None):
     h = {"Content-Type": "application/json"}
+    if ADMIN_TOKEN and not (headers or {}).get("Authorization"):
+        h["Authorization"] = "Bearer " + ADMIN_TOKEN
     if headers:
         h.update(headers)
     data = json.dumps(body).encode() if body is not None else None
@@ -63,6 +66,7 @@ def login(lang):
 
 
 def main():
+    global ADMIN_TOKEN
     print("== health / locales ==")
     status, health = call("/health")
     check("health 200", status == 200 and health.get("status") == "ok", str(health))
@@ -78,10 +82,12 @@ def main():
         check(f"[{lang}] login", bool(token), str(resp)[:120])
         if not token:
             continue
+        if ADMIN_TOKEN is None:
+            ADMIN_TOKEN = token
         _, routers = call(f"/getRouters?lang={lang}", headers={"Authorization": "Bearer " + token})
         data = routers.get("data") or []
         leaf = sum(len(x.get("children", [])) if x.get("children") else 1 for x in data)
-        check(f"[{lang}] menus from sys_menu (7 groups / 24 pages)", len(data) == 7 and leaf == 24 and all(x["meta"]["title"] for x in data), str(routers)[:160])
+        check(f"[{lang}] menus from sys_menu (7 groups / 26 pages)", len(data) == 7 and leaf == 26 and all(x["meta"]["title"] for x in data), str(routers)[:160])
         _, info = call("/system/user/getInfo", headers={"Authorization": "Bearer " + token, "X-Locale": lang})
         check(f"[{lang}] getInfo", info.get("code") == 200 and info["data"]["user"]["userName"] == "admin", str(info)[:120])
 

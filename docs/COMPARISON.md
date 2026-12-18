@@ -235,3 +235,16 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | 后端：`smoke_test.py` 50/50、`phase2_test.py` 84/84、`cargo test` 2 passed；前端：`e2e_intl.py` 87/87、`e2e_phase2.py` 42/42（采购全流程、收货、出库扣减库存、工单全流程、用户/角色/菜单 CRUD、英文与乌尔都语 RTL、采购员 RBAC 菜单裁剪、390px 无横向溢出、控制台零报错）；截图归档 `poc/intl-shots/`（46 张） |
 | 仍未完成 | 排程、MES、IoT/AI 平台、工作流、报表设计器、IM、支付、成本、固定资产、关账等模块；业务/数据接口尚未统一强制 token 与细粒度 RBAC；租户数据隔离；原 679 个 Vue 页面未逐一迁移 —— 详见 [GAP-ANALYSIS.md](GAP-ANALYSIS.md) |
 
+## 10. Wave 0 迭代（2026-12-18）：安全权限收口与多语言特色
+
+| 项目 | Wave 0 后的状态 |
+| --- | --- |
+| 全局鉴权 | 新增 `rbac.rs` 中间件：除 `/health`、`/openapi.json`、`/auth/*`、`i18n` 公共词条/语言清单外，`/api/v1/*` 与 `/erp/*` 全部强制 JWT；401/403 提示按请求语言本地化 |
+| 模块级 RBAC | 按路径映射权限前缀（fin/pu/prd/erp:issue/erp:stock/erp:material/erp:client/erp:vendor/erp:warehouse/erp:so/erp:invoice/prd:bom/system/translation）；通用 CRUD 按目标表映射；未登记表仅 admin |
+| 按钮级权限 | 迁移 008 新增 39 个按钮权限点 + 翻译工作台（406）/日志审计（407）菜单 + 多语言管理员角色 `translator` 与演示账号；`getInfo.permissions` 返回权限集合；前端 `hede_ERP.can()` 控制采购订单/销售出库/生产工单的按钮显隐（只读角色仅见「详情」） |
+| 翻译工作台（多语言特色） | `GET /api/v1/system/i18n/coverage`、`GET/PUT/DELETE /api/v1/system/i18n/entries`：六语言覆盖率与缺失检测、按命名空间分页矩阵、单元格在线编辑、新增/删除译文；页面 `system/translations` |
+| 用户语言偏好（多语言特色） | `sys_user.lang` + `PUT /api/v1/system/profile/language`；切换语言自动保存，重新登录自动恢复（登录页与工作台均生效，含乌尔都语 RTL） |
+| 日志审计 | 所有写操作自动写入 `sys_oper_log`；登录成功/失败写入 `sys_logininfor`；`GET /api/v1/system/oper-logs`、`/login-logs` 与前端「日志审计」页（admin） |
+| 验收 | 后端：`smoke_test.py` 50/50、`phase2_test.py` 84/84、`phase3_test.py` 68/68；前端：`e2e_intl.py` 87/87、`e2e_phase2.py` 42/42、`e2e_phase3.py` 27/27；截图归档 `poc/intl-shots/` |
+| 尚未完成 | 按钮权限的后端强制校验、字段级/数据级权限与租户数据隔离、登录失败限流/验证码 Redis、字典/参数/部门/岗位/公告/OSS 专用页面；业务模块深化与外围模块（见 ROADMAP Wave 1~4） |
+

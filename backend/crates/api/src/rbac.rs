@@ -1,0 +1,287 @@
+//! 全局鉴权与 RBAC 中间件（Wave 0）：
+//! - 除公共接口（健康检查、登录/验证码/租户、i18n 公共词条/语言清单、OpenAPI）外，全部请求必须携带有效 JWT；
+//! - 按模块前缀 / 权限点校验 RBAC（admin 角色拥有全部权限）；
+//! - 写操作（POST/PUT/DELETE/PATCH）自动记录 `sys_oper_log` 操作日志；
+//! - 把 `AuthContext` 注入请求扩展，供处理器读取当前用户。
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use hede_ERP_common::i18n::t;
+use hede_ERP_common::ApiEnvelope;
+use sqlx::{PgPool, Row};
+
+use crate::auth;
+use crate::locale;
+use crate::routes::AppState;
+
+#[derive(Clone, Debug)]
+pub struct AuthContext {
+    pub user_id: i64,
+    pub tenant_id: String,
+    pub user_name: String,
+    pub is_admin: bool,
+    pub perms: Arc<HashSet<String>>,
+}
+
+impl AuthContext {
+    pub fn has_perm(&self, perm: &str) -> bool {
+        self.is_admin || self.perms.contains(perm)
+    }
+}
+
+/// 加载用户上下文：校验账号启用状态，读取角色与菜单权限点（admin 为通配）。
+pub async fn load_context(pool: &PgPool, user_id: i64) -> Option<AuthContext> {
+    let row = sqlx::query(
+        "SELECT user_id, tenant_id, user_name, status, del_flag FROM sys_user WHERE user_id = $1 LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+    .ok()??;
+    let status: Option<String> = row.try_get("status").ok();
+    let del_flag: Option<String> = row.try_get("del_flag").ok();
+    if status.as_deref().unwrap_or("0") != "0" || del_flag.as_deref().unwrap_or("0") != "0" {
+        return None;
+    }
+    let roles = auth::user_roles(pool, user_id).await;
+    let is_admin = roles.iter().any(|(_, key, _)| key == "admin");
+    let mut perms: HashSet<String> = HashSet::new();
+    if !is_admin {
+        let rows = sqlx::query(
+            "SELECT DISTINCT m.perms FROM sys_menu m \
+             JOIN sys_role_menu rm ON rm.menu_id = m.menu_id \
+             JOIN sys_user_role ur ON ur.role_id = rm.role_id \
+             JOIN sys_role r ON r.role_id = ur.role_id \
+             WHERE ur.user_id = $1 AND r.status = '0' AND r.del_flag = '0' \
+               AND m.status = '0' AND m.perms IS NOT NULL AND m.perms <> ''",
+        )
+        .bind(user_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+        for item in rows {
+            if let Ok(perm) = item.try_get::<String, _>("perms") {
+                if !perm.trim().is_empty() {
+                    perms.insert(perm);
+                }
+            }
+        }
+    }
+    Some(AuthContext {
+        user_id,
+        tenant_id: row.try_get::<String, _>("tenant_id").unwrap_or_default(),
+        user_name: row.try_get::<String, _>("user_name").unwrap_or_default(),
+        is_admin,
+        perms: Arc::new(perms),
+    })
+}
+
+fn is_public(method: &Method, path: &str) -> bool {
+    matches!(path, "/health" | "/openapi.json")
+        || path.starts_with("/auth/")
+        || path == "/api/v1/i18n/locales"
+        || (method == Method::GET && path == "/api/v1/i18n/entries")
+}
+
+enum Requirement {
+    /// 任意已登录用户
+    Any,
+    /// 仅 admin 角色
+    Admin,
+    /// 需要列出的任意一个精确权限点
+    Perms(&'static [&'static str]),
+    /// 需要任意一个权限点前缀（如 "fin:"）
+    Prefixes(&'static [&'static str]),
+}
+
+fn requirement(method: &Method, path: &str) -> Requirement {
+    let _ = method;
+    // 个人语言偏好：任意登录用户
+    if path == "/api/v1/system/profile/language" {
+        return Requirement::Any;
+    }
+    // 翻译工作台：拥有翻译管理权限点或 admin
+    if path == "/api/v1/system/i18n" || path.starts_with("/api/v1/system/i18n/") {
+        return Requirement::Perms(&["system:translation:manage"]);
+    }
+    // 其他系统管理接口：仅 admin
+    if path == "/api/v1/system" || path.starts_with("/api/v1/system/") {
+        return Requirement::Admin;
+    }
+    // 财务
+    if path.starts_with("/api/v1/erp/fin/") {
+        return Requirement::Prefixes(&["fin:"]);
+    }
+    // 采购
+    if path.starts_with("/api/v1/erp/pu/") {
+        return Requirement::Prefixes(&["pu:"]);
+    }
+    // 生产
+    if path.starts_with("/api/v1/erp/prd/") {
+        return Requirement::Prefixes(&["prd:"]);
+    }
+    // 仓储与库存
+    if path.starts_with("/api/v1/erp/wm/sales-issues") {
+        return Requirement::Prefixes(&["erp:issue:"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/stock-tx") {
+        return Requirement::Prefixes(&["erp:stock-tx:", "erp:stock:"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/stock") {
+        return Requirement::Prefixes(&["erp:stock:"]);
+    }
+    if path == "/api/v1/erp/common/options" {
+        return Requirement::Any;
+    }
+    if path.starts_with("/api/v1/erp/bd/") || path.starts_with("/erp/bd/") {
+        return Requirement::Prefixes(&["erp:material:"]);
+    }
+    if path.starts_with("/erp/so/orderheader") {
+        return Requirement::Prefixes(&["erp:so:"]);
+    }
+    // 通用数据访问：按目标表映射到模块权限；未登记的表仅 admin（system:table:*）
+    if let Some(rest) = path.strip_prefix("/api/v1/generic/") {
+        let table = rest.split('/').next().unwrap_or("");
+        let prefixes: &'static [&'static str] = match table {
+            "bd_material" => &["erp:material:"],
+            "bd_client" => &["erp:client:"],
+            "bd_vendor" => &["erp:vendor:"],
+            "wm_warehouse" => &["erp:warehouse:"],
+            "wm_sales_issue" | "wm_sales_issue_line" => &["erp:issue:"],
+            "wm_material_stock" | "wm_material_stock_tx" => &["erp:stock:"],
+            "so_invoice" => &["erp:invoice:"],
+            "bd_bom" | "bd_bom_detail" => &["prd:bom:"],
+            "pu_purchase_order" | "pu_purchase_order_line" => &["pu:"],
+            "prd_work_order" => &["prd:"],
+            "gl_account" | "gl_voucher" | "fin_receipt" => &["fin:"],
+            _ => &["system:table:"],
+        };
+        return Requirement::Prefixes(prefixes);
+    }
+    // 元数据、i18n、模块清单、对接层等：任意已登录用户
+    Requirement::Any
+}
+
+fn error_response(status: StatusCode, message: &str) -> Response {
+    (status, Json(ApiEnvelope::<()>::err(message))).into_response()
+}
+
+fn query_lang(query: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        if key == "lang" && !value.is_empty() {
+            Some(value.to_string())
+        } else {
+            None
+        }
+    })
+}
+
+fn header_str(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
+}
+
+fn request_ip(headers: &HeaderMap) -> String {
+    header_str(headers, "x-forwarded-for")
+        .and_then(|value| value.split(',').next().map(|s| s.trim().to_string()))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "127.0.0.1".to_string())
+}
+
+fn business_type(path: &str) -> i32 {
+    // 0 其它 1 新增 2 修改 3 删除 4 授权 5 导出 6 导入 7 强退 8 生成代码 9 清空
+    if path.ends_with("/login") {
+        0
+    } else if path.contains("/delete") || path.contains("/remove") || path.contains("/cancel") || path.contains("/close") {
+        3
+    } else {
+        1
+    }
+}
+
+pub async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    if is_public(&method, &path) {
+        return next.run(request).await;
+    }
+    let query = request.uri().query().unwrap_or("").to_string();
+    let headers = request.headers().clone();
+    let locale = locale::resolve(
+        &headers,
+        query_lang(&query).as_deref(),
+    );
+    let claims = match auth::bearer_claims(&headers) {
+        Ok(claims) => claims,
+        Err(key) => return error_response(StatusCode::UNAUTHORIZED, t(locale, key)),
+    };
+    let user_id: i64 = claims.sub.parse().unwrap_or(0);
+    let Some(ctx) = load_context(&state.pool, user_id).await else {
+        return error_response(StatusCode::UNAUTHORIZED, t(locale, "auth.unauthorized"));
+    };
+    let allowed = match requirement(&method, &path) {
+        Requirement::Any => true,
+        Requirement::Admin => ctx.is_admin,
+        Requirement::Perms(perms) => perms.iter().any(|perm| ctx.has_perm(perm)),
+        Requirement::Prefixes(prefixes) => {
+            ctx.is_admin
+                || prefixes
+                    .iter()
+                    .any(|prefix| ctx.perms.iter().any(|perm| perm.starts_with(prefix)))
+        }
+    };
+    if !allowed {
+        return error_response(StatusCode::FORBIDDEN, t(locale, "auth.forbidden"));
+    }
+
+    let is_write = method == Method::POST || method == Method::PUT || method == Method::DELETE || method == Method::PATCH;
+    let ip = request_ip(&headers);
+    let started = Instant::now();
+    let tenant_id = ctx.tenant_id.clone();
+    let user_name = ctx.user_name.clone();
+    let method_text = method.as_str().to_string();
+    let mut request = request;
+    request.extensions_mut().insert(ctx);
+    let response = next.run(request).await;
+    if is_write && !path.starts_with("/auth/") {
+        let status_code = response.status();
+        let cost_ms = started.elapsed().as_millis() as i64;
+        let ok = status_code.is_success();
+        let title: String = format!(
+            "{} {}",
+            method_text,
+            path.split('/').filter(|s| !s.is_empty()).take(5).collect::<Vec<_>>().join("/")
+        );
+        let _ = sqlx::query(
+            "INSERT INTO sys_oper_log \
+             (oper_id, tenant_id, title, business_type, method, request_method, operator_type, oper_name, oper_url, oper_ip, \
+              oper_param, json_result, status, error_msg, oper_time, cost_time) \
+             VALUES ((SELECT COALESCE(MAX(oper_id), 0) + 1 FROM sys_oper_log), $1, $2, $3, $4, $5, 1, $6, $7, $8, $9, '', $10, $11, now(), $12)",
+        )
+        .bind(&tenant_id)
+        .bind(&title)
+        .bind(business_type(&path))
+        .bind(&path)
+        .bind(&method_text)
+        .bind(&user_name)
+        .bind(&path)
+        .bind(&ip)
+        .bind(&query)
+        .bind(if ok { 0 } else { 1 })
+        .bind(if ok { String::new() } else { format!("HTTP {}", status_code.as_u16()) })
+        .bind(cost_ms)
+        .execute(&state.pool)
+        .await;
+    }
+    response
+}

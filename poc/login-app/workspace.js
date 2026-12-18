@@ -12,10 +12,17 @@
 
   root.apiBase = API_BASE;
   root.registerPage = registerPage;
+  /// 按钮级权限：admin 返回 "*:*:*"；其他角色按角色菜单权限点判断。
+  root.can = function (perm) {
+    if (!perm) return true;
+    var perms = state.permissions || [];
+    return perms.indexOf("*:*:*") >= 0 || perms.indexOf(perm) >= 0;
+  };
 
   var state = {
     token: "",
     user: null,
+    permissions: [],
     routers: [],
     flat: {},
     groups: {},
@@ -240,6 +247,10 @@
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v6c0 4.6 3.2 7.6 7.5 9 4.3-1.4 7.5-4.4 7.5-9V6L12 3Z"/><path d="m9 12 2 2 4-4"/></svg>',
     menu:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="7" cy="6" r="0.6" fill="currentColor"/></svg>',
+    translate:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M8 4v2M6 6c.9 2.8 2.8 4.8 6 6.4M11 6c-.9 3-3.2 6-7 8.2"/><path d="m13.5 20 3.3-8 3.2 8M14.8 17.4h4"/></svg>',
+    log:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l3 3v15H6V3Z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>',
   };
 
   function iconFor(name) {
@@ -513,6 +524,7 @@
       throw new Error((body && body.msg) || t("loadWorkspaceFailed", { msg: "getInfo" }));
     }
     state.user = body.data.user;
+    state.permissions = Array.isArray(body.data.permissions) ? body.data.permissions : [];
     var name = state.user.nickName || state.user.userName || "hede_ERP";
     userName.textContent = name;
     userSub.textContent = t("tenantTag", { id: state.user.tenantId || "—" }) + " · " + (state.user.userName || "");
@@ -752,6 +764,8 @@
     langSelect.addEventListener("change", async function () {
       i18n.setLocale(langSelect.value);
       i18n.applyDocument();
+      // 多语言特色：语言偏好持久化到当前用户（下次登录自动以该语言进入）
+      api("PUT", "/api/v1/system/profile/language", { lang: i18n.tag() }).catch(function () {});
       await Promise.all([
         i18n.loadEntries(API_BASE, "status").catch(function () {}),
         loadRouters().catch(function () {}),
@@ -775,6 +789,11 @@
     applyShellTexts();
     try {
       await loadUser();
+      // 多语言特色：如果用户保存过语言偏好，进入工作台时自动应用
+      if (state.user && state.user.lang && i18n.current() !== (i18n.meta(state.user.lang) || {}).code) {
+        i18n.setLocale(state.user.lang);
+        applyShellTexts();
+      }
       await Promise.all([
         i18n.loadEntries(API_BASE, "status").catch(function () {}),
         loadRouters(),

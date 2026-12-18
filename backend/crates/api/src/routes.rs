@@ -1,4 +1,5 @@
 use axum::extract::State;
+use axum::middleware;
 use axum::routing::get;
 use axum::{Json, Router};
 use hede_ERP_common::ApiEnvelope;
@@ -9,7 +10,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::auth::CaptchaStore;
 use crate::error::ApiResult;
-use crate::{auth, erp, generic, integration, legacy, openapi, system};
+use crate::{auth, erp, generic, i18n_admin, integration, legacy, openapi, rbac, system};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -18,6 +19,7 @@ pub struct AppState {
 }
 
 pub fn build_router(state: AppState) -> Router {
+    let guard_state = state.clone();
     Router::new()
         .route("/health", get(health))
         .route("/openapi.json", get(openapi::openapi))
@@ -44,11 +46,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/getInfo", get(auth::get_info))
         .route("/getRouters", get(auth::get_routers))
         // ---- 领域接口 ----
+        .nest("/api/v1/system/i18n", i18n_admin::router())
         .nest("/api/v1/system", system::router())
         .nest("/api/v1/erp", erp::router())
         .nest("/api/v1/integration", integration::router())
         .nest("/erp", legacy::router())
         .with_state(state)
+        .layer(middleware::from_fn_with_state(guard_state, rbac::guard))
         .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive())
 }

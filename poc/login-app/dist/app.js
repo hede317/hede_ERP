@@ -380,6 +380,11 @@
           var infoBody = await infoResponse.json();
           if (infoBody.code === 200 && infoBody.data && infoBody.data.user) {
             displayName = infoBody.data.user.nickName || infoBody.data.user.userName || username;
+            // 多语言特色：应用用户保存的语言偏好（下次登录自动恢复）
+            if (infoBody.data.user.lang) {
+              i18n.setLocale(infoBody.data.user.lang);
+              applyI18n();
+            }
           }
         } catch (error) {
           // 用户信息失败不影响登录成功提示

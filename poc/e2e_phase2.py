@@ -14,6 +14,30 @@ API = "http://127.0.0.1:8082"
 SHOTS = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else HERE / "intl-shots")
 SHOTS.mkdir(parents=True, exist_ok=True)
 CHROME = os.environ.get("CHROME_PATH", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+TODAY = time.strftime("%Y%m%d")
+
+def _reset_admin_lang():
+    """测试隔离：其他端到端脚本可能把 admin 的语言偏好改成 ur/en 等，这里先重置为 zh-CN。"""
+    try:
+        import json, urllib.request
+        api = "http://127.0.0.1:8082"
+        def _call(path, method="GET", body=None, token=None):
+            h = {"Content-Type": "application/json"}
+            if token:
+                h["Authorization"] = "Bearer " + token
+            data = json.dumps(body).encode() if body is not None else None
+            req = urllib.request.Request(api + path, data=data, headers=h, method=method)
+            with urllib.request.urlopen(req) as resp:
+                return json.loads(resp.read().decode())
+        c = _call("/auth/code")["data"]
+        l = _call("/auth/login", "POST", {"tenantId": "000000", "username": "admin", "password": "admin123", "code": c["debugCode"], "uuid": c["uuid"]})
+        _call("/api/v1/system/profile/language", "PUT", {"lang": "zh-CN"}, l["data"]["access_token"])
+    except Exception:
+        pass
+
+
+_reset_admin_lang()
+
 PASSED = 0
 FAILED = 0
 ERRORS = []
@@ -116,7 +140,7 @@ def main():
         page.wait_for_timeout(600)
         first_row = page.locator(".page tbody tr").first
         first_text = first_row.inner_text()
-        check("PO created at top of list", "CGDD20261217" in first_text and "草稿" in first_text, first_text[:120])
+        check("PO created at top of list", ("CGDD" + TODAY) in first_text and "草稿" in first_text, first_text[:120])
         po_no = first_text.split("\t")[0].strip()
         # 编辑
         first_row.locator('[data-act="edit"]').click()
@@ -132,7 +156,7 @@ def main():
         page.wait_for_selector("#modal-confirm-ok")
         page.click("#modal-confirm-ok")
         wait_toast(page, "采购订单已确认")
-        page.wait_for_selector('.page tbody tr:has-text("CGDD20261217") .tag:has-text("已确认")', timeout=7000)
+        page.wait_for_selector('.page tbody tr:has-text("CGDD%s") .tag:has-text("已确认")' % TODAY, timeout=7000)
         # 收货
         row = page.locator('.page tbody tr:has-text("%s")' % po_no)
         row.locator('[data-act="receive"]').click()
@@ -192,7 +216,7 @@ def main():
         wait_toast(page, "出库单已保存")
         page.wait_for_timeout(600)
         first_text = page.locator(".page tbody tr").first.inner_text()
-        check("issue created", "XSCK20261217" in first_text and "草稿" in first_text, first_text[:140])
+        check("issue created", ("XSCK" + TODAY) in first_text and "草稿" in first_text, first_text[:140])
         issue_no = first_text.split("\t")[0].strip()
         row = page.locator('.page tbody tr:has-text("%s")' % issue_no)
         row.locator('[data-act="confirm"]').click()

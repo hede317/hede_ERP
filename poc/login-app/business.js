@@ -9,6 +9,7 @@
   var esc = root.escapeHtml;
   var api = root.api;
   var tEnum = root.tEnum;
+  var can = function (perm) { return root.can ? root.can(perm) : true; };
 
   var optionsCache = null;
   var purchaseState = { page: 1, keyword: "", status: "" };
@@ -182,20 +183,18 @@
         var tag = PURCHASE_TAG[status] || "tag--muted";
         var actions = '<button type="button" class="btn-link" data-act="detail" data-id="' + esc(o.order_id) + '">' + esc(t("detail")) + "</button>";
         if (status === "DRAFT") {
-          actions +=
-            '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(o.order_id) + '">' + esc(t("edit")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--ok" data-act="confirm" data-id="' + esc(o.order_id) + '">' + esc(tEnum("purchase", "CONFIRMED")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--warn" data-act="cancel" data-id="' + esc(o.order_id) + '">' + esc(tEnum("purchase", "CANCELLED")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(o.order_id) + '">' + esc(t("delete")) + "</button>";
+          if (can("pu:order:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(o.order_id) + '">' + esc(t("edit")) + "</button>";
+          if (can("pu:order:confirm")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="confirm" data-id="' + esc(o.order_id) + '">' + esc(tEnum("purchase", "CONFIRMED")) + "</button>";
+          if (can("pu:order:cancel")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="cancel" data-id="' + esc(o.order_id) + '">' + esc(tEnum("purchase", "CANCELLED")) + "</button>";
+          if (can("pu:order:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(o.order_id) + '">' + esc(t("delete")) + "</button>";
         } else if (status === "CONFIRMED" || status === "PARTIALLY_RECEIVED") {
-          actions +=
-            '<button type="button" class="btn-link btn-link--ok" data-act="receive" data-id="' + esc(o.order_id) + '">' + esc(t("receiveConfirm")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--warn" data-act="close" data-id="' + esc(o.order_id) + '">' + esc(tEnum("purchase", "CLOSED")) + "</button>";
-          if (status === "CONFIRMED") {
+          if (can("pu:order:receive")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="receive" data-id="' + esc(o.order_id) + '">' + esc(t("receiveConfirm")) + "</button>";
+          if (can("pu:order:close")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="close" data-id="' + esc(o.order_id) + '">' + esc(tEnum("purchase", "CLOSED")) + "</button>";
+          if (status === "CONFIRMED" && can("pu:order:cancel")) {
             actions += '<button type="button" class="btn-link btn-link--danger" data-act="cancel" data-id="' + esc(o.order_id) + '">' + esc(tEnum("purchase", "CANCELLED")) + "</button>";
           }
         } else if (status === "RECEIVED") {
-          actions += '<button type="button" class="btn-link btn-link--warn" data-act="close" data-id="' + esc(o.order_id) + '">' + esc(tEnum("purchase", "CLOSED")) + "</button>";
+          if (can("pu:order:close")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="close" data-id="' + esc(o.order_id) + '">' + esc(tEnum("purchase", "CLOSED")) + "</button>";
         }
         return (
           "<tr>" +
@@ -217,7 +216,7 @@
     );
 
     container.innerHTML =
-      pageHead(t("purchaseTitle"), t("purchaseDesc"), '<button type="button" class="btn btn--primary" id="btn-new-po">' + esc(t("newPurchaseOrder")) + "</button>") +
+      pageHead(t("purchaseTitle"), t("purchaseDesc"), can("pu:order:add") ? '<button type="button" class="btn btn--primary" id="btn-new-po">' + esc(t("newPurchaseOrder")) + "</button>" : "") +
       '<section class="panel">' +
       '<div class="toolbar">' +
       '<div class="toolbar-group">' +
@@ -244,9 +243,12 @@
     });
     bindSearch(container, "po", purchaseState, "po-search", reload);
     bindPager(container, "po", purchaseState, pages, reload);
-    container.querySelector("#btn-new-po").addEventListener("click", function () {
-      openPurchaseEditor(null, reload);
-    });
+    var newPoBtn = container.querySelector("#btn-new-po");
+    if (newPoBtn) {
+      newPoBtn.addEventListener("click", function () {
+        openPurchaseEditor(null, reload);
+      });
+    }
 
     var byId = {};
     items.forEach(function (o) { byId[String(o.order_id)] = o; });
@@ -601,13 +603,12 @@
         var tag = ISSUE_TAG[status] || "tag--muted";
         var actions = '<button type="button" class="btn-link" data-act="detail" data-id="' + esc(o.issue_id) + '">' + esc(t("detail")) + "</button>";
         if (status === "DRAFT") {
-          actions +=
-            '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(o.issue_id) + '">' + esc(t("edit")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--ok" data-act="confirm" data-id="' + esc(o.issue_id) + '">' + esc(tEnum("issue", "CONFIRMED")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--warn" data-act="cancel" data-id="' + esc(o.issue_id) + '">' + esc(tEnum("issue", "CANCELLED")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(o.issue_id) + '">' + esc(t("delete")) + "</button>";
+          if (can("erp:issue:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(o.issue_id) + '">' + esc(t("edit")) + "</button>";
+          if (can("erp:issue:confirm")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="confirm" data-id="' + esc(o.issue_id) + '">' + esc(tEnum("issue", "CONFIRMED")) + "</button>";
+          if (can("erp:issue:cancel")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="cancel" data-id="' + esc(o.issue_id) + '">' + esc(tEnum("issue", "CANCELLED")) + "</button>";
+          if (can("erp:issue:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(o.issue_id) + '">' + esc(t("delete")) + "</button>";
         } else if (status === "CONFIRMED") {
-          actions += '<button type="button" class="btn-link btn-link--ok" data-act="complete" data-id="' + esc(o.issue_id) + '">' + esc(tEnum("issue", "COMPLETED")) + "</button>";
+          if (can("erp:issue:complete")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="complete" data-id="' + esc(o.issue_id) + '">' + esc(tEnum("issue", "COMPLETED")) + "</button>";
         }
         return (
           "<tr>" +
@@ -630,7 +631,7 @@
       })
     );
     container.innerHTML =
-      pageHead(t("salesIssueTitle"), t("salesIssueDesc"), '<button type="button" class="btn btn--primary" id="btn-new-issue">' + esc(t("newIssue")) + "</button>") +
+      pageHead(t("salesIssueTitle"), t("salesIssueDesc"), can("erp:issue:add") ? '<button type="button" class="btn btn--primary" id="btn-new-issue">' + esc(t("newIssue")) + "</button>" : "") +
       '<section class="panel">' +
       '<div class="toolbar">' +
       '<div class="toolbar-group">' +
@@ -657,9 +658,12 @@
     });
     bindSearch(container, "issue", issueState, "issue-search", reload);
     bindPager(container, "issue", issueState, pages, reload);
-    container.querySelector("#btn-new-issue").addEventListener("click", function () {
-      openIssueEditor(null, reload);
-    });
+    var newIssueBtn = container.querySelector("#btn-new-issue");
+    if (newIssueBtn) {
+      newIssueBtn.addEventListener("click", function () {
+        openIssueEditor(null, reload);
+      });
+    }
 
     var byId = {};
     items.forEach(function (o) { byId[String(o.issue_id)] = o; });
@@ -1093,20 +1097,18 @@
         var tag = WO_TAG[status] || "tag--muted";
         var actions = '<button type="button" class="btn-link" data-act="detail" data-id="' + esc(w.wo_id) + '">' + esc(t("detail")) + "</button>";
         if (status === "CREATED") {
-          actions +=
-            '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(w.wo_id) + '">' + esc(t("edit")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--ok" data-act="release" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "RELEASED")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--warn" data-act="cancel" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "CANCELLED")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(w.wo_id) + '">' + esc(t("delete")) + "</button>";
+          if (can("prd:wo:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(w.wo_id) + '">' + esc(t("edit")) + "</button>";
+          if (can("prd:wo:release")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="release" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "RELEASED")) + "</button>";
+          if (can("prd:wo:cancel")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="cancel" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "CANCELLED")) + "</button>";
+          if (can("prd:wo:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(w.wo_id) + '">' + esc(t("delete")) + "</button>";
         } else if (status === "RELEASED") {
-          actions +=
-            '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(w.wo_id) + '">' + esc(t("edit")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--ok" data-act="start" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "IN_PROGRESS")) + "</button>" +
-            '<button type="button" class="btn-link btn-link--warn" data-act="complete" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "COMPLETED")) + "</button>";
+          if (can("prd:wo:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(w.wo_id) + '">' + esc(t("edit")) + "</button>";
+          if (can("prd:wo:start")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="start" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "IN_PROGRESS")) + "</button>";
+          if (can("prd:wo:complete")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="complete" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "COMPLETED")) + "</button>";
         } else if (status === "IN_PROGRESS") {
-          actions += '<button type="button" class="btn-link btn-link--warn" data-act="complete" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "COMPLETED")) + "</button>";
+          if (can("prd:wo:complete")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="complete" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "COMPLETED")) + "</button>";
         } else if (status === "COMPLETED") {
-          actions += '<button type="button" class="btn-link" data-act="close" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "CLOSED")) + "</button>";
+          if (can("prd:wo:close")) actions += '<button type="button" class="btn-link" data-act="close" data-id="' + esc(w.wo_id) + '">' + esc(tEnum("wo", "CLOSED")) + "</button>";
         }
         return (
           "<tr>" +
@@ -1130,7 +1132,7 @@
       })
     );
     container.innerHTML =
-      pageHead(t("workOrderTitle"), t("workOrderDesc"), '<button type="button" class="btn btn--primary" id="btn-new-wo">' + esc(t("newWorkOrder")) + "</button>") +
+      pageHead(t("workOrderTitle"), t("workOrderDesc"), can("prd:wo:add") ? '<button type="button" class="btn btn--primary" id="btn-new-wo">' + esc(t("newWorkOrder")) + "</button>" : "") +
       '<section class="panel">' +
       '<div class="toolbar">' +
       '<div class="toolbar-group">' +
@@ -1157,9 +1159,12 @@
     });
     bindSearch(container, "wo", woState, "wo-search", reload);
     bindPager(container, "wo", woState, pages, reload);
-    container.querySelector("#btn-new-wo").addEventListener("click", function () {
-      openWoEditor(null, reload);
-    });
+    var newWoBtn = container.querySelector("#btn-new-wo");
+    if (newWoBtn) {
+      newWoBtn.addEventListener("click", function () {
+        openWoEditor(null, reload);
+      });
+    }
 
     var byId = {};
     items.forEach(function (w) { byId[String(w.wo_id)] = w; });

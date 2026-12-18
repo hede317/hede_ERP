@@ -1,7 +1,7 @@
 //! 系统管理（用户 / 角色 / 菜单）+ RBAC：全部接口仅 `admin` 角色可访问；
 //! `/getInfo` 返回真实角色与权限，`/getRouters` 按角色裁剪菜单（admin 拥有全部菜单）。
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -14,6 +14,7 @@ use crate::auth;
 use crate::erp::util::{self, ListQuery};
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -24,6 +25,9 @@ pub fn router() -> Router<AppState> {
         .route("/roles/{role_id}", axum::routing::put(update_role).delete(remove_role))
         .route("/menus", get(list_menus).post(create_menu))
         .route("/menus/{menu_id}", axum::routing::put(update_menu).delete(remove_menu))
+        .route("/profile/language", axum::routing::put(update_language))
+        .route("/oper-logs", get(list_oper_logs))
+        .route("/login-logs", get(list_login_logs))
 }
 
 async fn require_admin(state: &AppState, headers: &HeaderMap, locale: Locale) -> Result<i64, ApiError> {
@@ -875,4 +879,111 @@ pub async fn remove_menu(
     .await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(json!({"deleted": 1}))))
+}
+
+// ---------------------------------------------------------------------------
+// 个人语言偏好（任意登录用户可调用，由全局 RBAC 中间件放行）
+// ---------------------------------------------------------------------------
+
+pub async fn update_language(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+    Extension(ctx): Extension<AuthContext>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let raw = body.get("lang").and_then(Value::as_str).unwrap_or("").trim();
+    let Some(target) = Locale::from_code(raw) else {
+        return Err(util::bad(locale, "sys.i18n_bad_locale"));
+    };
+    let mut conn = state.pool.acquire().await?;
+    util::exec(
+        &mut conn,
+        "UPDATE sys_user SET lang = $2, update_time = now() WHERE user_id = CAST($1 AS bigint)",
+        &[util::opt(ctx.user_id), util::opt(target.code())],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "lang": target.code(),
+        "message": t(target, "auth.lang_updated"),
+    }))))
+}
+
+// ---------------------------------------------------------------------------
+// 日志审计（操作日志 / 登录日志，仅 admin）
+// ---------------------------------------------------------------------------
+
+pub async fn list_oper_logs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    require_admin(&state, &headers, locale).await?;
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    const FILTER: &str = "(CAST($1 AS text) IS NULL OR title ILIKE '%' || $1 || '%' OR oper_name ILIKE '%' || $1 || '%' OR oper_url ILIKE '%' || $1 || '%' OR request_method ILIKE '%' || $1 || '%')";
+    let total = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text FROM sys_oper_log WHERE {FILTER}"),
+        &[kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".to_string())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT oper_id, title, business_type, method, request_method,                 oper_name, oper_url, oper_ip, oper_param, status, error_msg, cost_time, oper_time          FROM sys_oper_log WHERE {FILTER} ORDER BY oper_id DESC          LIMIT CAST($2 AS bigint) OFFSET CAST($3 AS bigint)) t"
+    );
+    let items = util::rows(
+        &mut conn,
+        &sql,
+        &[kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
+}
+
+pub async fn list_login_logs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    require_admin(&state, &headers, locale).await?;
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    const FILTER: &str = "(CAST($1 AS text) IS NULL OR user_name ILIKE '%' || $1 || '%' OR msg ILIKE '%' || $1 || '%' OR ipaddr ILIKE '%' || $1 || '%')";
+    let total = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text FROM sys_logininfor WHERE {FILTER}"),
+        &[kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".to_string())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT info_id, user_name, ipaddr, status, msg, login_time          FROM sys_logininfor WHERE {FILTER} ORDER BY info_id DESC          LIMIT CAST($2 AS bigint) OFFSET CAST($3 AS bigint)) t"
+    );
+    let items = util::rows(
+        &mut conn,
+        &sql,
+        &[kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
 }

@@ -282,6 +282,13 @@ fn lookup(key: &str) -> Option<[&'static str; 6]> {
         "pu.req_line_invalid" => ["明细行的物料或申请数量不合法", "A line has an invalid material or quantity", "Uma linha possui material ou quantidade inválida", "Une ligne contient un matériau ou une quantité invalide", "کسی لائن کا مٹیریل یا مقدار غلط ہے", "কোনো লাইনের উপাদান বা পরিমাণ অবৈধ"],
         "pu.req_approve_invalid" => ["批准数量不合法（需在 0 与申请数量之间）", "Invalid approved quantity (must be between 0 and applied quantity)", "Quantidade aprovada inválida", "Quantité approuvée invalide", "منظور شدہ مقدار غلط ہے", "অনুমোদিত পরিমাণ অবৈধ"],
         "pu.req_nothing_approved" => ["至少需要一行批准数量大于 0", "At least one line must have an approved quantity greater than 0", "Pelo menos uma linha precisa ter quantidade aprovada maior que zero", "Au moins une ligne doit avoir une quantité approuvée supérieure à 0", "کم از کم ایک لائن کی منظور شدہ مقدار صفر سے زیادہ ہونی چاہیے", "কমপক্ষে একটি লাইনের অনুমোদিত পরিমাণ শূন্যের বেশি হতে হবে"],
+        "bill.not_found" => ["记录不存在", "Record not found", "Registro não encontrado", "Enregistrement introuvable", "ریکارڈ موجود نہیں", "রেকর্ড পাওয়া যায়নি"],
+        "bill.locked" => ["当前状态不可修改或删除", "Cannot modify or delete in the current status", "Não é possível alterar nem excluir no estado atual", "Impossible de modifier ou supprimer dans l'état actuel", "موجودہ حالت میں ترمیم یا حذف ممکن نہیں", "বর্তমান অবস্থায় পরিবর্তন বা মুছে ফেলা যাবে না"],
+        "bill.invalid_status" => ["当前状态不允许该操作", "This operation is not allowed in the current status", "Operação não permitida no estado atual", "Opération non autorisée dans l'état actuel", "موجودہ حالت میں یہ عمل جائز نہیں", "বর্তমান অবস্থায় এই কাজটি অনুমোদিত নয়"],
+        "bill.lines_required" => ["请至少添加一行明细", "Please add at least one line", "Adicione pelo menos uma linha", "Veuillez ajouter au moins une ligne", "براہ کرم کم از کم ایک لائن شامل کریں", "অনুগ্রহ করে কমপক্ষে একটি লাইন যোগ করুন"],
+        "bill.line_invalid" => ["明细行数据不合法（物料、数量或单价）", "Invalid line (material, quantity or price)", "Linha inválida (material, quantidade ou preço)", "Ligne invalide (matériau, quantité ou prix)", "غلط لائن (مٹیریل، مقدار یا قیمت)", "অবৈধ লাইন (উপাদান, পরিমাণ বা মূল্য)"],
+        "bill.required" => ["必填字段缺失或格式不正确", "A required field is missing or invalid", "Campo obrigatório ausente ou inválido", "Un champ obligatoire est manquant ou invalide", "لازمی فیلڈ غائب یا غلط ہے", "আবশ্যক ক্ষেত্র অনুপস্থিত বা অবৈধ"],
+        "bill.lookup_invalid" => ["关联的主数据不存在", "Referenced master data not found", "Dados mestres referenciados não encontrados", "Données de référence introuvables", "متعلقہ ماسٹر ڈیٹا موجود نہیں", "সম্পর্কিত মাস্টার ডেটা পাওয়া যায়নি"],
         _ => return None,
     };
     let _ = pick;

@@ -274,3 +274,15 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | 后端 `phase5_test.py` 37/37；前端 `e2e_phase5.py` 12/12；干净库全量 10 套 478 项全绿（smoke 50、phase2 84、phase3 68、phase4 53、phase5 37、e2e_intl 87、e2e_phase2 42、e2e_phase3 27、e2e_phase4 18、e2e_phase5 12）；截图含 zh_requisition_list/editor/approve、zh_purchase_from_requisition、en_requisition、ur_requisition_rtl |
 | 下一步 | Wave 1-1 采购完整版其余子模块：采购合同、采购发票、采购退货、供应商评价（与入库/应付联动） |
 
+## 13. Wave 1 采购完整版 + 仓储完整版主体（2026-12-18 Day 1 批次）
+
+| 项目 | 状态 |
+| --- | --- |
+| 通用单据引擎 | `backend/crates/api/src/erp/bill.rs`：`BillSpec` 配置驱动抬头+明细 CRUD、金额/税额 half-up 计算与汇总、主数据回填、状态动作 `POST /{id}/actions/{action}`、库存过账（In/Out/Transfer）；`rbac.rs::generic_write_perm` 统一映射按钮权限点；前端 `registerDoc` 按 JS 规格生成列表/编辑/详情/动作页 |
+| 采购完整版（5 子模块） | 采购申请（上批）+ **采购合同**（`PUC…`，DRAFT→ACTIVE→COMPLETED/TERMINATED/CANCELLED，数量×单价汇总）、**采购发票**（`PIV…`，不含税/税额/价税合计，DRAFT→VERIFIED/CANCELLED）、**采购退货**（`PRT…`，DRAFT→CONFIRMED→COMPLETED/CANCELLED）、**供应商评价**（评分/等级/统计 CRUD）；共 24 个新接口方法 |
+| 仓储完整版主体 | **其他入库**（`MR…`，确认建/增库存并写 OTHER_IN）、**其他出库**（`MI…`，确认校验可用量并 FIFO 扣减写 OTHER_OUT）、**库存调拨**（`TR…`，执行源仓扣目标仓加，写 TRANSFER_OUT/IN 并记执行日期）、**库存盘点**（`ST…`，载入库存→保存实盘→差异过账写 STOCK_ADJUST）、**库存预警**（带当前库存、处理标记）、**批次管理**；共 39 个新接口方法；预留/释放、序列号待补 |
+| 权限与菜单 | 迁移 011：新增 10 页面菜单（503~506、206~211）+ 49 按钮权限（574~599、623~625）；管理员全量、采购专员采购单据、仓管员仓储单据；字典/参数/日志等既有权限不变 |
+| 六语言 | 迁移 011 新增 936 条词条（菜单 59、表 17、列 54、状态 26 键 × 6）；`sys_i18n_entry` 合计 2,796 条 / 466 键 × 6 零缺失；`i18n.rs` +7（120）；前端 `DICT7` 122 键（合计 666 键 × 6 语言） |
+| 验收 | 后端 `phase6_test.py` 95/95；前端 `e2e_phase6.py` 20/20；干净库 12 套全绿共 593 项（smoke 50、phase2 84、phase3 68、phase4 53、phase5 37、phase6 95、e2e_intl 87、e2e_phase2 42、e2e_phase3 27、e2e_phase4 18、e2e_phase5 12、e2e_phase6 20） |
+| 下一步 | Wave 1-3 销售完整版（报价/合同/价格表/信用额度/发货计划/退货/发票核销），复用通用单据引擎 |
+

@@ -1,12 +1,16 @@
+pub mod bill;
 pub mod finance;
 pub mod material;
 pub mod options;
 pub mod production;
 pub mod purchase;
+pub mod purchase_docs;
 pub mod requisition;
 pub mod sales_order;
 pub mod util;
 pub mod warehouse;
+pub mod warehouse_docs;
+pub mod warehouse_extra;
 
 use axum::routing::{get, post, put};
 use axum::Router;
@@ -75,6 +79,90 @@ pub fn router() -> Router<AppState> {
         )
         // ---- 业务单据公共下拉选项 ----
         .route("/common/options", get(options::list))
+        // ---- 采购合同 / 采购发票 / 采购退货 / 供应商评价（通用单据引擎） ----
+        .route(
+            "/pu/contracts",
+            get(purchase_docs::contract_list).post(purchase_docs::contract_create),
+        )
+        .route(
+            "/pu/contracts/{id}",
+            get(purchase_docs::contract_get)
+                .put(purchase_docs::contract_update)
+                .delete(purchase_docs::contract_remove),
+        )
+        .route("/pu/contracts/{id}/actions/{action}", post(purchase_docs::contract_action))
+        .route(
+            "/pu/invoices",
+            get(purchase_docs::invoice_list).post(purchase_docs::invoice_create),
+        )
+        .route(
+            "/pu/invoices/{id}",
+            get(purchase_docs::invoice_get)
+                .put(purchase_docs::invoice_update)
+                .delete(purchase_docs::invoice_remove),
+        )
+        .route("/pu/invoices/{id}/actions/{action}", post(purchase_docs::invoice_action))
+        .route(
+            "/pu/returns",
+            get(purchase_docs::return_list).post(purchase_docs::return_create),
+        )
+        .route(
+            "/pu/returns/{id}",
+            get(purchase_docs::return_get)
+                .put(purchase_docs::return_update)
+                .delete(purchase_docs::return_remove),
+        )
+        .route("/pu/returns/{id}/actions/{action}", post(purchase_docs::return_action))
+        .route(
+            "/pu/evaluations",
+            get(purchase_docs::evaluation_list).post(purchase_docs::evaluation_create),
+        )
+        .route(
+            "/pu/evaluations/{id}",
+            get(purchase_docs::evaluation_get)
+                .put(purchase_docs::evaluation_update)
+                .delete(purchase_docs::evaluation_remove),
+        )
+        // ---- 仓储完整版：其他入库 / 其他出库 / 调拨 / 批次（通用单据引擎） ----
+        .route("/wm/misc-recpts", get(warehouse_docs::misc_recpt_list).post(warehouse_docs::misc_recpt_create))
+        .route(
+            "/wm/misc-recpts/{id}",
+            get(warehouse_docs::misc_recpt_get).put(warehouse_docs::misc_recpt_update).delete(warehouse_docs::misc_recpt_remove),
+        )
+        .route("/wm/misc-recpts/{id}/actions/{action}", post(warehouse_docs::misc_recpt_action))
+        .route("/wm/misc-issues", get(warehouse_docs::misc_issue_list).post(warehouse_docs::misc_issue_create))
+        .route(
+            "/wm/misc-issues/{id}",
+            get(warehouse_docs::misc_issue_get).put(warehouse_docs::misc_issue_update).delete(warehouse_docs::misc_issue_remove),
+        )
+        .route("/wm/misc-issues/{id}/actions/{action}", post(warehouse_docs::misc_issue_action))
+        .route("/wm/transfers", get(warehouse_docs::transfer_list).post(warehouse_docs::transfer_create))
+        .route(
+            "/wm/transfers/{id}",
+            get(warehouse_docs::transfer_get).put(warehouse_docs::transfer_update).delete(warehouse_docs::transfer_remove),
+        )
+        .route("/wm/transfers/{id}/actions/{action}", post(warehouse_docs::transfer_action))
+        .route("/wm/batches", get(warehouse_docs::batch_list).post(warehouse_docs::batch_create))
+        .route(
+            "/wm/batches/{id}",
+            get(warehouse_docs::batch_get).put(warehouse_docs::batch_update).delete(warehouse_docs::batch_remove),
+        )
+        // ---- 仓储完整版：盘点 / 库存预警 ----
+        .route("/wm/counts", get(warehouse_extra::count_list).post(warehouse_extra::count_create))
+        .route(
+            "/wm/counts/{id}",
+            get(warehouse_extra::count_get).put(warehouse_extra::count_update).delete(warehouse_extra::count_remove),
+        )
+        .route("/wm/counts/{id}/lines", put(warehouse_extra::count_save_lines))
+        .route("/wm/counts/{id}/actions/load", post(warehouse_extra::count_load))
+        .route("/wm/counts/{id}/actions/post", post(warehouse_extra::count_post))
+        .route("/wm/counts/{id}/actions/cancel", post(warehouse_extra::count_cancel))
+        .route("/wm/alerts", get(warehouse_extra::alert_list).post(warehouse_extra::alert_create))
+        .route(
+            "/wm/alerts/{id}",
+            get(warehouse_extra::alert_get).put(warehouse_extra::alert_update).delete(warehouse_extra::alert_remove),
+        )
+        .route("/wm/alerts/{id}/actions/handle", post(warehouse_extra::alert_handle))
         // ---- 采购申请 ----
         .route(
             "/pu/requisitions",

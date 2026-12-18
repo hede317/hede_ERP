@@ -1720,6 +1720,1082 @@
     });
   }
 
+  // ==================== 通用单据页引擎（配置驱动：列表/新增/编辑/详情/状态动作） ====================
+  var docStates = {};
+
+  function camelCol(col) {
+    return String(col).replace(/_([a-z0-9])/g, function (_, ch) { return ch.toUpperCase(); });
+  }
+
+  function docOptions(options, kind) {
+    if (kind === "vendor") {
+      return [{ value: "", label: t("selectVendor") }].concat((options.vendors || []).map(function (v) {
+        return { value: String(v.vendor_id), label: (v.vendor_code ? v.vendor_code + " · " : "") + (v.vendor_name || "") };
+      }));
+    }
+    if (kind === "warehouse") {
+      return [{ value: "", label: t("selectWarehouse") }].concat((options.warehouses || []).map(function (w) {
+        return { value: String(w.warehouse_id), label: (w.warehouse_code ? w.warehouse_code + " · " : "") + (w.warehouse_name || "") };
+      }));
+    }
+    if (kind === "material") {
+      return [{ value: "", label: t("selectMaterial") }].concat((options.materials || []).map(function (m) {
+        return { value: String(m.material_id), label: (m.material_code || "") + " · " + (m.material_name || "") };
+      }));
+    }
+    return [{ value: "", label: "—" }];
+  }
+
+  function docLabel(spec, field) {
+    var key = field.label || (spec.labels && spec.labels[field.col]);
+    return key ? t(key) : field.col;
+  }
+
+  function docFmt(value, kind) {
+    if (value === null || value === undefined || value === "") return "—";
+    if (kind === "money") return root.formatMoney(value);
+    if (kind === "qty" || kind === "number" || kind === "rate") return formatQty(value);
+    if (kind === "date") return root.formatDate(value);
+    if (kind === "flag") return Number(value) === 1 ? t("defaultYes") : t("defaultNo");
+    return String(value);
+  }
+
+  function docLineEmpty(spec) {
+    var line = {};
+    (spec.lines.fields || []).forEach(function (f) { line[f.col] = f.def !== undefined ? f.def : ""; });
+    return line;
+  }
+
+  function renderDocLineRows(tbody, spec, lines, materials) {
+    var lspec = spec.lines;
+    tbody.innerHTML = lines
+      .map(function (line, index) {
+        var cells = '<td class="num">' + (index + 1) + "</td>";
+        lspec.fields.forEach(function (f) {
+          var val = line[f.col] === null || line[f.col] === undefined ? "" : String(line[f.col]);
+          if (f.kind === "material") {
+            cells += '<td class="col-account"><select class="select doc-line-field" data-index="' + index + '" data-col="' + f.col + '">' + materialOptionsHtml(materials, val) + "</select></td>";
+          } else if (f.kind === "date") {
+            cells += '<td><input class="input doc-line-field" data-index="' + index + '" data-col="' + f.col + '" type="date" value="' + esc(val.slice(0, 10)) + '"></td>';
+          } else if (f.kind === "qty" || f.kind === "money" || f.kind === "rate") {
+            cells += '<td class="col-amount"><input class="input input--num doc-line-field" data-index="' + index + '" data-col="' + f.col + '" inputmode="decimal" value="' + esc(val) + '"></td>';
+          } else {
+            cells += '<td><input class="input doc-line-field" data-index="' + index + '" data-col="' + f.col + '" value="' + esc(val) + '"></td>';
+          }
+        });
+        cells += '<td><button type="button" class="btn-link btn-link--danger doc-line-remove" data-index="' + index + '" aria-label="' + esc(t("delete")) + '">×</button></td>';
+        return "<tr>" + cells + "</tr>";
+      })
+      .join("");
+  }
+
+  function docHeaderControl(spec, field, row, options) {
+    var col = field.col;
+    var raw = row ? row[col] : undefined;
+    var value = raw === null || raw === undefined ? (field.def !== undefined ? field.def : "") : String(raw);
+    if (field.kind === "vendor" || field.kind === "warehouse" || field.kind === "material") {
+      var opts = docOptions(options, field.kind);
+      return (
+        '<select class="select doc-field" data-col="' + col + '">' +
+        opts.map(function (o) { return '<option value="' + esc(o.value) + '"' + (String(o.value) === String(value) ? " selected" : "") + ">" + esc(o.label) + "</option>"; }).join("") +
+        "</select>"
+      );
+    }
+    if (field.kind === "date") {
+      return '<input class="input doc-field" data-col="' + col + '" type="date" value="' + esc(value.slice(0, 10)) + '">';
+    }
+    if (field.kind === "number" || field.kind === "qty" || field.kind === "money" || field.kind === "rate") {
+      return '<input class="input input--num doc-field" data-col="' + col + '" inputmode="decimal" value="' + esc(formatQty(value)) + '">';
+    }
+    return '<input class="input doc-field" data-col="' + col + '" value="' + esc(value) + '">';
+  }
+
+  async function openDocEditor(spec, row, onDone) {
+    var options = await fetchOptions(true);
+    var isEdit = !!row;
+    var detail = null;
+    if (isEdit) detail = (await api("GET", spec.api + "/" + row[spec.pk])).data || {};
+    var materials = options.materials || [];
+    var lines = [];
+    if (spec.lines) {
+      if (isEdit && Array.isArray(detail.lines)) {
+        lines = detail.lines.map(function (l) {
+          var line = {};
+          spec.lines.fields.forEach(function (f) {
+            var value = l[f.col];
+            line[f.col] = value === null || value === undefined ? "" : String(value).trim();
+          });
+          return line;
+        });
+      }
+      if (!lines.length) lines = [docLineEmpty(spec)];
+    }
+    var headerHtml = '<div class="form-grid">';
+    spec.fields.forEach(function (f) {
+      headerHtml += fieldHtml(docLabel(spec, f), docHeaderControl(spec, f, detail, options), { required: !!f.required, full: !!f.full });
+    });
+    headerHtml += "</div>";
+    var linesHtml = "";
+    if (spec.lines) {
+      linesHtml =
+        '<div class="modal-subhead"><h4 class="panel-title">' + esc(t(spec.lines.labelKey)) + '</h4><button type="button" class="btn btn--sm" id="doc-add-line">' + esc(t("addRow")) + "</button></div>" +
+        '<div class="table-wrap"><table class="lines-table"><thead><tr><th class="num">#</th>' +
+        spec.lines.fields.map(function (f) { return "<th>" + esc(f.label ? t(f.label) : (spec.labels && spec.labels[f.col] ? t(spec.labels[f.col]) : f.col)) + "</th>"; }).join("") +
+        "<th></th></tr></thead><tbody id=\"doc-lines-body\"></tbody></table></div>";
+    }
+    var bodyHtml = headerHtml + linesHtml + '<p class="modal-error" id="doc-error"></p>';
+    var modal = root.openModal({
+      title: isEdit ? t(spec.editKey) : t(spec.newKey),
+      size: "xl",
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "doc-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#doc-error");
+            errEl.textContent = "";
+            var payload = {};
+            var missing = false;
+            spec.fields.forEach(function (f) {
+              var el = h.body.querySelector('.doc-field[data-col="' + f.col + '"]');
+              var value = el ? String(el.value || "").trim() : "";
+              if (f.required && !value) missing = true;
+              payload[camelCol(f.col)] = value;
+            });
+            if (missing) { errEl.textContent = t("billRequired"); return; }
+            if (spec.lines) {
+              var clean = [];
+              var badLine = false;
+              for (var i = 0; i < lines.length; i++) {
+                var line = lines[i];
+                var empty = true;
+                spec.lines.fields.forEach(function (f) { if (String(line[f.col] || "").trim() !== "") empty = false; });
+                if (empty) continue;
+                spec.lines.fields.forEach(function (f) {
+                  var val = String(line[f.col] || "").trim();
+                  if (f.required && !val) badLine = true;
+                  if ((f.kind === "qty" || f.kind === "money" || f.kind === "rate") && val !== "" && (!isNumber(val) || Number(val) < 0)) badLine = true;
+                  if (f.kind === "qty" && f.required && isNumber(val) && Number(val) <= 0) badLine = true;
+                });
+                var obj = {};
+                spec.lines.fields.forEach(function (f) { obj[camelCol(f.col)] = String(line[f.col] || "").trim(); });
+                clean.push(obj);
+              }
+              if (badLine) { errEl.textContent = t("billLineInvalid"); return; }
+              if (!clean.length) { errEl.textContent = t("billLinesRequired"); return; }
+              payload.lines = clean;
+            }
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", spec.api + "/" + row[spec.pk], payload);
+              else await api("POST", spec.api, payload);
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+    if (spec.lines) {
+      var tbody = modal.body.querySelector("#doc-lines-body");
+      var sync = function () { renderDocLineRows(tbody, spec, lines, materials); };
+      var update = function (event) {
+        var el = event.target;
+        if (!el.classList || !el.classList.contains("doc-line-field")) return;
+        var index = Number(el.getAttribute("data-index"));
+        lines[index][el.getAttribute("data-col")] = el.value;
+      };
+      tbody.addEventListener("change", update);
+      tbody.addEventListener("input", update);
+      tbody.addEventListener("click", function (event) {
+        if (!event.target.classList || !event.target.classList.contains("doc-line-remove")) return;
+        var index = Number(event.target.getAttribute("data-index"));
+        if (lines.length <= 1) lines[0] = docLineEmpty(spec);
+        else lines.splice(index, 1);
+        sync();
+      });
+      modal.body.querySelector("#doc-add-line").addEventListener("click", function () {
+        lines.push(docLineEmpty(spec));
+        sync();
+      });
+      sync();
+    }
+  }
+
+  async function openDocDetail(spec, id) {
+    var row = (await api("GET", spec.api + "/" + id)).data || {};
+    var html = '<div class="detail-grid">';
+    if (spec.statuses) {
+      html +=
+        '<div class="detail-item"><span class="detail-label">' + esc(t("colStatus")) + '</span><span class="detail-value"><span class="tag ' + (spec.tag[row.status] || "tag--muted") + '">' + esc(tEnum(spec.statusPrefix, row.status)) + "</span></span></div>";
+    }
+    spec.fields.forEach(function (f) {
+      var showCol = f.show || (f.kind === "vendor" ? "vendor_name" : f.kind === "warehouse" ? "warehouse_name" : f.kind === "material" ? "material_name" : f.col);
+      var value = row[showCol];
+      var text = value === null || value === undefined || value === "" ? "—" : docFmt(value, f.kind === "number" ? "qty" : f.kind);
+      if (f.kind === "vendor" || f.kind === "material") text = value || "—";
+      html += '<div class="detail-item"><span class="detail-label">' + esc(docLabel(spec, f)) + '</span><span class="detail-value">' + esc(text) + "</span></div>";
+    });
+    html += "</div>";
+    if (spec.lines) {
+      var lcols = spec.lines.cols;
+      var rows = Array.isArray(row.lines) ? row.lines : [];
+      html +=
+        '<div class="table-wrap"><table><thead><tr>' +
+        lcols.map(function (c) { return '<th class="' + (c.kind === "money" || c.kind === "qty" || c.kind === "number" || c.kind === "rate" ? "num" : "") + '">' + esc(t(c.label)) + "</th>"; }).join("") +
+        "</tr></thead><tbody>" +
+        (rows.length
+          ? rows.map(function (l) {
+              return "<tr>" + lcols.map(function (c) { return '<td class="' + (c.kind === "money" || c.kind === "qty" || c.kind === "number" || c.kind === "rate" ? "num" : "") + '">' + esc(docFmt(l[c.col], c.kind)) + "</td>"; }).join("") + "</tr>";
+            }).join("")
+          : '<tr><td colspan="' + lcols.length + '" class="empty">' + esc(t("noData")) + "</td></tr>") +
+        "</tbody></table></div>";
+    }
+    root.openModal({ title: t(spec.titleKey) + " · " + (row[spec.noCol || spec.pk] || ""), size: "xl", body: html, footer: [{ label: t("close"), onClick: function (h) { h.close(); } }] });
+  }
+
+  async function renderDocPage(container, spec) {
+    var state = docStates[spec.route] || (docStates[spec.route] = { page: 1, keyword: "", status: "" });
+    var query = "?page=" + state.page + "&pageSize=10&keyword=" + encodeURIComponent(state.keyword);
+    if (spec.filterable) query += "&status=" + encodeURIComponent(state.status);
+    var body = await api("GET", spec.api + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && state.page > 1) { state.page = 1; return renderDocPage(container, spec); }
+    var reload = function () { return renderDocPage(container, spec); };
+
+    var columns = spec.columns || [];
+    var headCols = columns.map(function (c) { return '<th class="' + (c.kind === "money" || c.kind === "qty" || c.kind === "number" || c.kind === "rate" ? "num" : "") + '">' + esc(t(c.label)) + "</th>"; }).join("");
+    if (spec.statuses) headCols += "<th>" + esc(t("colStatus")) + "</th>";
+    headCols += "<th>" + esc(t("actions")) + "</th>";
+
+    var rows = items.map(function (r) {
+      var status = String(r.status || "");
+      var editable = !spec.statuses || !spec.editable || spec.editable.indexOf(status) >= 0;
+      var base = ' data-id="' + esc(r[spec.pk]) + '">';
+      var actions = '<button type="button" class="btn-link" data-act="detail"' + base + esc(t("detail")) + "</button>";
+      if (editable) {
+        if (can(spec.perm + ":edit")) actions += '<button type="button" class="btn-link" data-act="edit"' + base + esc(t("edit")) + "</button>";
+        if (can(spec.perm + ":delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
+      }
+      (spec.actions || []).forEach(function (a) {
+        if (spec.statuses && a.from && a.from.indexOf(status) < 0) return;
+        if (a.when && !a.when(r)) return;
+        if (!can(spec.perm + ":" + a.name)) return;
+        actions += '<button type="button" class="btn-link' + (a.kind ? " btn-link--" + a.kind : "") + '" data-act="action" data-action="' + esc(a.name) + '"' + base + esc(t(a.label)) + "</button>";
+      });
+      var cells = columns.map(function (c) { return '<td class="' + (c.mono ? "mono" : c.kind === "money" || c.kind === "qty" || c.kind === "number" || c.kind === "rate" ? "num" : "") + '">' + esc(docFmt(r[c.col], c.kind)) + "</td>"; }).join("");
+      if (spec.statuses) cells += '<td><span class="tag ' + (spec.tag[status] || "tag--muted") + '">' + esc(tEnum(spec.statusPrefix, status)) + "</span></td>";
+      return "<tr>" + cells + '<td class="actions-cell">' + actions + "</td></tr>";
+    }).join("");
+
+    var filterHtml = "";
+    if (spec.filterable) {
+      filterHtml = selectHtml("doc-status-filter", [{ value: "", label: t("allStatus") }].concat(spec.statuses.map(function (v) { return { value: v, label: tEnum(spec.statusPrefix, v) }; })), state.status);
+    }
+    container.innerHTML =
+      pageHead(t(spec.titleKey), t(spec.descKey), can(spec.perm + ":add") ? '<button type="button" class="btn btn--primary" id="doc-new-btn">' + esc(t(spec.newKey)) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="doc-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(state.keyword) + '">' + filterHtml +
+      '<button type="button" class="btn" id="doc-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="doc-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr>' + headCols + "</tr></thead><tbody>" +
+      (rows || '<tr><td colspan="' + (columns.length + 2) + '" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" + pagerHtml("doc", state.page, pages, total) + "</section>";
+
+    var newBtn = container.querySelector("#doc-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { openDocEditor(spec, null, reload); });
+    if (spec.filterable) {
+      container.querySelector("#doc-status-filter").addEventListener("change", function (event) { state.status = event.target.value; state.page = 1; reload(); });
+    }
+    var searchInput = container.querySelector("#doc-search");
+    var doSearch = function () { state.keyword = searchInput.value.trim(); state.page = 1; reload(); };
+    container.querySelector("#doc-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) { if (event.key === "Enter") doSearch(); });
+    container.querySelector("#doc-reset-btn").addEventListener("click", function () { state.keyword = ""; state.status = ""; state.page = 1; reload(); });
+    container.querySelector("#doc-prev").addEventListener("click", function () { if (state.page > 1) { state.page -= 1; reload(); } });
+    container.querySelector("#doc-next").addEventListener("click", function () { if (state.page < pages) { state.page += 1; reload(); } });
+
+    var byId = {};
+    items.forEach(function (r) { byId[String(r[spec.pk])] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var act = button.getAttribute("data-act");
+        var row = byId[String(id)];
+        try {
+          if (act === "detail") { await openDocDetail(spec, id); return; }
+          if (act === "edit") { await openDocEditor(spec, row, reload); return; }
+          if (act === "delete") {
+            if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", spec.api + "/" + id);
+            root.toast(t("deletedOk"), "success");
+            await reload();
+            return;
+          }
+          if (act === "action") {
+            var actionName = button.getAttribute("data-action");
+            var actionSpec = (spec.actions || []).filter(function (a) { return a.name === actionName; })[0] || {};
+            var actionLabel = t(actionSpec.label || actionName);
+            if (!(await root.confirm(t("docActionConfirm", { action: actionLabel }), actionLabel, actionSpec.kind === "danger"))) return;
+            await api("POST", spec.api + "/" + id + "/actions/" + actionName);
+            root.toast(t("docActionDone"), "success");
+            await reload();
+          }
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  function registerDoc(spec) {
+    root.registerPage(spec.route, function (container) { return renderDocPage(container, spec); });
+  }
+
+  // ---------- 单据规格：采购合同 / 采购发票 / 采购退货 / 供应商评价 ----------
+  registerDoc({
+    route: "erp/contract/index", api: "/api/v1/erp/pu/contracts", perm: "pu:contract", pk: "contract_id", noCol: "contract_no",
+    titleKey: "contractTitle", descKey: "contractDesc", newKey: "newContract", editKey: "editContract",
+    statusPrefix: "contract", statuses: ["DRAFT", "ACTIVE", "COMPLETED", "TERMINATED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", ACTIVE: "tag--info", COMPLETED: "tag--ok", TERMINATED: "tag--warn", CANCELLED: "tag--muted" },
+    labels: { contract_no: "colContractNo", contract_name: "colContractName", vendor_id: "colVendor", contract_type: "colContractType", sign_date: "colSignDate", effective_date: "colEffectiveDate", expiry_date: "colExpiryDate", currency: "colCurrency", payment_terms: "colPaymentTerms", remark: "colRemark", total_amount: "colTotalAmount", line_count: "colLines", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", unit: "colUnit", quantity: "colQuantity", unit_price: "colUnitPrice", line_amount: "colLineAmount", delivery_date: "colDeliveryDate" },
+    columns: [
+      { col: "contract_no", mono: true, label: "colContractNo" },
+      { col: "contract_name", label: "colContractName" },
+      { col: "vendor_name", label: "colVendor" },
+      { col: "total_amount", kind: "money", label: "colTotalAmount" },
+      { col: "sign_date", kind: "date", label: "colSignDate" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "contract_name", kind: "text", required: true },
+      { col: "vendor_id", kind: "vendor", required: true },
+      { col: "contract_type", kind: "text" },
+      { col: "sign_date", kind: "date", required: true, def: todayStr() },
+      { col: "effective_date", kind: "date" },
+      { col: "expiry_date", kind: "date" },
+      { col: "currency", kind: "text", def: "CNY" },
+      { col: "payment_terms", kind: "text" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "contractLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "quantity", kind: "qty", required: true, def: "1" },
+        { col: "unit_price", kind: "money", def: "0" },
+        { col: "delivery_date", kind: "date" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "material_spec", label: "colSpec" },
+        { col: "unit", label: "colUnit" },
+        { col: "quantity", kind: "qty", label: "colQuantity" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "line_amount", kind: "money", label: "colLineAmount" },
+        { col: "delivery_date", kind: "date", label: "colDeliveryDate" },
+        { col: "remark", label: "colRemark" },
+      ],
+    },
+    actions: [
+      { name: "activate", from: ["DRAFT"], label: "docActivate", kind: "ok" },
+      { name: "complete", from: ["ACTIVE"], label: "docComplete", kind: "ok" },
+      { name: "terminate", from: ["ACTIVE"], label: "docTerminate", kind: "warn" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/invoice/index", api: "/api/v1/erp/pu/invoices", perm: "pu:invoice", pk: "invoice_id", noCol: "invoice_no",
+    titleKey: "invoiceTitle", descKey: "invoiceDesc", newKey: "newInvoice", editKey: "editInvoice",
+    statusPrefix: "invoice", statuses: ["DRAFT", "VERIFIED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", VERIFIED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { invoice_no: "colInvoiceNo", supplier_invoice_no: "colSupplierInvoiceNo", invoice_type: "colInvoiceType", vendor_id: "colVendor", invoice_date: "colInvoiceDate", tax_rate: "colTaxRate", tax_amount: "colTaxAmount", verified_amount: "colVerifiedAmount", line_count: "colLines", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", unit: "colUnit", quantity: "colQuantity", unit_price: "colUnitPrice", line_amount: "colLineAmount", total_amount: "colLineAmount" },
+    columns: [
+      { col: "invoice_no", mono: true, label: "colInvoiceNo" },
+      { col: "supplier_invoice_no", mono: true, label: "colSupplierInvoiceNo" },
+      { col: "vendor_name", label: "colVendor" },
+      { col: "invoice_date", kind: "date", label: "colInvoiceDate" },
+      { col: "amount", kind: "money", label: "colAmountExclTax" },
+      { col: "tax_amount", kind: "money", label: "colTaxAmount" },
+      { col: "total_amount", kind: "money", label: "colTotalAmount" },
+    ],
+    fields: [
+      { col: "supplier_invoice_no", kind: "text", required: true },
+      { col: "invoice_type", kind: "text", def: "VAT" },
+      { col: "vendor_id", kind: "vendor", required: true },
+      { col: "invoice_date", kind: "date", required: true, def: todayStr() },
+      { col: "currency", kind: "text", def: "CNY" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "invoiceLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "quantity", kind: "qty", required: true, def: "1" },
+        { col: "unit_price", kind: "money", def: "0" },
+        { col: "tax_rate", kind: "rate", def: "13" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "unit", label: "colUnit" },
+        { col: "quantity", kind: "qty", label: "colQuantity" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "tax_rate", kind: "rate", label: "colTaxRate" },
+        { col: "line_amount", kind: "money", label: "colAmountExclTax" },
+        { col: "tax_amount", kind: "money", label: "colTaxAmount" },
+        { col: "total_amount", kind: "money", label: "colLineAmount" },
+      ],
+    },
+    actions: [
+      { name: "verify", from: ["DRAFT"], label: "docVerify", kind: "ok" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/return/index", api: "/api/v1/erp/pu/returns", perm: "pu:return", pk: "return_id", noCol: "return_no",
+    titleKey: "returnTitle", descKey: "returnDesc", newKey: "newReturn", editKey: "editReturn",
+    statusPrefix: "ret", statuses: ["DRAFT", "CONFIRMED", "COMPLETED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", CONFIRMED: "tag--info", COMPLETED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { return_no: "colReturnNo", return_date: "colReturnDate", return_reason: "colReturnReason", return_quantity: "colReturnQty", amount_excluding_tax: "colAmountExclTax", line_count: "colLines", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", unit: "colUnit", unit_price: "colUnitPrice", tax_rate: "colTaxRate" },
+    columns: [
+      { col: "return_no", mono: true, label: "colReturnNo" },
+      { col: "vendor_name", label: "colVendor" },
+      { col: "return_date", kind: "date", label: "colReturnDate" },
+      { col: "total_amount", kind: "money", label: "colTotalAmount" },
+      { col: "amount_excluding_tax", kind: "money", label: "colAmountExclTax" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "vendor_id", kind: "vendor", required: true },
+      { col: "return_date", kind: "date", required: true, def: todayStr() },
+      { col: "return_reason", kind: "text" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "returnLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "return_quantity", kind: "qty", required: true, def: "1" },
+        { col: "unit_price", kind: "money", def: "0" },
+        { col: "tax_rate", kind: "rate", def: "13" },
+        { col: "return_reason", kind: "text" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "unit", label: "colUnit" },
+        { col: "return_quantity", kind: "qty", label: "colReturnQty" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "tax_rate", kind: "rate", label: "colTaxRate" },
+        { col: "amount_excluding_tax", kind: "money", label: "colAmountExclTax" },
+        { col: "tax_amount", kind: "money", label: "colTaxAmount" },
+        { col: "amount", kind: "money", label: "colLineAmount" },
+      ],
+    },
+    actions: [
+      { name: "confirm", from: ["DRAFT"], label: "docConfirm", kind: "ok" },
+      { name: "complete", from: ["CONFIRMED"], label: "docComplete", kind: "ok" },
+      { name: "cancel", from: ["DRAFT", "CONFIRMED"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/evaluation/index", api: "/api/v1/erp/pu/evaluations", perm: "pu:evaluation", pk: "evaluation_id",
+    titleKey: "evalTitle", descKey: "evalDesc", newKey: "newEval", editKey: "editEval",
+    labels: { vendor_id: "colVendor", eval_period: "colEvalPeriod", delivery_rate: "colDeliveryRate", quality_rate: "colQualityRate", price_score: "colPriceScore", total_score: "colTotalScore", eval_level: "colEvalLevel", total_orders: "colTotalOrders", on_time_orders: "colOnTimeOrders", total_received_qty: "colTotalReceivedQty", qualified_qty: "colQualifiedQty", return_qty: "colReturnQty" },
+    columns: [
+      { col: "vendor_name", label: "colVendor" },
+      { col: "eval_period", label: "colEvalPeriod" },
+      { col: "delivery_rate", kind: "qty", label: "colDeliveryRate" },
+      { col: "quality_rate", kind: "qty", label: "colQualityRate" },
+      { col: "total_score", kind: "qty", label: "colTotalScore" },
+      { col: "eval_level", label: "colEvalLevel" },
+    ],
+    fields: [
+      { col: "vendor_id", kind: "vendor", required: true },
+      { col: "eval_period", kind: "text", required: true },
+      { col: "delivery_rate", kind: "number" },
+      { col: "quality_rate", kind: "number" },
+      { col: "price_score", kind: "number" },
+      { col: "total_score", kind: "number" },
+      { col: "eval_level", kind: "text" },
+      { col: "total_orders", kind: "number" },
+      { col: "on_time_orders", kind: "number" },
+      { col: "total_received_qty", kind: "number" },
+      { col: "qualified_qty", kind: "number" },
+      { col: "return_qty", kind: "number" },
+      { col: "remark", kind: "text", full: true },
+    ],
+  });
+
+  // ---------- 单据规格：其他入库 / 其他出库 / 调拨 / 批次 ----------
+  registerDoc({
+    route: "erp/misc_recpt/index", api: "/api/v1/erp/wm/misc-recpts", perm: "wm:recpt", pk: "recpt_id", noCol: "recpt_code",
+    titleKey: "miscRecptTitle", descKey: "miscRecptDesc", newKey: "newMiscRecpt", editKey: "editMiscRecpt",
+    statusPrefix: "recpt", statuses: ["DRAFT", "CONFIRMED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", CONFIRMED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { recpt_code: "colRecptCode", recpt_type: "colRecptType", recpt_date: "colRecptDate", warehouse_id: "colWarehouse", line_count: "colLines", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", base_uom_name: "colUnit", quantity: "colQuantity", unit_price: "colUnitPrice", amount: "colLineAmount" },
+    columns: [
+      { col: "recpt_code", mono: true, label: "colRecptCode" },
+      { col: "recpt_type", label: "colRecptType" },
+      { col: "warehouse_name", label: "colWarehouse" },
+      { col: "recpt_date", kind: "date", label: "colRecptDate" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "recpt_type", kind: "text", def: "OTHER" },
+      { col: "warehouse_id", kind: "warehouse", required: true },
+      { col: "recpt_date", kind: "date", required: true, def: todayStr() },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "docLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "quantity", kind: "qty", required: true, def: "1" },
+        { col: "unit_price", kind: "money", def: "0" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "material_spec", label: "colSpec" },
+        { col: "base_uom_name", label: "colUnit" },
+        { col: "quantity", kind: "qty", label: "colQuantity" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "amount", kind: "money", label: "colLineAmount" },
+        { col: "remark", label: "colRemark" },
+      ],
+    },
+    actions: [
+      { name: "confirm", from: ["DRAFT"], label: "docConfirm", kind: "ok" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/misc_issue/index", api: "/api/v1/erp/wm/misc-issues", perm: "wm:issue", pk: "issue_id", noCol: "issue_code",
+    titleKey: "miscIssueTitle", descKey: "miscIssueDesc", newKey: "newMiscIssue", editKey: "editMiscIssue",
+    statusPrefix: "miscIssue", statuses: ["DRAFT", "CONFIRMED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", CONFIRMED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { issue_code: "colIssueCode", issue_type: "colIssueType", issue_date: "colIssueDate", warehouse_id: "colWarehouse", line_count: "colLines", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", base_uom_name: "colUnit", quantity: "colQuantity", unit_price: "colUnitPrice", amount: "colLineAmount" },
+    columns: [
+      { col: "issue_code", mono: true, label: "colIssueCode" },
+      { col: "issue_type", label: "colIssueType" },
+      { col: "warehouse_name", label: "colWarehouse" },
+      { col: "issue_date", kind: "date", label: "colIssueDate" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "issue_type", kind: "text", def: "OTHER" },
+      { col: "warehouse_id", kind: "warehouse", required: true },
+      { col: "issue_date", kind: "date", required: true, def: todayStr() },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "docLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "quantity", kind: "qty", required: true, def: "1" },
+        { col: "unit_price", kind: "money", def: "0" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "material_spec", label: "colSpec" },
+        { col: "base_uom_name", label: "colUnit" },
+        { col: "quantity", kind: "qty", label: "colQuantity" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "amount", kind: "money", label: "colLineAmount" },
+        { col: "remark", label: "colRemark" },
+      ],
+    },
+    actions: [
+      { name: "confirm", from: ["DRAFT"], label: "docConfirm", kind: "ok" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/transfer/index", api: "/api/v1/erp/wm/transfers", perm: "wm:transfer", pk: "transfer_id", noCol: "transfer_no",
+    titleKey: "transferTitle", descKey: "transferDesc", newKey: "newTransfer", editKey: "editTransfer",
+    statusPrefix: "transfer", statuses: ["DRAFT", "EXECUTED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", EXECUTED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { transfer_no: "colTransferNo", from_warehouse_id: "colFromWarehouse", to_warehouse_id: "colToWarehouse", from_warehouse_name: "colFromWarehouse", to_warehouse_name: "colToWarehouse", transfer_type: "colTransferType", operator_name: "colOperator", transfer_date: "colTransferDate", execute_date: "colExecuteDate", total_quantity: "colTotalQuantity", line_count: "colLines", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", base_uom_name: "colUnit", quantity: "colQuantity" },
+    columns: [
+      { col: "transfer_no", mono: true, label: "colTransferNo" },
+      { col: "from_warehouse_name", label: "colFromWarehouse" },
+      { col: "to_warehouse_name", label: "colToWarehouse" },
+      { col: "total_quantity", kind: "qty", label: "colTotalQuantity" },
+      { col: "transfer_date", kind: "date", label: "colTransferDate" },
+      { col: "execute_date", kind: "date", label: "colExecuteDate" },
+    ],
+    fields: [
+      { col: "from_warehouse_id", kind: "warehouse", required: true, show: "from_warehouse_name" },
+      { col: "to_warehouse_id", kind: "warehouse", required: true, show: "to_warehouse_name" },
+      { col: "transfer_type", kind: "text", def: "NORMAL" },
+      { col: "operator_name", kind: "text" },
+      { col: "transfer_date", kind: "date", required: true, def: todayStr() },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "docLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "quantity", kind: "qty", required: true, def: "1" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "material_spec", label: "colSpec" },
+        { col: "base_uom_name", label: "colUnit" },
+        { col: "quantity", kind: "qty", label: "colQuantity" },
+        { col: "remark", label: "colRemark" },
+      ],
+    },
+    actions: [
+      { name: "execute", from: ["DRAFT"], label: "docExecute", kind: "ok" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/batch/index", api: "/api/v1/erp/wm/batches", perm: "wm:batch", pk: "batch_id",
+    titleKey: "batchTitle", descKey: "batchDesc", newKey: "newBatch", editKey: "editBatch",
+    labels: { batch_code: "colBatchCode", material_id: "colMaterialName", material_code: "colMaterialCode", material_name: "colMaterialName", warehouse_id: "colWarehouse", production_date: "colProductionDate", expiry_date: "colExpiryDate", quantity: "colQuantity", received_qty: "colReceivedQty", issued_qty: "colIssuedQty", qc_status: "colQcStatus" },
+    columns: [
+      { col: "batch_code", mono: true, label: "colBatchCode" },
+      { col: "material_code", label: "colMaterialCode" },
+      { col: "material_name", label: "colMaterialName" },
+      { col: "warehouse_name", label: "colWarehouse" },
+      { col: "quantity", kind: "qty", label: "colQuantity" },
+      { col: "production_date", kind: "date", label: "colProductionDate" },
+      { col: "expiry_date", kind: "date", label: "colExpiryDate" },
+    ],
+    fields: [
+      { col: "batch_code", kind: "text", required: true },
+      { col: "material_id", kind: "material", required: true },
+      { col: "warehouse_id", kind: "warehouse" },
+      { col: "production_date", kind: "date" },
+      { col: "expiry_date", kind: "date" },
+      { col: "quantity", kind: "number" },
+      { col: "received_qty", kind: "number" },
+      { col: "issued_qty", kind: "number" },
+      { col: "qc_status", kind: "text", def: "PENDING" },
+      { col: "remark", kind: "text", full: true },
+    ],
+  });
+
+  // ==================== 库存盘点 ====================
+  var countState = { page: 1, keyword: "", status: "" };
+  var COUNT_TAG = { DRAFT: "tag--muted", COMPLETED: "tag--ok", CANCELLED: "tag--muted" };
+
+  async function renderCounts(container) {
+    var query = "?page=" + countState.page + "&pageSize=10&keyword=" + encodeURIComponent(countState.keyword) + "&status=" + encodeURIComponent(countState.status);
+    var body = await api("GET", "/api/v1/erp/wm/counts" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && countState.page > 1) { countState.page = 1; return renderCounts(container); }
+    var reload = function () { return renderCounts(container); };
+
+    var rows = items.map(function (r) {
+      var status = String(r.status || "");
+      var base = ' data-id="' + esc(r.plan_id) + '">';
+      var actions = '<button type="button" class="btn-link" data-act="detail"' + base + esc(t("detail")) + "</button>";
+      if (status === "DRAFT") {
+        if (can("wm:count:edit")) actions += '<button type="button" class="btn-link" data-act="edit"' + base + esc(t("edit")) + "</button>";
+        if (can("wm:count:cancel")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="cancel"' + base + esc(t("docCancel")) + "</button>";
+        if (can("wm:count:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
+      }
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.plan_code) + "</td>" +
+        "<td>" + esc(r.plan_name || "—") + "</td>" +
+        "<td>" + esc(r.warehouse_name || "—") + "</td>" +
+        '<td class="num">' + esc(root.formatDate(r.planned_date)) + "</td>" +
+        '<td class="num">' + esc(r.line_count === null || r.line_count === undefined ? 0 : r.line_count) + "</td>" +
+        '<td><span class="tag ' + (COUNT_TAG[status] || "tag--muted") + '">' + esc(tEnum("taking", status)) + "</span></td>" +
+        '<td class="actions-cell">' + actions + "</td></tr>"
+      );
+    }).join("");
+
+    var statusOptions = [{ value: "", label: t("allStatus") }].concat(["DRAFT", "COMPLETED", "CANCELLED"].map(function (v) { return { value: v, label: tEnum("taking", v) }; }));
+    container.innerHTML =
+      pageHead(t("countTitle"), t("countDesc"), can("wm:count:add") ? '<button type="button" class="btn btn--primary" id="cnt-new-btn">' + esc(t("newCount")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="cnt-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(countState.keyword) + '">' +
+      selectHtml("cnt-status", statusOptions, countState.status) +
+      '<button type="button" class="btn" id="cnt-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="cnt-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colPlanCode")) + "</th><th>" + esc(t("colPlanName")) + "</th><th>" + esc(t("colWarehouse")) + '</th><th class="num">' + esc(t("colPlannedDate")) + '</th><th class="num">' + esc(t("colLines")) + "</th><th>" + esc(t("colStatus")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" + pagerHtml("cnt", countState.page, pages, total) + "</section>";
+
+    container.querySelector("#cnt-status").addEventListener("change", function (event) { countState.status = event.target.value; countState.page = 1; reload(); });
+    var searchInput = container.querySelector("#cnt-search");
+    var doSearch = function () { countState.keyword = searchInput.value.trim(); countState.page = 1; reload(); };
+    container.querySelector("#cnt-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) { if (event.key === "Enter") doSearch(); });
+    container.querySelector("#cnt-reset-btn").addEventListener("click", function () { countState.keyword = ""; countState.status = ""; countState.page = 1; reload(); });
+    container.querySelector("#cnt-prev").addEventListener("click", function () { if (countState.page > 1) { countState.page -= 1; reload(); } });
+    container.querySelector("#cnt-next").addEventListener("click", function () { if (countState.page < pages) { countState.page += 1; reload(); } });
+    var newBtn = container.querySelector("#cnt-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { openCountEditor(null, reload); });
+
+    var byId = {};
+    items.forEach(function (r) { byId[String(r.plan_id)] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var act = button.getAttribute("data-act");
+        var row = byId[String(id)];
+        try {
+          if (act === "detail") await openCountDetail(id, reload);
+          else if (act === "edit") await openCountEditor(row, reload);
+          else if (act === "cancel") {
+            if (!(await root.confirm(t("docActionConfirm", { action: t("docCancel") }), t("docCancel"), true))) return;
+            await api("POST", "/api/v1/erp/wm/counts/" + id + "/actions/cancel");
+            root.toast(t("docActionDone"), "success");
+            await reload();
+          } else if (act === "delete") {
+            if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", "/api/v1/erp/wm/counts/" + id);
+            root.toast(t("deletedOk"), "success");
+            await reload();
+          }
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  async function openCountEditor(row, onDone) {
+    var options = await fetchOptions(true);
+    var isEdit = !!row;
+    var detail = isEdit ? (await api("GET", "/api/v1/erp/wm/counts/" + row.plan_id)).data || {} : null;
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("colPlanName"), '<input class="input" id="cnt-name" value="' + esc(detail ? detail.plan_name || "" : "") + '">', { required: true }) +
+      fieldHtml(t("colWarehouse"), selectHtml("cnt-wh", docOptions(options, "warehouse"), detail ? detail.warehouse_id : ""), { required: true }) +
+      fieldHtml(t("colPlannedDate"), '<input class="input" type="date" id="cnt-date" value="' + esc(detail && detail.planned_date ? String(detail.planned_date).slice(0, 10) : todayStr()) + '">', { required: true }) +
+      fieldHtml(t("colRemark"), '<input class="input" id="cnt-remark" value="' + esc(detail ? detail.remark || "" : "") + '">', { full: true }) +
+      "</div>" +
+      '<p class="modal-error" id="cnt-error"></p>';
+    root.openModal({
+      title: isEdit ? t("editCount") : t("newCount"),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "cnt-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#cnt-error");
+            errEl.textContent = "";
+            var payload = {
+              planName: h.body.querySelector("#cnt-name").value.trim(),
+              warehouseId: h.body.querySelector("#cnt-wh").value,
+              plannedDate: h.body.querySelector("#cnt-date").value,
+              remark: h.body.querySelector("#cnt-remark").value.trim(),
+            };
+            if (!payload.planName || !payload.warehouseId) { errEl.textContent = t("billRequired"); return; }
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/erp/wm/counts/" + row.plan_id, payload);
+              else await api("POST", "/api/v1/erp/wm/counts", payload);
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  async function openCountDetail(planId, onListDone) {
+    var detail = (await api("GET", "/api/v1/erp/wm/counts/" + planId)).data || {};
+    var status = String(detail.status || "");
+    var draft = status === "DRAFT";
+    var editable = draft && can("wm:count:edit");
+    var lines = Array.isArray(detail.lines) ? detail.lines : [];
+    var rowsHtml = lines.length
+      ? lines.map(function (l) {
+          var actual = l.actual_quantity === null || l.actual_quantity === undefined ? 0 : Number(l.actual_quantity);
+          var actualCell = editable
+            ? '<input class="input input--num cnt-actual" data-id="' + esc(l.line_id) + '" inputmode="decimal" value="' + esc(formatQty(actual)) + '">'
+            : esc(formatQty(actual));
+          return (
+            "<tr>" +
+            '<td class="mono">' + esc(l.material_code || "—") + "</td>" +
+            "<td>" + esc(l.material_name || "—") + "</td>" +
+            "<td>" + esc(l.material_spec || "—") + "</td>" +
+            "<td>" + esc(l.location_code || "—") + "</td>" +
+            '<td class="num">' + esc(formatQty(l.book_quantity)) + "</td>" +
+            '<td class="num">' + actualCell + "</td>" +
+            '<td class="num">' + esc(formatQty(l.difference_quantity)) + "</td>" +
+            '<td><span class="tag tag--muted">' + esc(tEnum("countLine", l.status)) + "</span></td></tr>"
+          );
+        }).join("")
+      : '<tr><td colspan="8" class="empty">' + esc(t("noData")) + "</td></tr>";
+
+    var html =
+      '<div class="detail-grid">' +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colPlanCode")) + '</span><span class="detail-value mono">' + esc(detail.plan_code || "—") + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colStatus")) + '</span><span class="detail-value"><span class="tag ' + (COUNT_TAG[status] || "tag--muted") + '">' + esc(tEnum("taking", status)) + "</span></span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colPlanName")) + '</span><span class="detail-value">' + esc(detail.plan_name || "—") + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colWarehouse")) + '</span><span class="detail-value">' + esc(detail.warehouse_name || "—") + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colPlannedDate")) + '</span><span class="detail-value">' + esc(root.formatDate(detail.planned_date)) + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("colRemark")) + '</span><span class="detail-value">' + esc(detail.remark || "—") + "</span></div>" +
+      "</div>" +
+      '<div class="table-wrap"><table><thead><tr>' +
+      "<th>" + esc(t("colMaterialCode")) + "</th><th>" + esc(t("colMaterialName")) + "</th><th>" + esc(t("colSpec")) + "</th><th>" + esc(t("colLocation")) + '</th><th class="num">' + esc(t("colBookQty")) + '</th><th class="num">' + esc(t("colActualQty")) + '</th><th class="num">' + esc(t("colDifferenceQty")) + "</th><th>" + esc(t("colStatus")) + "</th>" +
+      "</tr></thead><tbody>" + rowsHtml + "</tbody></table></div>" +
+      '<p class="modal-error" id="cnt-detail-error"></p>';
+
+    var footer = [{ label: t("close"), onClick: function (h) { h.close(); } }];
+    if (draft && can("wm:count:load")) {
+      footer.push({
+        label: t("docLoad"),
+        id: "cnt-load",
+        onClick: async function (h, btn) {
+          btn.disabled = true;
+          try {
+            await api("POST", "/api/v1/erp/wm/counts/" + planId + "/actions/load");
+            root.toast(t("docActionDone"), "success");
+            h.close();
+            if (onListDone) await onListDone();
+            await openCountDetail(planId, onListDone);
+          } catch (error) { h.body.querySelector("#cnt-detail-error").textContent = error.message; } finally { btn.disabled = false; }
+        },
+      });
+    }
+    if (editable) {
+      footer.push({
+        label: t("save"),
+        id: "cnt-save-lines",
+        onClick: async function (h, btn) {
+          var errEl = h.body.querySelector("#cnt-detail-error");
+          errEl.textContent = "";
+          var payloadLines = [];
+          var bad = false;
+          Array.prototype.forEach.call(h.body.querySelectorAll(".cnt-actual"), function (input) {
+            var raw = input.value.trim();
+            if (raw === "" || !isNumber(raw) || Number(raw) < 0) bad = true;
+            payloadLines.push({ lineId: input.getAttribute("data-id"), actualQuantity: raw === "" ? "0" : raw });
+          });
+          if (bad) { errEl.textContent = t("billLineInvalid"); return; }
+          btn.disabled = true;
+          try {
+            await api("PUT", "/api/v1/erp/wm/counts/" + planId + "/lines", { lines: payloadLines });
+            root.toast(t("savedOk"), "success");
+            h.close();
+            if (onListDone) await onListDone();
+            await openCountDetail(planId, onListDone);
+          } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+        },
+      });
+    }
+    if (draft && can("wm:count:post")) {
+      footer.push({
+        label: t("docPost"),
+        kind: "primary",
+        id: "cnt-post",
+        onClick: async function (h, btn) {
+          var errEl = h.body.querySelector("#cnt-detail-error");
+          errEl.textContent = "";
+          if (!(await root.confirm(t("docActionConfirm", { action: t("docPost") }), t("docPost"), true))) return;
+          btn.disabled = true;
+          try {
+            await api("POST", "/api/v1/erp/wm/counts/" + planId + "/actions/post");
+            root.toast(t("docActionDone"), "success");
+            h.close();
+            if (onListDone) await onListDone();
+          } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+        },
+      });
+    }
+    root.openModal({ title: t("countTitle") + " · " + (detail.plan_code || ""), size: "xl", body: html, footer: footer });
+  }
+
+  // ==================== 库存预警 ====================
+  var alertState = { page: 1, keyword: "", handled: "" };
+
+  async function renderAlerts(container) {
+    var query = "?page=" + alertState.page + "&pageSize=10&keyword=" + encodeURIComponent(alertState.keyword) + "&status=" + encodeURIComponent(alertState.handled);
+    var body = await api("GET", "/api/v1/erp/wm/alerts" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && alertState.page > 1) { alertState.page = 1; return renderAlerts(container); }
+    var reload = function () { return renderAlerts(container); };
+
+    var rows = items.map(function (r) {
+      var handled = Number(r.handled_flag) === 1;
+      var base = ' data-id="' + esc(r.alert_id) + '">';
+      var actions = '<button type="button" class="btn-link" data-act="detail"' + base + esc(t("detail")) + "</button>";
+      if (can("wm:alert:edit")) actions += '<button type="button" class="btn-link" data-act="edit"' + base + esc(t("edit")) + "</button>";
+      if (!handled && can("wm:alert:handle")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="handle"' + base + esc(t("docHandle")) + "</button>";
+      if (can("wm:alert:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.material_code || "—") + "</td>" +
+        "<td>" + esc(r.material_name || "—") + "</td>" +
+        "<td>" + esc(r.warehouse_name || "—") + "</td>" +
+        '<td class="num">' + esc(formatQty(r.current_qty)) + "</td>" +
+        '<td class="num">' + esc(formatQty(r.safety_stock)) + "</td>" +
+        '<td class="num">' + esc(formatQty(r.min_stock)) + " / " + esc(formatQty(r.max_stock)) + "</td>" +
+        "<td>" + esc(r.alert_type || "—") + "</td>" +
+        "<td>" + esc(r.alert_level || "—") + "</td>" +
+        '<td><span class="tag ' + (handled ? "tag--ok" : "tag--warn") + '">' + esc(handled ? t("defaultYes") : t("defaultNo")) + "</span></td>" +
+        '<td class="actions-cell">' + actions + "</td></tr>"
+      );
+    }).join("");
+
+    var handledOptions = [{ value: "", label: t("allStatus") }, { value: "0", label: t("defaultNo") }, { value: "1", label: t("defaultYes") }];
+    container.innerHTML =
+      pageHead(t("alertTitle"), t("alertDesc"), can("wm:alert:add") ? '<button type="button" class="btn btn--primary" id="alt-new-btn">' + esc(t("newAlert")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="alt-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(alertState.keyword) + '">' +
+      selectHtml("alt-handled", handledOptions, alertState.handled) +
+      '<button type="button" class="btn" id="alt-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="alt-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colMaterialCode")) + "</th><th>" + esc(t("colMaterialName")) + "</th><th>" + esc(t("colWarehouse")) + '</th><th class="num">' + esc(t("colCurrentQty")) + '</th><th class="num">' + esc(t("colSafetyStock")) + '</th><th class="num">' + esc(t("colMinStock")) + " / " + esc(t("colMaxStock")) + "</th><th>" + esc(t("colAlertType")) + "</th><th>" + esc(t("colAlertLevel")) + "</th><th>" + esc(t("colHandled")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="10" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" + pagerHtml("alt", alertState.page, pages, total) + "</section>";
+
+    container.querySelector("#alt-handled").addEventListener("change", function (event) { alertState.handled = event.target.value; alertState.page = 1; reload(); });
+    var searchInput = container.querySelector("#alt-search");
+    var doSearch = function () { alertState.keyword = searchInput.value.trim(); alertState.page = 1; reload(); };
+    container.querySelector("#alt-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) { if (event.key === "Enter") doSearch(); });
+    container.querySelector("#alt-reset-btn").addEventListener("click", function () { alertState.keyword = ""; alertState.handled = ""; alertState.page = 1; reload(); });
+    container.querySelector("#alt-prev").addEventListener("click", function () { if (alertState.page > 1) { alertState.page -= 1; reload(); } });
+    container.querySelector("#alt-next").addEventListener("click", function () { if (alertState.page < pages) { alertState.page += 1; reload(); } });
+    var newBtn = container.querySelector("#alt-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { openAlertEditor(null, reload); });
+
+    var byId = {};
+    items.forEach(function (r) { byId[String(r.alert_id)] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var act = button.getAttribute("data-act");
+        var row = byId[String(id)];
+        try {
+          if (act === "detail") await openDocDetail(ALERT_SPEC, id);
+          else if (act === "edit") await openAlertEditor(row, reload);
+          else if (act === "handle") {
+            if (!(await root.confirm(t("docActionConfirm", { action: t("docHandle") }), t("docHandle")))) return;
+            await api("POST", "/api/v1/erp/wm/alerts/" + id + "/actions/handle", { handledRemark: "" });
+            root.toast(t("docActionDone"), "success");
+            await reload();
+          } else if (act === "delete") {
+            if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", "/api/v1/erp/wm/alerts/" + id);
+            root.toast(t("deletedOk"), "success");
+            await reload();
+          }
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  var ALERT_SPEC = {
+    api: "/api/v1/erp/wm/alerts", pk: "alert_id", titleKey: "alertTitle",
+    fields: [
+      { col: "material_id", kind: "material", label: "colMaterialName", show: "material_name" },
+      { col: "warehouse_id", kind: "warehouse", label: "colWarehouse", show: "warehouse_name" },
+      { col: "current_qty", kind: "number", label: "colCurrentQty", show: "current_qty" },
+      { col: "safety_stock", kind: "number", label: "colSafetyStock", show: "safety_stock" },
+      { col: "min_stock", kind: "number", label: "colMinStock", show: "min_stock" },
+      { col: "max_stock", kind: "number", label: "colMaxStock", show: "max_stock" },
+      { col: "alert_type", kind: "text", label: "colAlertType", show: "alert_type" },
+      { col: "alert_level", kind: "text", label: "colAlertLevel", show: "alert_level" },
+      { col: "handled_flag", kind: "flag", label: "colHandled", show: "handled_flag" },
+      { col: "handled_time", kind: "date", label: "colHandledTime", show: "handled_time" },
+      { col: "handled_remark", kind: "text", label: "colHandledRemark", show: "handled_remark" },
+      { col: "remark", kind: "text", label: "colRemark", show: "remark" },
+    ],
+  };
+
+  async function openAlertEditor(row, onDone) {
+    var options = await fetchOptions(true);
+    var isEdit = !!row;
+    var detail = isEdit ? (await api("GET", "/api/v1/erp/wm/alerts/" + row.alert_id)).data || {} : null;
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("colMaterialName"), selectHtml("alt-material", docOptions(options, "material"), detail ? detail.material_id : ""), { required: true }) +
+      fieldHtml(t("colWarehouse"), selectHtml("alt-wh", docOptions(options, "warehouse"), detail ? detail.warehouse_id : "")) +
+      fieldHtml(t("colSafetyStock"), '<input class="input input--num" id="alt-safety" inputmode="decimal" value="' + esc(detail && detail.safety_stock !== null && detail.safety_stock !== undefined ? formatQty(detail.safety_stock) : "") + '">') +
+      fieldHtml(t("colMinStock"), '<input class="input input--num" id="alt-min" inputmode="decimal" value="' + esc(detail && detail.min_stock !== null && detail.min_stock !== undefined ? formatQty(detail.min_stock) : "") + '">') +
+      fieldHtml(t("colMaxStock"), '<input class="input input--num" id="alt-max" inputmode="decimal" value="' + esc(detail && detail.max_stock !== null && detail.max_stock !== undefined ? formatQty(detail.max_stock) : "") + '">') +
+      fieldHtml(t("colAlertType"), selectHtml("alt-type", [{ value: "LOW", label: "LOW" }, { value: "HIGH", label: "HIGH" }, { value: "OUT", label: "OUT" }], detail ? detail.alert_type || "LOW" : "LOW")) +
+      fieldHtml(t("colAlertLevel"), selectHtml("alt-level", [{ value: "NORMAL", label: "NORMAL" }, { value: "WARN", label: "WARN" }, { value: "CRITICAL", label: "CRITICAL" }], detail ? detail.alert_level || "NORMAL" : "NORMAL")) +
+      fieldHtml(t("colRemark"), '<input class="input" id="alt-remark" value="' + esc(detail ? detail.remark || "" : "") + '">', { full: true }) +
+      "</div>" +
+      '<p class="modal-error" id="alt-error"></p>';
+    root.openModal({
+      title: isEdit ? t("editAlert") : t("newAlert"),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "alt-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#alt-error");
+            errEl.textContent = "";
+            var materialId = h.body.querySelector("#alt-material").value;
+            if (!materialId) { errEl.textContent = t("billRequired"); return; }
+            var payload = {
+              materialId: materialId,
+              warehouseId: h.body.querySelector("#alt-wh").value,
+              safetyStock: h.body.querySelector("#alt-safety").value.trim(),
+              minStock: h.body.querySelector("#alt-min").value.trim(),
+              maxStock: h.body.querySelector("#alt-max").value.trim(),
+              alertType: h.body.querySelector("#alt-type").value,
+              alertLevel: h.body.querySelector("#alt-level").value,
+              remark: h.body.querySelector("#alt-remark").value.trim(),
+            };
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/erp/wm/alerts/" + row.alert_id, payload);
+              else await api("POST", "/api/v1/erp/wm/alerts", payload);
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  root.registerPage("erp/count/index", renderCounts);
+  root.registerPage("erp/alert/index", renderAlerts);
+
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);
   root.registerPage("erp/sales-issue/index", renderSalesIssue);

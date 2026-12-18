@@ -97,6 +97,8 @@ enum Requirement {
     Admin,
     /// 需要列出的任意一个精确权限点
     Perms(&'static [&'static str]),
+    /// 需要单个精确权限点（运行时拼接，用于通用单据引擎资源）
+    Perm(String),
     /// 需要任意一个权限点前缀（如 "fin:"）
     Prefixes(&'static [&'static str]),
 }
@@ -244,11 +246,58 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
     None
 }
 
+/// 通用单据引擎资源的写权限映射：`POST 集合` → add，`DELETE 单项` → delete，`POST /{id}/actions/{action}` → {action}，
+/// 其余写操作（PUT 单项 / POST 单项）→ edit。
+const GENERIC_RESOURCES: &[(&str, &str)] = &[
+    ("/api/v1/erp/pu/contracts", "pu:contract"),
+    ("/api/v1/erp/pu/invoices", "pu:invoice"),
+    ("/api/v1/erp/pu/returns", "pu:return"),
+    ("/api/v1/erp/pu/evaluations", "pu:evaluation"),
+    ("/api/v1/erp/wm/misc-recpts", "wm:recpt"),
+    ("/api/v1/erp/wm/misc-issues", "wm:issue"),
+    ("/api/v1/erp/wm/transfers", "wm:transfer"),
+    ("/api/v1/erp/wm/counts", "wm:count"),
+    ("/api/v1/erp/wm/alerts", "wm:alert"),
+    ("/api/v1/erp/wm/batches", "wm:batch"),
+];
+
+fn generic_write_perm(method: &Method, path: &str) -> Option<String> {
+    let is_post = method == Method::POST;
+    let is_del = method == Method::DELETE;
+    for (resource, perm) in GENERIC_RESOURCES {
+        let rest = if path == *resource {
+            ""
+        } else if let Some(rest) = path.strip_prefix(*resource).and_then(|r| r.strip_prefix('/')) {
+            rest
+        } else {
+            continue;
+        };
+        let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+        if segments.len() == 3 && segments[1] == "actions" && is_post {
+            return Some(format!("{perm}:{}", segments[2]));
+        }
+        if rest.is_empty() {
+            if is_post {
+                return Some(format!("{perm}:add"));
+            }
+            return None;
+        }
+        if is_del && segments.len() == 1 {
+            return Some(format!("{perm}:delete"));
+        }
+        return Some(format!("{perm}:edit"));
+    }
+    None
+}
+
 fn requirement(method: &Method, path: &str) -> Requirement {
     let is_write = method == Method::POST || method == Method::PUT || method == Method::DELETE || method == Method::PATCH;
     if is_write {
         if let Some(perm) = write_perm(method, path) {
             return Requirement::Perms(perm);
+        }
+        if let Some(perm) = generic_write_perm(method, path) {
+            return Requirement::Perm(perm);
         }
     }
     // 个人语言偏好：任意登录用户
@@ -291,6 +340,10 @@ fn requirement(method: &Method, path: &str) -> Requirement {
     }
     if path.starts_with("/api/v1/erp/wm/stock") {
         return Requirement::Prefixes(&["erp:stock:"]);
+    }
+    // 其他仓储单据（通用单据引擎）：读操作按 wm: 前缀，写操作由 generic_write_perm 映射到按钮权限点
+    if path.starts_with("/api/v1/erp/wm/") {
+        return Requirement::Prefixes(&["wm:"]);
     }
     if path == "/api/v1/erp/common/options" {
         return Requirement::Any;
@@ -388,6 +441,7 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
         Requirement::Any => true,
         Requirement::Admin => ctx.is_admin,
         Requirement::Perms(perms) => perms.iter().any(|perm| ctx.has_perm(perm)),
+        Requirement::Perm(perm) => ctx.has_perm(&perm),
         Requirement::Prefixes(prefixes) => {
             ctx.is_admin
                 || prefixes

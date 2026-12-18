@@ -259,6 +259,12 @@ const GENERIC_RESOURCES: &[(&str, &str)] = &[
     ("/api/v1/erp/wm/counts", "wm:count"),
     ("/api/v1/erp/wm/alerts", "wm:alert"),
     ("/api/v1/erp/wm/batches", "wm:batch"),
+    ("/api/v1/erp/so/quotations", "so:quotation"),
+    ("/api/v1/erp/so/contracts", "so:contract"),
+    ("/api/v1/erp/so/price-lists", "so:price_list"),
+    ("/api/v1/erp/so/credits", "so:credit"),
+    ("/api/v1/erp/so/returns", "so:return"),
+    ("/api/v1/erp/so/invoices", "so:invoice"),
 ];
 
 fn generic_write_perm(method: &Method, path: &str) -> Option<String> {
@@ -344,6 +350,10 @@ fn requirement(method: &Method, path: &str) -> Requirement {
     // 其他仓储单据（通用单据引擎）：读操作按 wm: 前缀，写操作由 generic_write_perm 映射到按钮权限点
     if path.starts_with("/api/v1/erp/wm/") {
         return Requirement::Prefixes(&["wm:"]);
+    }
+    // 销售单据（报价/合同/价格表/信用额度/退货/发票核销）：读按 so: 前缀，写由 generic_write_perm 映射
+    if path.starts_with("/api/v1/erp/so/") {
+        return Requirement::Prefixes(&["so:"]);
     }
     if path == "/api/v1/erp/common/options" {
         return Requirement::Any;

@@ -1743,6 +1743,11 @@
         return { value: String(m.material_id), label: (m.material_code || "") + " · " + (m.material_name || "") };
       }));
     }
+    if (kind === "client") {
+      return [{ value: "", label: t("selectClient") }].concat((options.clients || []).map(function (c) {
+        return { value: String(c.client_id), label: (c.client_code ? c.client_code + " · " : "") + (c.client_name || "") };
+      }));
+    }
     return [{ value: "", label: "—" }];
   }
 
@@ -1793,7 +1798,7 @@
     var col = field.col;
     var raw = row ? row[col] : undefined;
     var value = raw === null || raw === undefined ? (field.def !== undefined ? field.def : "") : String(raw);
-    if (field.kind === "vendor" || field.kind === "warehouse" || field.kind === "material") {
+    if (field.kind === "vendor" || field.kind === "warehouse" || field.kind === "material" || field.kind === "client") {
       var opts = docOptions(options, field.kind);
       return (
         '<select class="select doc-field" data-col="' + col + '">' +
@@ -1934,10 +1939,10 @@
         '<div class="detail-item"><span class="detail-label">' + esc(t("colStatus")) + '</span><span class="detail-value"><span class="tag ' + (spec.tag[row.status] || "tag--muted") + '">' + esc(tEnum(spec.statusPrefix, row.status)) + "</span></span></div>";
     }
     spec.fields.forEach(function (f) {
-      var showCol = f.show || (f.kind === "vendor" ? "vendor_name" : f.kind === "warehouse" ? "warehouse_name" : f.kind === "material" ? "material_name" : f.col);
+      var showCol = f.show || (f.kind === "vendor" ? "vendor_name" : f.kind === "client" ? "client_name" : f.kind === "warehouse" ? "warehouse_name" : f.kind === "material" ? "material_name" : f.col);
       var value = row[showCol];
       var text = value === null || value === undefined || value === "" ? "—" : docFmt(value, f.kind === "number" ? "qty" : f.kind);
-      if (f.kind === "vendor" || f.kind === "material") text = value || "—";
+      if (f.kind === "vendor" || f.kind === "material" || f.kind === "client") text = value || "—";
       html += '<div class="detail-item"><span class="detail-label">' + esc(docLabel(spec, f)) + '</span><span class="detail-value">' + esc(text) + "</span></div>";
     });
     html += "</div>";
@@ -2795,6 +2800,406 @@
 
   root.registerPage("erp/count/index", renderCounts);
   root.registerPage("erp/alert/index", renderAlerts);
+
+  // ==================== 销售完整版：报价单 / 销售合同 / 价格表 / 销售退货 / 销售发票核销 ====================
+  registerDoc({
+    route: "erp/quotation/index", api: "/api/v1/erp/so/quotations", perm: "so:quotation", pk: "quotation_id", noCol: "quotation_no",
+    titleKey: "quotationTitle", descKey: "quotationDesc", newKey: "newQuotation", editKey: "editQuotation",
+    statusPrefix: "quotation", statuses: ["DRAFT", "SENT", "ACCEPTED", "REJECTED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", SENT: "tag--info", ACCEPTED: "tag--ok", REJECTED: "tag--danger", CANCELLED: "tag--muted" },
+    labels: { quotation_no: "colQuotationNo", client_id: "colClientName", sales_rep_name: "colSalesRep", quotation_date: "colQuotationDate", valid_until: "colValidUntil", exchange_rate: "colExchangeRate", payment_terms: "colPaymentTerms", delivery_terms: "colDeliveryTerms", remark: "colRemark", total_amount: "colTotalAmount", tax_amount: "colTaxAmount", line_count: "colLines", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", base_uom_name: "colUnit", quantity: "colQuantity", unit_price: "colUnitPrice", tax_rate: "colTaxRate", amount: "colAmountExclTax", delivery_date: "colDeliveryDate" },
+    columns: [
+      { col: "quotation_no", mono: true, label: "colQuotationNo" },
+      { col: "client_name", label: "colClientName" },
+      { col: "quotation_date", kind: "date", label: "colQuotationDate" },
+      { col: "total_amount", kind: "money", label: "colTotalAmount" },
+      { col: "tax_amount", kind: "money", label: "colTaxAmount" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "client_id", kind: "client", required: true },
+      { col: "sales_rep_name", kind: "text" },
+      { col: "quotation_date", kind: "date", required: true, def: todayStr() },
+      { col: "valid_until", kind: "date" },
+      { col: "currency", kind: "text", def: "CNY" },
+      { col: "exchange_rate", kind: "number", def: "1" },
+      { col: "payment_terms", kind: "text" },
+      { col: "delivery_terms", kind: "text" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "quotationLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "quantity", kind: "qty", required: true, def: "1" },
+        { col: "unit_price", kind: "money", def: "0" },
+        { col: "tax_rate", kind: "rate", def: "13" },
+        { col: "delivery_date", kind: "date" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "material_spec", label: "colSpec" },
+        { col: "base_uom_name", label: "colUnit" },
+        { col: "quantity", kind: "qty", label: "colQuantity" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "tax_rate", kind: "rate", label: "colTaxRate" },
+        { col: "amount", kind: "money", label: "colAmountExclTax" },
+        { col: "tax_amount", kind: "money", label: "colTaxAmount" },
+        { col: "delivery_date", kind: "date", label: "colDeliveryDate" },
+        { col: "remark", label: "colRemark" },
+      ],
+    },
+    actions: [
+      { name: "send", from: ["DRAFT"], label: "docSend", kind: "ok" },
+      { name: "accept", from: ["SENT"], label: "docAccept", kind: "ok" },
+      { name: "reject", from: ["SENT"], label: "docReject", kind: "warn" },
+      { name: "cancel", from: ["DRAFT", "SENT", "REJECTED"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/so_contract/index", api: "/api/v1/erp/so/contracts", perm: "so:contract", pk: "contract_id", noCol: "contract_no",
+    titleKey: "scontractTitle", descKey: "scontractDesc", newKey: "newScontract", editKey: "editScontract",
+    statusPrefix: "scontract", statuses: ["DRAFT", "ACTIVE", "COMPLETED", "TERMINATED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", ACTIVE: "tag--info", COMPLETED: "tag--ok", TERMINATED: "tag--warn", CANCELLED: "tag--muted" },
+    labels: { contract_no: "colContractNo", contract_name: "colContractName", contract_type: "colContractType", client_id: "colClientName", sign_date: "colSignDate", effective_date: "colEffectiveDate", expiry_date: "colExpiryDate", payment_terms: "colPaymentTerms", sales_rep_name: "colSalesRep", remark: "colRemark", total_amount: "colTotalAmount", tax_amount: "colTaxAmount", line_count: "colLines", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", unit: "colUnit", quantity: "colQuantity", unit_price: "colUnitPrice", line_amount: "colLineAmount", tax_rate: "colTaxRate", delivery_date: "colDeliveryDate" },
+    columns: [
+      { col: "contract_no", mono: true, label: "colContractNo" },
+      { col: "contract_name", label: "colContractName" },
+      { col: "client_name", label: "colClientName" },
+      { col: "total_amount", kind: "money", label: "colTotalAmount" },
+      { col: "sign_date", kind: "date", label: "colSignDate" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "contract_name", kind: "text", required: true },
+      { col: "client_id", kind: "client", required: true },
+      { col: "contract_type", kind: "text" },
+      { col: "sign_date", kind: "date", required: true, def: todayStr() },
+      { col: "effective_date", kind: "date" },
+      { col: "expiry_date", kind: "date" },
+      { col: "currency", kind: "text", def: "CNY" },
+      { col: "payment_terms", kind: "text" },
+      { col: "sales_rep_name", kind: "text" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "scontractLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "quantity", kind: "qty", required: true, def: "1" },
+        { col: "unit_price", kind: "money", def: "0" },
+        { col: "tax_rate", kind: "rate", def: "13" },
+        { col: "delivery_date", kind: "date" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "material_spec", label: "colSpec" },
+        { col: "unit", label: "colUnit" },
+        { col: "quantity", kind: "qty", label: "colQuantity" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "tax_rate", kind: "rate", label: "colTaxRate" },
+        { col: "line_amount", kind: "money", label: "colLineAmount" },
+        { col: "tax_amount", kind: "money", label: "colTaxAmount" },
+        { col: "delivery_date", kind: "date", label: "colDeliveryDate" },
+        { col: "remark", label: "colRemark" },
+      ],
+    },
+    actions: [
+      { name: "activate", from: ["DRAFT"], label: "docActivate", kind: "ok" },
+      { name: "complete", from: ["ACTIVE"], label: "docComplete", kind: "ok" },
+      { name: "terminate", from: ["ACTIVE"], label: "docTerminate", kind: "warn" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/price_list/index", api: "/api/v1/erp/so/price-lists", perm: "so:price_list", pk: "price_list_id",
+    titleKey: "pricelistTitle", descKey: "pricelistDesc", newKey: "newPricelist", editKey: "editPricelist",
+    statusPrefix: "pricelist", statuses: ["DRAFT", "ACTIVE", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", ACTIVE: "tag--info", CANCELLED: "tag--muted" },
+    labels: { list_code: "colListCode", list_name: "colListName", list_type: "colListType", client_id: "colClientName", client_name: "colClientName", priority: "colPriority", valid_from: "colValidFrom", valid_to: "colValidTo", unit_price: "colUnitPrice", min_qty: "colMinQty", max_qty: "colMaxQty", discount_rate: "colDiscountRate", material_id: "colMaterialName", material_code: "colMaterialCode", material_name: "colMaterialName", line_count: "colLines" },
+    columns: [
+      { col: "list_code", mono: true, label: "colListCode" },
+      { col: "list_name", label: "colListName" },
+      { col: "list_type", label: "colListType" },
+      { col: "client_name", label: "colClientName" },
+      { col: "valid_from", kind: "date", label: "colValidFrom" },
+      { col: "valid_to", kind: "date", label: "colValidTo" },
+      { col: "priority", kind: "qty", label: "colPriority" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "list_code", kind: "text", required: true },
+      { col: "list_name", kind: "text", required: true },
+      { col: "list_type", kind: "text", def: "GENERAL", required: true },
+      { col: "client_id", kind: "client" },
+      { col: "currency", kind: "text", def: "CNY" },
+      { col: "priority", kind: "number", def: "1" },
+      { col: "valid_from", kind: "date", required: true, def: todayStr() },
+      { col: "valid_to", kind: "date" },
+    ],
+    lines: {
+      labelKey: "pricelistLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "unit_price", kind: "money", required: true, def: "0" },
+        { col: "min_qty", kind: "qty", def: "0" },
+        { col: "max_qty", kind: "qty", def: "0" },
+        { col: "discount_rate", kind: "rate", def: "0" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "min_qty", kind: "qty", label: "colMinQty" },
+        { col: "max_qty", kind: "qty", label: "colMaxQty" },
+        { col: "discount_rate", kind: "rate", label: "colDiscountRate" },
+      ],
+    },
+    actions: [
+      { name: "activate", from: ["DRAFT"], label: "docActivate", kind: "ok" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/sreturn/index", api: "/api/v1/erp/so/returns", perm: "so:return", pk: "return_id", noCol: "return_no",
+    titleKey: "sreturnTitle", descKey: "sreturnDesc", newKey: "newSreturn", editKey: "editSreturn",
+    statusPrefix: "sreturn", statuses: ["DRAFT", "CONFIRMED", "COMPLETED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", CONFIRMED: "tag--info", COMPLETED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { return_no: "colReturnNo", client_id: "colClientName", sales_rep_name: "colSalesRep", return_date: "colReturnDate", return_type: "colReturnType", return_reason: "colReturnReason", warehouse_id: "colWarehouse", remark: "colRemark", total_amount: "colTotalAmount", tax_amount: "colTaxAmount", refund_amount: "colRefundAmount", line_count: "colLines", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", base_uom_name: "colUnit", return_quantity: "colReturnQty", unit_price: "colUnitPrice", tax_rate: "colTaxRate", amount: "colAmountExclTax" },
+    columns: [
+      { col: "return_no", mono: true, label: "colReturnNo" },
+      { col: "client_name", label: "colClientName" },
+      { col: "return_date", kind: "date", label: "colReturnDate" },
+      { col: "return_type", label: "colReturnType" },
+      { col: "total_amount", kind: "money", label: "colTotalAmount" },
+      { col: "tax_amount", kind: "money", label: "colTaxAmount" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "client_id", kind: "client", required: true },
+      { col: "sales_rep_name", kind: "text" },
+      { col: "return_date", kind: "date", required: true, def: todayStr() },
+      { col: "return_type", kind: "text", def: "NORMAL" },
+      { col: "return_reason", kind: "text" },
+      { col: "warehouse_id", kind: "warehouse" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "sreturnLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "return_quantity", kind: "qty", required: true, def: "1" },
+        { col: "unit_price", kind: "money", def: "0" },
+        { col: "tax_rate", kind: "rate", def: "13" },
+        { col: "return_reason", kind: "text" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "base_uom_name", label: "colUnit" },
+        { col: "return_quantity", kind: "qty", label: "colReturnQty" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "tax_rate", kind: "rate", label: "colTaxRate" },
+        { col: "amount", kind: "money", label: "colAmountExclTax" },
+        { col: "tax_amount", kind: "money", label: "colTaxAmount" },
+        { col: "return_reason", label: "colReturnReason" },
+      ],
+    },
+    actions: [
+      { name: "confirm", from: ["DRAFT"], label: "docConfirm", kind: "ok" },
+      { name: "complete", from: ["CONFIRMED"], label: "docComplete", kind: "ok" },
+      { name: "cancel", from: ["DRAFT", "CONFIRMED"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/sinvoice/index", api: "/api/v1/erp/so/invoices", perm: "so:invoice", pk: "invoice_id", noCol: "invoice_no",
+    titleKey: "sinvoiceTitle", descKey: "sinvoiceDesc", newKey: "newSinvoice", editKey: "editSinvoice",
+    statusPrefix: "sinvoice", statuses: ["DRAFT", "VERIFIED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", VERIFIED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { invoice_no: "colInvoiceNo", invoice_type: "colInvoiceType", client_id: "colClientName", invoice_date: "colInvoiceDate", amount: "colAmountExclTax", tax_amount: "colTaxAmount", total_amount: "colTotalAmount", verified_amount: "colVerifiedAmount", line_count: "colLines", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", unit: "colUnit", quantity: "colQuantity", unit_price: "colUnitPrice", tax_rate: "colTaxRate", line_amount: "colLineAmount" },
+    columns: [
+      { col: "invoice_no", mono: true, label: "colInvoiceNo" },
+      { col: "client_name", label: "colClientName" },
+      { col: "invoice_date", kind: "date", label: "colInvoiceDate" },
+      { col: "amount", kind: "money", label: "colAmountExclTax" },
+      { col: "tax_amount", kind: "money", label: "colTaxAmount" },
+      { col: "total_amount", kind: "money", label: "colTotalAmount" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "invoice_type", kind: "text", def: "VAT" },
+      { col: "client_id", kind: "client", required: true },
+      { col: "invoice_date", kind: "date", required: true, def: todayStr() },
+      { col: "currency", kind: "text", def: "CNY" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "sinvoiceLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "quantity", kind: "qty", required: true, def: "1" },
+        { col: "unit_price", kind: "money", def: "0" },
+        { col: "tax_rate", kind: "rate", def: "13" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "unit", label: "colUnit" },
+        { col: "quantity", kind: "qty", label: "colQuantity" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "tax_rate", kind: "rate", label: "colTaxRate" },
+        { col: "line_amount", kind: "money", label: "colAmountExclTax" },
+        { col: "tax_amount", kind: "money", label: "colTaxAmount" },
+        { col: "total_amount", kind: "money", label: "colLineAmount" },
+      ],
+    },
+    actions: [
+      { name: "verify", from: ["DRAFT"], label: "docVerify", kind: "ok" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  // ==================== 信用额度 ====================
+  var creditState = { page: 1, keyword: "", status: "" };
+  var CREDIT_TAG = { FROZEN: "tag--warn", USED: "tag--ok", RELEASED: "tag--muted" };
+  var CREDIT_SPEC = { pk: "usage_id", api: "/api/v1/erp/so/credits", titleKey: "creditTitle" };
+
+  async function renderCredits(container) {
+    var query = "?page=" + creditState.page + "&pageSize=10&keyword=" + encodeURIComponent(creditState.keyword) + "&status=" + encodeURIComponent(creditState.status);
+    var body = await api("GET", "/api/v1/erp/so/credits" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && creditState.page > 1) { creditState.page = 1; return renderCredits(container); }
+    var reload = function () { return renderCredits(container); };
+
+    var rows = items.map(function (r) {
+      var status = String(r.status || "");
+      var frozen = status === "FROZEN";
+      var base = ' data-id="' + esc(r.usage_id) + '">';
+      var actions = "";
+      if (frozen && can("so:credit:edit")) actions += '<button type="button" class="btn-link" data-act="edit"' + base + esc(t("edit")) + "</button>";
+      if (frozen && can("so:credit:use")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="use"' + base + esc(t("docUse")) + "</button>";
+      if (frozen && can("so:credit:release")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="release"' + base + esc(t("docRelease")) + "</button>";
+      if (frozen && can("so:credit:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
+      return (
+        "<tr>" +
+        "<td>" + esc(r.client_name || ("#" + r.client_id)) + "</td>" +
+        '<td class="mono">' + esc(r.so_id || "—") + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.amount)) + "</td>" +
+        '<td><span class="tag ' + (CREDIT_TAG[status] || "tag--muted") + '">' + esc(tEnum("credit", status)) + "</span></td>" +
+        '<td class="num">' + esc(root.formatMoney(r.frozen_amount)) + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.used_amount)) + "</td>" +
+        '<td class="num">' + esc(root.formatDateTime(r.create_time)) + "</td>" +
+        '<td class="actions-cell">' + (actions || "—") + "</td></tr>"
+      );
+    }).join("");
+
+    var statusOptions = [{ value: "", label: t("allStatus") }].concat(["FROZEN", "USED", "RELEASED"].map(function (v) { return { value: v, label: tEnum("credit", v) }; }));
+    container.innerHTML =
+      pageHead(t("creditTitle"), t("creditDesc"), can("so:credit:add") ? '<button type="button" class="btn btn--primary" id="crd-new-btn">' + esc(t("newCredit")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="crd-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(creditState.keyword) + '">' +
+      selectHtml("crd-status", statusOptions, creditState.status) +
+      '<button type="button" class="btn" id="crd-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="crd-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colClientName")) + "</th><th>" + esc(t("colSoNo")) + '</th><th class="num">' + esc(t("colCreditAmount")) + "</th><th>" + esc(t("colStatus")) + '</th><th class="num">' + esc(t("colFrozenAmount")) + '</th><th class="num">' + esc(t("colUsedAmount")) + '</th><th class="num">' + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="8" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" + pagerHtml("crd", creditState.page, pages, total) + "</section>";
+
+    container.querySelector("#crd-status").addEventListener("change", function (event) { creditState.status = event.target.value; creditState.page = 1; reload(); });
+    var searchInput = container.querySelector("#crd-search");
+    var doSearch = function () { creditState.keyword = searchInput.value.trim(); creditState.page = 1; reload(); };
+    container.querySelector("#crd-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) { if (event.key === "Enter") doSearch(); });
+    container.querySelector("#crd-reset-btn").addEventListener("click", function () { creditState.keyword = ""; creditState.status = ""; creditState.page = 1; reload(); });
+    container.querySelector("#crd-prev").addEventListener("click", function () { if (creditState.page > 1) { creditState.page -= 1; reload(); } });
+    container.querySelector("#crd-next").addEventListener("click", function () { if (creditState.page < pages) { creditState.page += 1; reload(); } });
+    var newBtn = container.querySelector("#crd-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { openCreditEditor(null, reload); });
+
+    var byId = {};
+    items.forEach(function (r) { byId[String(r.usage_id)] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var act = button.getAttribute("data-act");
+        var row = byId[String(id)];
+        try {
+          if (act === "edit") { await openCreditEditor(row, reload); return; }
+          if (act === "delete") {
+            if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", "/api/v1/erp/so/credits/" + id);
+            root.toast(t("deletedOk"), "success");
+            await reload();
+            return;
+          }
+          if (act === "use" || act === "release") {
+            var label = t(act === "use" ? "docUse" : "docRelease");
+            if (!(await root.confirm(t("docActionConfirm", { action: label }), label))) return;
+            await api("POST", "/api/v1/erp/so/credits/" + id + "/actions/" + act);
+            root.toast(t("docActionDone"), "success");
+            await reload();
+          }
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  async function openCreditEditor(row, onDone) {
+    var options = await fetchOptions(true);
+    var isEdit = !!row;
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("colClientName"), selectHtml("crd-client", docOptions(options, "client"), isEdit ? row.client_id : ""), { required: true }) +
+      fieldHtml(t("colCreditAmount"), '<input class="input input--num" id="crd-amount" inputmode="decimal" value="' + esc(isEdit ? formatQty(row.amount) : "") + '">', { required: true }) +
+      fieldHtml(t("colSoNo"), '<input class="input" id="crd-so" inputmode="numeric" value="' + esc(isEdit && row.so_id ? row.so_id : "") + '">') +
+      "</div>" +
+      '<p class="modal-error" id="crd-error"></p>';
+    root.openModal({
+      title: isEdit ? t("editCredit") : t("newCredit"),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "crd-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#crd-error");
+            errEl.textContent = "";
+            var clientId = h.body.querySelector("#crd-client").value;
+            var amount = h.body.querySelector("#crd-amount").value.trim();
+            var soId = h.body.querySelector("#crd-so").value.trim();
+            if (!clientId || !amount || !isNumber(amount) || Number(amount) <= 0) { errEl.textContent = t("billRequired"); return; }
+            var payload = { clientId: clientId, amount: amount, soId: soId };
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/erp/so/credits/" + row.usage_id, payload);
+              else await api("POST", "/api/v1/erp/so/credits", payload);
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  root.registerPage("erp/credit/index", renderCredits);
 
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);

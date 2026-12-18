@@ -6,6 +6,8 @@ pub mod production;
 pub mod purchase;
 pub mod purchase_docs;
 pub mod requisition;
+pub mod sales_docs;
+pub mod sales_extra;
 pub mod sales_order;
 pub mod util;
 pub mod warehouse;
@@ -79,6 +81,25 @@ pub fn router() -> Router<AppState> {
         )
         // ---- 业务单据公共下拉选项 ----
         .route("/common/options", get(options::list))
+        // ---- 销售完整版：报价单 / 销售合同 / 价格表 / 信用额度 / 销售退货 / 销售发票核销 ----
+        .route("/so/quotations", get(sales_docs::quotation_list).post(sales_docs::quotation_create))
+        .route("/so/quotations/{id}", get(sales_docs::quotation_get).put(sales_docs::quotation_update).delete(sales_docs::quotation_remove))
+        .route("/so/quotations/{id}/actions/{action}", post(sales_docs::quotation_action))
+        .route("/so/contracts", get(sales_docs::scontract_list).post(sales_docs::scontract_create))
+        .route("/so/contracts/{id}", get(sales_docs::scontract_get).put(sales_docs::scontract_update).delete(sales_docs::scontract_remove))
+        .route("/so/contracts/{id}/actions/{action}", post(sales_docs::scontract_action))
+        .route("/so/price-lists", get(sales_docs::pricelist_list).post(sales_docs::pricelist_create))
+        .route("/so/price-lists/{id}", get(sales_docs::pricelist_get).put(sales_docs::pricelist_update).delete(sales_docs::pricelist_remove))
+        .route("/so/price-lists/{id}/actions/{action}", post(sales_docs::pricelist_action))
+        .route("/so/credits", get(sales_extra::credit_list).post(sales_extra::credit_create))
+        .route("/so/credits/{id}", put(sales_extra::credit_update).delete(sales_extra::credit_remove))
+        .route("/so/credits/{id}/actions/{action}", post(sales_extra::credit_action))
+        .route("/so/returns", get(sales_docs::sreturn_list).post(sales_docs::sreturn_create))
+        .route("/so/returns/{id}", get(sales_docs::sreturn_get).put(sales_docs::sreturn_update).delete(sales_docs::sreturn_remove))
+        .route("/so/returns/{id}/actions/{action}", post(sales_docs::sreturn_action))
+        .route("/so/invoices", get(sales_docs::sinvoice_list).post(sales_docs::sinvoice_create))
+        .route("/so/invoices/{id}", get(sales_docs::sinvoice_get).put(sales_docs::sinvoice_update).delete(sales_docs::sinvoice_remove))
+        .route("/so/invoices/{id}/actions/{action}", post(sales_docs::sinvoice_action))
         // ---- 采购合同 / 采购发票 / 采购退货 / 供应商评价（通用单据引擎） ----
         .route(
             "/pu/contracts",

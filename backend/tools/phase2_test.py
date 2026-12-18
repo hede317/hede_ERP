@@ -76,7 +76,7 @@ def main():
     check("buyer roles & perms", info_b["data"]["roles"] == ["buyer"] and "pu:order:list" in info_b["data"]["permissions"] and "fin:voucher:list" not in info_b["data"]["permissions"], info_b["data"])
     _, ra = call("/getRouters?lang=zh", token=admin)
     groups = [r["path"] for r in ra["data"]]
-    check("admin routers 7 top / 39 pages", len(ra["data"]) == 7 and page_count(ra["data"]) == 39, (groups, page_count(ra["data"])))
+    check("admin routers 7 top / 45 pages", len(ra["data"]) == 7 and page_count(ra["data"]) == 45, (groups, page_count(ra["data"])))
     check("admin routers have pu/prd/system-users", "/pu" in groups and "/prd" in groups and any(c["path"] == "/system/users" for r in ra["data"] for c in r.get("children", [])), groups)
     _, rb = call("/getRouters?lang=en", token=buyer)
     b_groups = [r["path"] for r in rb["data"]]
@@ -140,7 +140,7 @@ def main():
 
     print("== System: menus CRUD ==")
     _, r = call("/api/v1/system/menus?lang=en", token=admin)
-    check("menus list 146 localized (pages + buttons)", len(r["data"]) == 146 and any(m["menu_id"] == 501 and m["title"] == "Purchase Orders" for m in r["data"]) and any(m["menu_id"] == 511 and m["perms"] == "pu:order:add" for m in r["data"]), len(r["data"]))
+    check("menus list 187 localized (pages + buttons)", len(r["data"]) == 187 and any(m["menu_id"] == 501 and m["title"] == "Purchase Orders" for m in r["data"]) and any(m["menu_id"] == 511 and m["perms"] == "pu:order:add" for m in r["data"]), len(r["data"]))
     st, r = call("/api/v1/system/menus?lang=zh", "POST", {"menuName": "测试页面", "parentId": 400, "orderNum": 9, "path": "/system/test", "component": "system/test", "menuType": "C", "icon": "system", "perms": "system:test:list"}, token=admin)
     check("create menu", st == 200 and r["data"]["menu_name"] == "测试页面", r)
     test_menu = r["data"]["menu_id"] if st == 200 else 0

@@ -49,6 +49,14 @@ pub enum LineAmount {
         tax: &'static str,
         total: &'static str,
     },
+    /// 不含税金额 + 税额（不存价税合计列）
+    QtyPriceTaxPair {
+        qty: &'static str,
+        price: &'static str,
+        rate: &'static str,
+        net: &'static str,
+        tax: &'static str,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -474,6 +482,18 @@ async fn save_lines(
                 let price_cents = (number_of(price) / 10_000) as i64;
                 let amount_cents = util::line_amount_cents(qty_micro, price_cents);
                 computed.push((amount, util::cents_str(amount_cents)));
+            }
+            LineAmount::QtyPriceTaxPair { qty, price, rate, net, tax } => {
+                let qty_micro = number_of(qty);
+                if qty_micro <= 0 {
+                    return Err(util::bad(locale, "bill.line_invalid"));
+                }
+                let price_cents = (number_of(price) / 10_000) as i64;
+                let rate_micro = number_of(rate);
+                let net_cents = util::line_amount_cents(qty_micro, price_cents) as i128;
+                let tax_cents = round_div(net_cents * rate_micro, 100_000_000);
+                computed.push((net, util::cents_str(net_cents as i64)));
+                computed.push((tax, util::cents_str(tax_cents as i64)));
             }
             LineAmount::QtyPriceTax { qty, price, rate, net, tax, total } => {
                 let qty_micro = number_of(qty);

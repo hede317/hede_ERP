@@ -286,3 +286,16 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | 后端 `phase6_test.py` 95/95；前端 `e2e_phase6.py` 20/20；干净库 12 套全绿共 593 项（smoke 50、phase2 84、phase3 68、phase4 53、phase5 37、phase6 95、e2e_intl 87、e2e_phase2 42、e2e_phase3 27、e2e_phase4 18、e2e_phase5 12、e2e_phase6 20） |
 | 下一步 | Wave 1-3 销售完整版（报价/合同/价格表/信用额度/发货计划/退货/发票核销），复用通用单据引擎 |
 
+## 14. Wave 1-3 销售完整版（2026-12-18 Day 2 批次）
+
+| 项目 | 状态 |
+| --- | --- |
+| 接口 | 销售报价单 / 销售合同 / 价格表 / 销售退货 / 销售发票核销（`/api/v1/erp/so/quotations|contracts|price-lists|returns|invoices`，通用单据引擎）+ 信用额度 `/so/credits`（CRUD + `use`/`release`），共 35 个新方法（合计 233） |
+| 引擎扩展 | `LineAmount::QtyPriceTaxPair`（只存不含税金额与税额，不存价税合计）；前端 `docOptions` 增加客户下拉与详情 `client_name` 展示 |
+| 状态机 | 报价 `DRAFT→SENT→ACCEPTED/REJECTED→CANCELLED`；合同 `DRAFT→ACTIVE→COMPLETED/TERMINATED/CANCELLED`；价格表 `DRAFT→ACTIVE/CANCELLED`；信用额度 `FROZEN→USED/RELEASED`（仅 FROZEN 可改/删）；退货 `DRAFT→CONFIRMED→COMPLETED/CANCELLED`；销售发票 `DRAFT→VERIFIED/CANCELLED` |
+| 权限与菜单 | 迁移 012：6 页面菜单（212~217，销售管理下）+ 35 按钮（626~660）；管理员与财务专员全量、仓管员获销售退货；读按 `so:` 前缀，写由 `generic_write_perm` 映射按钮点 |
+| 六语言 | 迁移 012 新增 558 条词条（菜单 41、表 10、列 19、状态 23 键 × 6）；`sys_i18n_entry` 合计 3,354 条 / 559 键 × 6 零缺失；前端 `DICT8` 56 键（合计 722 键 × 6 语言） |
+| 验收 | 后端 `phase7_test.py` 71/71；前端 `e2e_phase7.py` 18/18；干净库 14 套全绿共 682 项（smoke 50、phase2 84、phase3 68、phase4 53、phase5 37、phase6 95、phase7 71、e2e_intl 87、e2e_phase2 42、e2e_phase3 27、e2e_phase4 18、e2e_phase5 12、e2e_phase6 20、e2e_phase7 18） |
+| 已知限制 | 价格表 `list_code` 与信用额度 `(so_id, status)` 的唯一冲突返回数据库原始错误（500）；信用额度未关联订单写 `so_id=0`；销售退货确认不自动回写库存（留待后续联动） |
+| 下一步 | Day 3：生产完整版（生产计划/MRP/报工/领料退料/委外/BOM）+ Wave 0 余项（部门/岗位/公告/OSS 页面） |
+

@@ -248,3 +248,15 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | 后端：`smoke_test.py` 50/50、`phase2_test.py` 84/84、`phase3_test.py` 68/68；前端：`e2e_intl.py` 87/87、`e2e_phase2.py` 42/42、`e2e_phase3.py` 27/27；截图归档 `poc/intl-shots/` |
 | 尚未完成 | 按钮权限的后端强制校验、字段级/数据级权限与租户数据隔离、登录失败限流/验证码 Redis、字典/参数/部门/岗位/公告/OSS 专用页面；业务模块深化与外围模块（见 ROADMAP Wave 1~4） |
 
+## 11. Wave 0 收尾（2026-12-18 续）：按钮权限后端强制、登录锁定、字典与参数管理
+
+| 项目 | 状态 |
+| --- | --- |
+| 按钮权限后端强制 | `rbac.rs::write_perm`：采购/出库/工单/凭证/收付款单/科目/字典/参数的写操作按 `add/edit/delete/confirm/cancel/close/receive/complete/release/start/post/unpost` 等按钮权限点校验（仅对写方法生效，读操作仍走模块/列表权限）；只读角色写操作 403 本地化 |
+| 登录失败锁定 | `auth.rs::LoginGuard`：同租户+用户名 10 分钟窗口内 5 次失败后锁定 5 分钟，返回六语言 `auth.too_many_attempts`；登录成功清零；其他账号不受影响 |
+| 字典管理 | `/api/v1/system/dicts/types`、`/dicts/data` 增删改查 + 任意登录用户 `GET /api/v1/dict/{dictType}`；重命名类型级联字典数据、有数据禁止删除；页面 `system/dicts`；种子 3 组类型 6 条数据；读 `system:dict:` 前缀、写按钮权限点 |
+| 参数管理 | `/api/v1/system/configs` 增删改查、键唯一校验；页面 `system/configs`；种子 3 条参数；读 `system:config:` 前缀、写按钮权限点 |
+| 词条与词典 | 迁移 009 新增菜单/表/列六语言词条 108 条（总计 1,722 条，287 键 × 6）；前端 `DICT5` 46 键（总计 502 键 × 6 语言） |
+| 验收 | 后端 `phase4_test.py` 53/53；前端 `e2e_phase4.py` 18/18；连同前序套件全部通过（共 429 项）；截图归档 `poc/intl-shots/`（含 zh_dicts、zh_configs、zh_dict_modal、dict_viewer_readonly 等） |
+| Wave 0 剩余 | 部门/岗位/公告/OSS 专用页面；字段级/数据级权限与租户隔离；验证码 Redis 化；CORS/Webhook SSRF/MCP 收紧；关闭调试开关与替换演示密钥。下一步 Wave 1 业务模块完整版（见 ROADMAP） |
+

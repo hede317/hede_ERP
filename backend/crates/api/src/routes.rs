@@ -16,6 +16,7 @@ use crate::{auth, erp, generic, i18n_admin, integration, legacy, openapi, rbac, 
 pub struct AppState {
     pub pool: PgPool,
     pub captcha: CaptchaStore,
+    pub login_guard: auth::LoginGuard,
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -24,6 +25,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/openapi.json", get(openapi::openapi))
         .route("/api/v1/modules", get(list_modules))
+        // ---- 字典数据查询（任意登录用户，供各业务页面下拉与状态字典使用） ----
+        .route("/api/v1/dict/{dict_type}", get(system::dict_by_type))
         // ---- 六语言国际化 ----
         .route("/api/v1/i18n/locales", get(generic::i18n_locales))
         .route("/api/v1/i18n/entries", get(generic::i18n_entries))

@@ -946,9 +946,353 @@
     });
   }
 
+  // ==================== 字典管理 ====================
+  var dictState = { selectedType: "", keyword: "", page: 1 };
+
+  async function renderDicts(container) {
+    var typesRes = await api("GET", "/api/v1/system/dicts/types?page=1&pageSize=100");
+    var types = (typesRes.data && typesRes.data.items) || [];
+    if (!dictState.selectedType && types.length) dictState.selectedType = types[0].dict_type;
+    var dataRes = await api(
+      "GET",
+      "/api/v1/system/dicts/data?dictType=" + encodeURIComponent(dictState.selectedType) +
+        "&keyword=" + encodeURIComponent(dictState.keyword) +
+        "&page=" + dictState.page + "&pageSize=50"
+    );
+    var ddata = dataRes.data || {};
+    var items = Array.isArray(ddata.items) ? ddata.items : [];
+    var total = Number(ddata.total) || 0;
+    var reload = function () { return renderDicts(container); };
+
+    var typeRows = types
+      .map(function (tItem) {
+        var active = tItem.dict_type === dictState.selectedType;
+        var actions =
+          '<button type="button" class="btn-link' + (active ? " btn-link--ok" : "") + '" data-act="select" data-type="' + esc(tItem.dict_type) + '">' + esc(t("dictData")) + "</button>";
+        if (root.can("system:dict:edit")) {
+          actions += '<button type="button" class="btn-link" data-act="edit-type" data-id="' + esc(tItem.dict_id) + '">' + esc(t("edit")) + "</button>";
+        }
+        if (root.can("system:dict:delete")) {
+          actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete-type" data-id="' + esc(tItem.dict_id) + '">' + esc(t("delete")) + "</button>";
+        }
+        return (
+          "<tr" + (active ? ' style="background:rgba(64,158,255,0.08)"' : "") + ">" +
+          "<td>" + esc(tItem.dict_name) + "</td>" +
+          '<td class="mono">' + esc(tItem.dict_type) + "</td>" +
+          '<td class="num">' + esc(tItem.data_count === null || tItem.data_count === undefined ? 0 : tItem.data_count) + "</td>" +
+          '<td class="actions-cell">' + actions + "</td></tr>"
+        );
+      })
+      .join("");
+
+    var dataRows = items
+      .map(function (d) {
+        var actions = "";
+        if (root.can("system:dict:edit")) {
+          actions += '<button type="button" class="btn-link" data-act="edit-data" data-id="' + esc(d.dict_code) + '">' + esc(t("edit")) + "</button>";
+        }
+        if (root.can("system:dict:delete")) {
+          actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete-data" data-id="' + esc(d.dict_code) + '">' + esc(t("delete")) + "</button>";
+        }
+        return (
+          "<tr>" +
+          "<td>" + esc(d.dict_label) + "</td>" +
+          '<td class="mono">' + esc(d.dict_value) + "</td>" +
+          '<td class="num">' + esc(d.dict_sort) + "</td>" +
+          '<td><span class="tag tag--muted">' + esc(d.list_class || "default") + "</span></td>" +
+          "<td>" + esc(String(d.is_default) === "Y" ? t("defaultYes") : t("defaultNo")) + "</td>" +
+          "<td>" + esc(d.remark || "—") + "</td>" +
+          '<td class="actions-cell">' + (actions || "—") + "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    container.innerHTML =
+      pageHead(
+        t("dictsTitle"),
+        t("dictsDesc"),
+        root.can("system:dict:add") ? '<button type="button" class="btn btn--primary" id="btn-new-dict-type">' + esc(t("newDictType")) + "</button>" : ""
+      ) +
+      '<div class="report-grid">' +
+      '<section class="panel"><div class="panel-head"><h2 class="panel-title">' + esc(t("dictTypes")) + '</h2><span class="panel-note">' + esc(t("totalRecords", { n: types.length })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colDictName")) + "</th><th>" + esc(t("colDictType")) + '</th><th class="num">' + esc(t("colDataCount")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (typeRows || '<tr><td colspan="4" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div></section>" +
+      '<section class="panel"><div class="panel-head"><h2 class="panel-title">' + esc(t("dictData")) + ' · <span class="mono">' + esc(dictState.selectedType || "—") + "</span></h2>" +
+      (root.can("system:dict:add") ? '<button type="button" class="btn btn--sm btn--primary" id="btn-new-dict-data">' + esc(t("newDictData")) + "</button>" : "") +
+      "</div>" +
+      '<div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="dict-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(dictState.keyword) + '">' +
+      '<button type="button" class="btn" id="dict-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="dict-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colDictLabel")) + "</th><th>" + esc(t("colDictValue")) + '</th><th class="num">' + esc(t("colDictSort")) + "</th><th>" + esc(t("colListClass")) + "</th><th>" + esc(t("colIsDefault")) + "</th><th>" + esc(t("colRemark")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (dataRows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div></section></div>";
+
+    var newTypeBtn = container.querySelector("#btn-new-dict-type");
+    if (newTypeBtn) newTypeBtn.addEventListener("click", function () { openDictTypeModal(null, reload); });
+    var newDataBtn = container.querySelector("#btn-new-dict-data");
+    if (newDataBtn) newDataBtn.addEventListener("click", function () {
+      if (!dictState.selectedType) { root.toast(t("requiredField", { field: t("colDictType") }), "error"); return; }
+      openDictDataModal(null, reload);
+    });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var act = button.getAttribute("data-act");
+        var id = button.getAttribute("data-id");
+        var typeKey = button.getAttribute("data-type");
+        try {
+          if (act === "select") {
+            dictState.selectedType = typeKey;
+            dictState.keyword = "";
+            dictState.page = 1;
+            await reload();
+          } else if (act === "edit-type") {
+            var found = types.filter(function (x) { return String(x.dict_id) === String(id); })[0];
+            openDictTypeModal(found, reload);
+          } else if (act === "delete-type") {
+            if (!(await root.confirm(t("confirmDeleteDictType"), t("delete"), true))) return;
+            await api("DELETE", "/api/v1/system/dicts/types/" + id);
+            root.toast(t("dictTypeDeleted"), "success");
+            if (String(id) === String((types.filter(function (x) { return x.dict_type === dictState.selectedType; })[0] || {}).dict_id)) dictState.selectedType = "";
+            await reload();
+          } else if (act === "edit-data") {
+            var row = items.filter(function (x) { return String(x.dict_code) === String(id); })[0];
+            openDictDataModal(row, reload);
+          } else if (act === "delete-data") {
+            if (!(await root.confirm(t("confirmDeleteDictData"), t("delete"), true))) return;
+            await api("DELETE", "/api/v1/system/dicts/data/" + id);
+            root.toast(t("dictDataDeleted"), "success");
+            await reload();
+          }
+        } catch (error) {
+          root.toast(t("opFailed", { msg: error.message }), "error");
+        }
+      });
+    });
+    var searchInput = container.querySelector("#dict-search");
+    var doSearch = function () { dictState.keyword = searchInput.value.trim(); dictState.page = 1; reload(); };
+    container.querySelector("#dict-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) { if (event.key === "Enter") doSearch(); });
+    container.querySelector("#dict-reset-btn").addEventListener("click", function () { dictState.keyword = ""; dictState.page = 1; reload(); });
+  }
+
+  function openDictTypeModal(item, onDone) {
+    var isEdit = !!item;
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("formDictName"), '<input class="input" id="dt-name" value="' + esc(isEdit ? item.dict_name : "") + '">', { required: true }) +
+      fieldHtml(t("formDictType"), '<input class="input" id="dt-type" value="' + esc(isEdit ? item.dict_type : "") + '" placeholder="erp_example_type">', { required: true, hint: isEdit ? t("formDictTypeHint") : "" }) +
+      fieldHtml(t("formRemark"), '<input class="input" id="dt-remark" value="' + esc(isEdit ? item.remark || "" : "") + '">', { full: true }) +
+      "</div>" +
+      '<p class="modal-error" id="dt-error"></p>';
+    root.openModal({
+      title: isEdit ? t("editDictType") : t("newDictType"),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "dt-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#dt-error");
+            errEl.textContent = "";
+            var payload = {
+              dictName: h.body.querySelector("#dt-name").value.trim(),
+              dictType: h.body.querySelector("#dt-type").value.trim(),
+              remark: h.body.querySelector("#dt-remark").value.trim(),
+            };
+            if (!payload.dictName || !payload.dictType) { errEl.textContent = t("requiredField", { field: t("colDictName") + " / " + t("colDictType") }); return; }
+            btn.disabled = true;
+            try {
+              var res;
+              if (isEdit) res = await api("PUT", "/api/v1/system/dicts/types/" + item.dict_id, payload);
+              else res = await api("POST", "/api/v1/system/dicts/types", payload);
+              root.toast(t("dictTypeSaved"), "success");
+              if (res && res.data && res.data.dict_type) dictState.selectedType = res.data.dict_type;
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  function openDictDataModal(item, onDone) {
+    var isEdit = !!item;
+    var listClasses = ["primary", "success", "info", "warning", "danger", "default"].map(function (v) { return { value: v, label: v }; });
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("colDictType"), '<input class="input" value="' + esc(isEdit ? item.dict_type : dictState.selectedType) + '" disabled>') +
+      fieldHtml(t("formDictLabel"), '<input class="input" id="dd-label" value="' + esc(isEdit ? item.dict_label : "") + '">', { required: true }) +
+      fieldHtml(t("formDictValue"), '<input class="input" id="dd-value" value="' + esc(isEdit ? item.dict_value : "") + '">', { required: true }) +
+      fieldHtml(t("formDictSort"), '<input class="input input--num" id="dd-sort" inputmode="numeric" value="' + esc(isEdit ? item.dict_sort : "0") + '">') +
+      fieldHtml(t("colListClass"), selectHtml("dd-class", listClasses, isEdit ? item.list_class || "default" : "default")) +
+      fieldHtml(t("colIsDefault"), selectHtml("dd-default", [{ value: "N", label: t("defaultNo") }, { value: "Y", label: t("defaultYes") }], isEdit ? item.is_default || "N" : "N")) +
+      fieldHtml(t("formRemark"), '<input class="input" id="dd-remark" value="' + esc(isEdit ? item.remark || "" : "") + '">', { full: true }) +
+      "</div>" +
+      '<p class="modal-error" id="dd-error"></p>';
+    root.openModal({
+      title: isEdit ? t("editDictData") : t("newDictData"),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "dd-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#dd-error");
+            errEl.textContent = "";
+            var label = h.body.querySelector("#dd-label").value.trim();
+            var value = h.body.querySelector("#dd-value").value.trim();
+            if (!label || !value) { errEl.textContent = t("requiredField", { field: t("colDictLabel") + " / " + t("colDictValue") }); return; }
+            var payload = {
+              dictType: isEdit ? item.dict_type : dictState.selectedType,
+              dictLabel: label,
+              dictValue: value,
+              dictSort: Number(h.body.querySelector("#dd-sort").value) || 0,
+              listClass: h.body.querySelector("#dd-class").value,
+              isDefault: h.body.querySelector("#dd-default").value,
+              remark: h.body.querySelector("#dd-remark").value.trim(),
+            };
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/system/dicts/data/" + item.dict_code, payload);
+              else await api("POST", "/api/v1/system/dicts/data", payload);
+              root.toast(t("dictDataSaved"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  // ==================== 参数管理 ====================
+  var cfgState = { page: 1, keyword: "" };
+
+  async function renderConfigs(container) {
+    var body = await api("GET", "/api/v1/system/configs?page=" + cfgState.page + "&pageSize=15&keyword=" + encodeURIComponent(cfgState.keyword));
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 15)));
+    if (items.length === 0 && total > 0 && cfgState.page > 1) { cfgState.page = 1; return renderConfigs(container); }
+    var reload = function () { return renderConfigs(container); };
+
+    var rows = items
+      .map(function (c) {
+        var actions = "";
+        if (root.can("system:config:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(c.config_id) + '">' + esc(t("edit")) + "</button>";
+        if (root.can("system:config:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(c.config_id) + '">' + esc(t("delete")) + "</button>";
+        return (
+          "<tr>" +
+          "<td>" + esc(c.config_name) + "</td>" +
+          '<td class="mono">' + esc(c.config_key) + "</td>" +
+          '<td class="mono">' + esc(c.config_value || "—") + "</td>" +
+          '<td><span class="tag ' + (String(c.config_type) === "Y" ? "tag--info" : "tag--muted") + '">' + esc(String(c.config_type) === "Y" ? t("builtinYes") : t("builtinNo")) + "</span></td>" +
+          "<td>" + esc(c.remark || "—") + "</td>" +
+          '<td class="num">' + esc(root.formatDateTime(c.create_time)) + "</td>" +
+          '<td class="actions-cell">' + (actions || "—") + "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    container.innerHTML =
+      pageHead(t("configsTitle"), t("configsDesc"), root.can("system:config:add") ? '<button type="button" class="btn btn--primary" id="btn-new-config">' + esc(t("newConfig")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="cfg-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(cfgState.keyword) + '">' +
+      '<button type="button" class="btn" id="cfg-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="cfg-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colConfigName")) + "</th><th>" + esc(t("colConfigKey")) + "</th><th>" + esc(t("colConfigValue")) + "</th><th>" + esc(t("colConfigType")) + "</th><th>" + esc(t("colRemark")) + '</th><th class="num">' + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" + pagerHtml("cfg", cfgState.page, pages, total) + "</section>";
+
+    var newBtn = container.querySelector("#btn-new-config");
+    if (newBtn) newBtn.addEventListener("click", function () { openConfigModal(null, reload); });
+    var searchInput = container.querySelector("#cfg-search");
+    var doSearch = function () { cfgState.keyword = searchInput.value.trim(); cfgState.page = 1; reload(); };
+    container.querySelector("#cfg-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) { if (event.key === "Enter") doSearch(); });
+    container.querySelector("#cfg-reset-btn").addEventListener("click", function () { cfgState.keyword = ""; cfgState.page = 1; reload(); });
+    container.querySelector("#cfg-prev").addEventListener("click", function () { if (cfgState.page > 1) { cfgState.page -= 1; reload(); } });
+    container.querySelector("#cfg-next").addEventListener("click", function () { if (cfgState.page < pages) { cfgState.page += 1; reload(); } });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var cfg = items.filter(function (x) { return String(x.config_id) === String(button.getAttribute("data-id")); })[0];
+        if (!cfg) return;
+        if (button.getAttribute("data-act") === "edit") {
+          openConfigModal(cfg, reload);
+          return;
+        }
+        if (!(await root.confirm(t("confirmDeleteConfig"), t("delete"), true))) return;
+        try {
+          await api("DELETE", "/api/v1/system/configs/" + cfg.config_id);
+          root.toast(t("configDeleted"), "success");
+          await reload();
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  function openConfigModal(item, onDone) {
+    var isEdit = !!item;
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("formConfigName"), '<input class="input" id="cfg-name" value="' + esc(isEdit ? item.config_name : "") + '">', { required: true }) +
+      fieldHtml(t("formConfigKey"), '<input class="input" id="cfg-key" value="' + esc(isEdit ? item.config_key : "") + '" placeholder="system.example.key">', { required: true }) +
+      fieldHtml(t("formConfigValue"), '<input class="input" id="cfg-value" value="' + esc(isEdit ? item.config_value || "" : "") + '">', { full: true }) +
+      fieldHtml(t("colConfigType"), selectHtml("cfg-type", [{ value: "N", label: t("builtinNo") }, { value: "Y", label: t("builtinYes") }], isEdit ? item.config_type || "N" : "N")) +
+      fieldHtml(t("formRemark"), '<input class="input" id="cfg-remark" value="' + esc(isEdit ? item.remark || "" : "") + '">') +
+      "</div>" +
+      '<p class="modal-error" id="cfg-error"></p>';
+    root.openModal({
+      title: isEdit ? t("editConfig") : t("newConfig"),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "cfg-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#cfg-error");
+            errEl.textContent = "";
+            var payload = {
+              configName: h.body.querySelector("#cfg-name").value.trim(),
+              configKey: h.body.querySelector("#cfg-key").value.trim(),
+              configValue: h.body.querySelector("#cfg-value").value.trim(),
+              configType: h.body.querySelector("#cfg-type").value,
+              remark: h.body.querySelector("#cfg-remark").value.trim(),
+            };
+            if (!payload.configName || !payload.configKey) { errEl.textContent = t("requiredField", { field: t("colConfigName") + " / " + t("colConfigKey") }); return; }
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/system/configs/" + item.config_id, payload);
+              else await api("POST", "/api/v1/system/configs", payload);
+              root.toast(t("configSaved"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
   root.registerPage("system/users", renderUsers);
   root.registerPage("system/roles", renderRoles);
   root.registerPage("system/menus", renderMenus);
   root.registerPage("system/translations", renderTranslations);
   root.registerPage("system/logs", renderLogs);
+  root.registerPage("system/dicts", renderDicts);
+  root.registerPage("system/configs", renderConfigs);
 })();

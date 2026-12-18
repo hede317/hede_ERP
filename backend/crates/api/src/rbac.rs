@@ -101,8 +101,134 @@ enum Requirement {
     Prefixes(&'static [&'static str]),
 }
 
+/// 按钮级权限：业务写操作映射到具体按钮权限点（add/edit/delete/confirm/...），
+/// admin 以通配通过；普通角色需在角色-菜单中被授予对应按钮权限。
+fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
+    let is_post = method == Method::POST;
+    let is_del = method == Method::DELETE;
+    // 字典 / 参数管理（读权限由 requirement 的 system:dict:/system:config: 前缀控制）
+    if path.starts_with("/api/v1/system/dicts") {
+        if is_post {
+            return Some(&["system:dict:add"]);
+        }
+        if is_del {
+            return Some(&["system:dict:delete"]);
+        }
+        return Some(&["system:dict:edit"]);
+    }
+    if path == "/api/v1/system/configs" || path.starts_with("/api/v1/system/configs/") {
+        if is_post {
+            return Some(&["system:config:add"]);
+        }
+        if is_del {
+            return Some(&["system:config:delete"]);
+        }
+        return Some(&["system:config:edit"]);
+    }
+    // 采购订单
+    if path.starts_with("/api/v1/erp/pu/orders") {
+        if path.ends_with("/confirm") {
+            return Some(&["pu:order:confirm"]);
+        }
+        if path.ends_with("/cancel") {
+            return Some(&["pu:order:cancel"]);
+        }
+        if path.ends_with("/close") {
+            return Some(&["pu:order:close"]);
+        }
+        if path.ends_with("/receive") {
+            return Some(&["pu:order:receive"]);
+        }
+        if path == "/api/v1/erp/pu/orders" && is_post {
+            return Some(&["pu:order:add"]);
+        }
+        if is_del {
+            return Some(&["pu:order:delete"]);
+        }
+        return Some(&["pu:order:edit"]);
+    }
+    // 销售出库
+    if path.starts_with("/api/v1/erp/wm/sales-issues") {
+        if path.ends_with("/confirm") {
+            return Some(&["erp:issue:confirm"]);
+        }
+        if path.ends_with("/complete") {
+            return Some(&["erp:issue:complete"]);
+        }
+        if path.ends_with("/cancel") {
+            return Some(&["erp:issue:cancel"]);
+        }
+        if path == "/api/v1/erp/wm/sales-issues" && is_post {
+            return Some(&["erp:issue:add"]);
+        }
+        if is_del {
+            return Some(&["erp:issue:delete"]);
+        }
+        return Some(&["erp:issue:edit"]);
+    }
+    // 生产工单
+    if path.starts_with("/api/v1/erp/prd/work-orders") {
+        if path.ends_with("/release") {
+            return Some(&["prd:wo:release"]);
+        }
+        if path.ends_with("/start") {
+            return Some(&["prd:wo:start"]);
+        }
+        if path.ends_with("/complete") {
+            return Some(&["prd:wo:complete"]);
+        }
+        if path.ends_with("/close") {
+            return Some(&["prd:wo:close"]);
+        }
+        if path.ends_with("/cancel") {
+            return Some(&["prd:wo:cancel"]);
+        }
+        if path == "/api/v1/erp/prd/work-orders" && is_post {
+            return Some(&["prd:wo:add"]);
+        }
+        if is_del {
+            return Some(&["prd:wo:delete"]);
+        }
+        return Some(&["prd:wo:edit"]);
+    }
+    // 财务：凭证 / 收付款单 / 科目
+    if path == "/api/v1/erp/fin/vouchers" && is_post {
+        return Some(&["fin:voucher:add"]);
+    }
+    if path.starts_with("/api/v1/erp/fin/vouchers/") {
+        if path.ends_with("/post") {
+            return Some(&["fin:voucher:post"]);
+        }
+        if path.ends_with("/unpost") {
+            return Some(&["fin:voucher:unpost"]);
+        }
+        if is_del {
+            return Some(&["fin:voucher:delete"]);
+        }
+        return Some(&["fin:voucher:edit"]);
+    }
+    if path == "/api/v1/erp/fin/receipts" && is_post {
+        return Some(&["fin:receipt:add"]);
+    }
+    if path == "/api/v1/erp/fin/accounts" && is_post {
+        return Some(&["fin:account:add"]);
+    }
+    if path.starts_with("/api/v1/erp/fin/accounts/") {
+        if is_del {
+            return Some(&["fin:account:delete"]);
+        }
+        return Some(&["fin:account:edit"]);
+    }
+    None
+}
+
 fn requirement(method: &Method, path: &str) -> Requirement {
-    let _ = method;
+    let is_write = method == Method::POST || method == Method::PUT || method == Method::DELETE || method == Method::PATCH;
+    if is_write {
+        if let Some(perm) = write_perm(method, path) {
+            return Requirement::Perms(perm);
+        }
+    }
     // 个人语言偏好：任意登录用户
     if path == "/api/v1/system/profile/language" {
         return Requirement::Any;
@@ -110,6 +236,13 @@ fn requirement(method: &Method, path: &str) -> Requirement {
     // 翻译工作台：拥有翻译管理权限点或 admin
     if path == "/api/v1/system/i18n" || path.starts_with("/api/v1/system/i18n/") {
         return Requirement::Perms(&["system:translation:manage"]);
+    }
+    // 字典 / 参数管理：读操作按列表权限点（system:dict: / system:config:），写操作由 write_perm 映射到按钮权限
+    if path.starts_with("/api/v1/system/dicts") || path == "/api/v1/system/configs" || path.starts_with("/api/v1/system/configs/") {
+        if path.starts_with("/api/v1/system/dicts") {
+            return Requirement::Prefixes(&["system:dict:"]);
+        }
+        return Requirement::Prefixes(&["system:config:"]);
     }
     // 其他系统管理接口：仅 admin
     if path == "/api/v1/system" || path.starts_with("/api/v1/system/") {

@@ -32,6 +32,66 @@ pub struct CaptchaEntry {
 
 pub type CaptchaStore = Arc<Mutex<HashMap<String, CaptchaEntry>>>;
 
+#[derive(Clone, Debug)]
+pub struct LoginFailState {
+    pub fails: u32,
+    pub window_start: Instant,
+    pub locked_until: Option<Instant>,
+}
+
+/// 登录失败限流（内存，单实例 POC）：10 分钟窗口内连续 5 次密码/账号错误后锁定 5 分钟。
+pub type LoginGuard = Arc<Mutex<HashMap<String, LoginFailState>>>;
+
+const LOGIN_FAIL_WINDOW_SECS: u64 = 600;
+const LOGIN_LOCK_SECS: u64 = 300;
+const LOGIN_MAX_FAILS: u32 = 5;
+
+fn guard_locked(guard: &LoginGuard, key: &str) -> bool {
+    let Ok(mut store) = guard.lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    if let Some(entry) = store.get(key) {
+        if let Some(until) = entry.locked_until {
+            if until > now {
+                return true;
+            }
+        }
+    }
+    store.retain(|_, entry| match entry.locked_until {
+        Some(until) => until > now,
+        None => now.duration_since(entry.window_start).as_secs() < LOGIN_FAIL_WINDOW_SECS,
+    });
+    false
+}
+
+fn guard_record_fail(guard: &LoginGuard, key: &str) {
+    let Ok(mut store) = guard.lock() else {
+        return;
+    };
+    let now = Instant::now();
+    let entry = store.entry(key.to_string()).or_insert(LoginFailState {
+        fails: 0,
+        window_start: now,
+        locked_until: None,
+    });
+    if now.duration_since(entry.window_start).as_secs() >= LOGIN_FAIL_WINDOW_SECS {
+        entry.fails = 0;
+        entry.window_start = now;
+        entry.locked_until = None;
+    }
+    entry.fails += 1;
+    if entry.fails >= LOGIN_MAX_FAILS {
+        entry.locked_until = Some(now + Duration::from_secs(LOGIN_LOCK_SECS));
+    }
+}
+
+fn guard_clear(guard: &LoginGuard, key: &str) {
+    if let Ok(mut store) = guard.lock() {
+        store.remove(key);
+    }
+}
+
 #[derive(Debug, Deserialize, Default)]
 pub struct LangOnly {
     pub lang: Option<String>,
@@ -216,6 +276,13 @@ async fn login(
         record_login(&state, &username, false, message).await;
         return fail_l(locale, message);
     }
+    // 登录失败限流：连续失败 5 次后临时锁定 5 分钟
+    let guard_key = format!("{tenant_id}:{username}");
+    if guard_locked(&state.login_guard, &guard_key) {
+        let m = t(locale, "auth.too_many_attempts");
+        record_login(&state, &username, false, m).await;
+        return fail_l(locale, m);
+    }
 
     let row = match sqlx::query(
         "SELECT user_id, user_name, nick_name, password, status FROM sys_user \
@@ -234,6 +301,7 @@ async fn login(
         }
     };
     let Some(row) = row else {
+        guard_record_fail(&state.login_guard, &guard_key);
         let m = t(locale, "auth.user_not_found");
         record_login(&state, &username, false, m).await;
         return fail_l(locale, m);
@@ -247,10 +315,12 @@ async fn login(
     let hash: String = row.try_get("password").unwrap_or_default();
     let password_ok = bcrypt::verify(&password, &hash).unwrap_or(false);
     if !password_ok {
+        guard_record_fail(&state.login_guard, &guard_key);
         let m = t(locale, "auth.password_wrong");
         record_login(&state, &username, false, m).await;
         return fail_l(locale, m);
     }
+    guard_clear(&state.login_guard, &guard_key);
 
     let user_id: i64 = row.try_get("user_id").unwrap_or(0);
     let user_name: String = row.try_get("user_name").unwrap_or_default();

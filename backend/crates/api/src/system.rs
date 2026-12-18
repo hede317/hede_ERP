@@ -28,6 +28,21 @@ pub fn router() -> Router<AppState> {
         .route("/profile/language", axum::routing::put(update_language))
         .route("/oper-logs", get(list_oper_logs))
         .route("/login-logs", get(list_login_logs))
+        .route("/dicts/types", get(list_dict_types).post(create_dict_type))
+        .route(
+            "/dicts/types/{dict_id}",
+            axum::routing::put(update_dict_type).delete(delete_dict_type),
+        )
+        .route("/dicts/data", get(list_dict_data).post(create_dict_data))
+        .route(
+            "/dicts/data/{dict_code}",
+            axum::routing::put(update_dict_data).delete(delete_dict_data),
+        )
+        .route("/configs", get(list_configs).post(create_config))
+        .route(
+            "/configs/{config_id}",
+            axum::routing::put(update_config).delete(delete_config),
+        )
 }
 
 async fn require_admin(state: &AppState, headers: &HeaderMap, locale: Locale) -> Result<i64, ApiError> {
@@ -986,4 +1001,582 @@ pub async fn list_login_logs(
         "page": page,
         "page_size": page_size,
     }))))
+}
+
+// ---------------------------------------------------------------------------
+// 字典管理（sys_dict_type / sys_dict_data）
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DictDataQuery {
+    pub lang: Option<String>,
+    pub page: Option<i64>,
+    #[serde(alias = "pageNum")]
+    pub page_num: Option<i64>,
+    pub page_size: Option<i64>,
+    pub keyword: Option<String>,
+    pub dict_type: Option<String>,
+}
+
+/// 任意登录用户：按字典类型读取字典数据（供各业务页面下拉与状态字典使用）。
+pub async fn dict_by_type(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(dict_type): Path<String>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT dict_code, dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, remark \
+         FROM sys_dict_data WHERE dict_type = $1 ORDER BY dict_sort, dict_code) t",
+        &[util::opt(&dict_type)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"dictType": dict_type, "items": items}))))
+}
+
+const DICT_TYPE_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
+    SELECT d.dict_id, d.dict_name, d.dict_type, d.remark, d.create_time, \
+           (SELECT COUNT(*) FROM sys_dict_data x WHERE x.dict_type = d.dict_type) AS data_count \
+    FROM sys_dict_type d WHERE d.dict_id = CAST($1 AS bigint)) t";
+
+async fn dict_type_row(conn: &mut PgConnection, locale: Locale, dict_id: i64) -> Result<Value, ApiError> {
+    util::one(conn, DICT_TYPE_SELECT, &[util::opt(dict_id)])
+        .await?
+        .ok_or_else(|| util::not_found(locale, "sys.dict_not_found"))
+}
+
+pub async fn list_dict_types(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    const FILTER: &str = "(CAST($1 AS text) IS NULL OR d.dict_name ILIKE '%' || $1 || '%' OR d.dict_type ILIKE '%' || $1 || '%')";
+    let total = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text FROM sys_dict_type d WHERE {FILTER}"),
+        &[kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".to_string())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT d.dict_id, d.dict_name, d.dict_type, d.remark, d.create_time, \
+                (SELECT COUNT(*) FROM sys_dict_data x WHERE x.dict_type = d.dict_type) AS data_count \
+         FROM sys_dict_type d WHERE {FILTER} ORDER BY d.dict_id \
+         LIMIT CAST($2 AS bigint) OFFSET CAST($3 AS bigint)) t"
+    );
+    let items = util::rows(
+        &mut conn,
+        &sql,
+        &[kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
+}
+
+pub async fn create_dict_type(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let dict_name = text_field(&body, &["dictName"]).unwrap_or_default();
+    let dict_type = text_field(&body, &["dictType"]).unwrap_or_default();
+    let remark = text_field(&body, &["remark"]).unwrap_or_default();
+    if dict_name.is_empty() || dict_type.is_empty() {
+        return Err(util::bad(locale, "sys.dict_required"));
+    }
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let dup = util::scalar(
+        conn,
+        "SELECT 1::text FROM sys_dict_type WHERE dict_type = $1",
+        &[util::opt(&dict_type)],
+    )
+    .await?;
+    if dup.is_some() {
+        return Err(util::bad(locale, "sys.dict_dup"));
+    }
+    let dict_id = util::next_id(conn, "sys_dict_type", "dict_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO sys_dict_type (dict_id, tenant_id, dict_name, dict_type, create_dept, create_by, create_time, remark) \
+         VALUES (CAST($1 AS bigint), '000000', $2, $3, 103, 1, now(), $4)",
+        &[
+            util::opt(dict_id),
+            util::opt(&dict_name),
+            util::opt(&dict_type),
+            util::opt(remark),
+        ],
+    )
+    .await?;
+    let result = dict_type_row(conn, locale, dict_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(result)))
+}
+
+pub async fn update_dict_type(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(dict_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let current = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT dict_id, dict_name, dict_type, remark FROM sys_dict_type WHERE dict_id = CAST($1 AS bigint)) t",
+        &[util::opt(dict_id)],
+    )
+    .await?
+    .ok_or_else(|| util::not_found(locale, "sys.dict_not_found"))?;
+    let old_type = current.get("dict_type").and_then(Value::as_str).unwrap_or("").to_string();
+    let dict_name = text_field(&body, &["dictName"])
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| current.get("dict_name").and_then(Value::as_str).unwrap_or("").to_string());
+    let dict_type = text_field(&body, &["dictType"])
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| old_type.clone());
+    let remark = text_field(&body, &["remark"]).unwrap_or_else(|| {
+        current.get("remark").and_then(Value::as_str).unwrap_or("").to_string()
+    });
+    if dict_type != old_type {
+        let dup = util::scalar(
+            conn,
+            "SELECT 1::text FROM sys_dict_type WHERE dict_type = $1 AND dict_id <> CAST($2 AS bigint)",
+            &[util::opt(&dict_type), util::opt(dict_id)],
+        )
+        .await?;
+        if dup.is_some() {
+            return Err(util::bad(locale, "sys.dict_dup"));
+        }
+        util::exec(
+            conn,
+            "UPDATE sys_dict_data SET dict_type = $2, update_time = now() WHERE dict_type = $1",
+            &[util::opt(&old_type), util::opt(&dict_type)],
+        )
+        .await?;
+    }
+    util::exec(
+        conn,
+        "UPDATE sys_dict_type SET dict_name = $2, dict_type = $3, remark = $4, update_time = now() WHERE dict_id = CAST($1 AS bigint)",
+        &[
+            util::opt(dict_id),
+            util::opt(&dict_name),
+            util::opt(&dict_type),
+            util::opt(remark),
+        ],
+    )
+    .await?;
+    let result = dict_type_row(conn, locale, dict_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(result)))
+}
+
+pub async fn delete_dict_type(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(dict_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let dict_type = util::scalar(
+        conn,
+        "SELECT dict_type::text FROM sys_dict_type WHERE dict_id = CAST($1 AS bigint)",
+        &[util::opt(dict_id)],
+    )
+    .await?
+    .ok_or_else(|| util::not_found(locale, "sys.dict_not_found"))?;
+    let used = util::scalar(
+        conn,
+        "SELECT COUNT(*)::text FROM sys_dict_data WHERE dict_type = $1",
+        &[util::opt(&dict_type)],
+    )
+    .await?
+    .unwrap_or_else(|| "0".to_string());
+    if used != "0" {
+        return Err(util::bad(locale, "sys.dict_in_use"));
+    }
+    util::exec(
+        conn,
+        "DELETE FROM sys_dict_type WHERE dict_id = CAST($1 AS bigint)",
+        &[util::opt(dict_id)],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({"deleted": 1}))))
+}
+
+pub async fn list_dict_data(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<DictDataQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = util::ListQuery {
+        page: query.page,
+        page_num: query.page_num,
+        page_size: query.page_size,
+        ..Default::default()
+    }
+    .paging();
+    let kw = query
+        .keyword
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let dict_type = query
+        .dict_type
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let mut conn = state.pool.acquire().await?;
+    const FILTER: &str = "(CAST($1 AS text) IS NULL OR dict_type = $1) \
+        AND (CAST($2 AS text) IS NULL OR dict_label ILIKE '%' || $2 || '%' OR dict_value ILIKE '%' || $2 || '%' OR remark ILIKE '%' || $2 || '%')";
+    let total = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text FROM sys_dict_data WHERE {FILTER}"),
+        &[dict_type.clone(), kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".to_string())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT dict_code, dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, remark \
+         FROM sys_dict_data WHERE {FILTER} ORDER BY dict_type, dict_sort, dict_code \
+         LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t"
+    );
+    let items = util::rows(
+        &mut conn,
+        &sql,
+        &[dict_type, kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
+}
+
+const DICT_DATA_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
+    SELECT dict_code, dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, remark \
+    FROM sys_dict_data WHERE dict_code = CAST($1 AS bigint)) t";
+
+async fn dict_data_row(conn: &mut PgConnection, locale: Locale, dict_code: i64) -> Result<Value, ApiError> {
+    util::one(conn, DICT_DATA_SELECT, &[util::opt(dict_code)])
+        .await?
+        .ok_or_else(|| util::not_found(locale, "sys.dict_data_not_found"))
+}
+
+async fn ensure_dict_type(conn: &mut PgConnection, locale: Locale, dict_type: &str) -> Result<(), ApiError> {
+    let found = util::scalar(
+        conn,
+        "SELECT 1::text FROM sys_dict_type WHERE dict_type = $1",
+        &[util::opt(dict_type)],
+    )
+    .await?;
+    if found.is_none() {
+        return Err(util::not_found(locale, "sys.dict_not_found"));
+    }
+    Ok(())
+}
+
+pub async fn create_dict_data(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let dict_type = text_field(&body, &["dictType"]).unwrap_or_default();
+    let dict_label = text_field(&body, &["dictLabel"]).unwrap_or_default();
+    let dict_value = text_field(&body, &["dictValue"]).unwrap_or_default();
+    if dict_type.is_empty() || dict_label.is_empty() || dict_value.is_empty() {
+        return Err(util::bad(locale, "sys.dict_data_required"));
+    }
+    let dict_sort = body.get("dictSort").and_then(util::value_as_i64).unwrap_or(0) as i32;
+    let css_class = text_field(&body, &["cssClass"]).unwrap_or_default();
+    let list_class = text_field(&body, &["listClass"]).unwrap_or_else(|| "default".to_string());
+    let is_default = if text_field(&body, &["isDefault"]).as_deref() == Some("Y") { "Y" } else { "N" };
+    let remark = text_field(&body, &["remark"]).unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    ensure_dict_type(conn, locale, &dict_type).await?;
+    let dict_code = util::next_id(conn, "sys_dict_data", "dict_code").await?;
+    util::exec(
+        conn,
+        "INSERT INTO sys_dict_data (dict_code, tenant_id, dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, create_dept, create_by, create_time, remark) \
+         VALUES (CAST($1 AS bigint), '000000', CAST($2 AS int), $3, $4, $5, $6, $7, $8, 103, 1, now(), $9)",
+        &[
+            util::opt(dict_code),
+            util::opt(dict_sort),
+            util::opt(&dict_label),
+            util::opt(&dict_value),
+            util::opt(&dict_type),
+            util::opt(css_class),
+            util::opt(list_class),
+            util::opt(is_default),
+            util::opt(remark),
+        ],
+    )
+    .await?;
+    let result = dict_data_row(conn, locale, dict_code).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(result)))
+}
+
+pub async fn update_dict_data(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(dict_code): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let current = dict_data_row(&mut conn, locale, dict_code).await?;
+    let cur = |key: &str| current.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let dict_type = text_field(&body, &["dictType"]).filter(|v| !v.is_empty()).unwrap_or_else(|| cur("dict_type"));
+    let dict_label = text_field(&body, &["dictLabel"]).filter(|v| !v.is_empty()).unwrap_or_else(|| cur("dict_label"));
+    let dict_value = text_field(&body, &["dictValue"]).filter(|v| !v.is_empty()).unwrap_or_else(|| cur("dict_value"));
+    ensure_dict_type(&mut conn, locale, &dict_type).await?;
+    let dict_sort = body
+        .get("dictSort")
+        .and_then(util::value_as_i64)
+        .map(|value| value as i32)
+        .unwrap_or_else(|| current.get("dict_sort").and_then(util::value_as_i64).unwrap_or(0) as i32);
+    let css_class = text_field(&body, &["cssClass"]).unwrap_or_else(|| cur("css_class"));
+    let list_class = text_field(&body, &["listClass"]).filter(|v| !v.is_empty()).unwrap_or_else(|| cur("list_class"));
+    let is_default = text_field(&body, &["isDefault"]).filter(|v| v == "Y" || v == "N").unwrap_or_else(|| cur("is_default"));
+    let remark = text_field(&body, &["remark"]).unwrap_or_else(|| cur("remark"));
+    util::exec(
+        &mut conn,
+        "UPDATE sys_dict_data SET dict_sort = CAST($2 AS int), dict_label = $3, dict_value = $4, dict_type = $5, css_class = $6, \
+         list_class = $7, is_default = $8, remark = $9, update_time = now() WHERE dict_code = CAST($1 AS bigint)",
+        &[
+            util::opt(dict_code),
+            util::opt(dict_sort),
+            util::opt(&dict_label),
+            util::opt(&dict_value),
+            util::opt(&dict_type),
+            util::opt(css_class),
+            util::opt(list_class),
+            util::opt(is_default),
+            util::opt(remark),
+        ],
+    )
+    .await?;
+    let result = dict_data_row(&mut conn, locale, dict_code).await?;
+    Ok(Json(ApiEnvelope::ok(result)))
+}
+
+pub async fn delete_dict_data(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(dict_code): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "DELETE FROM sys_dict_data WHERE dict_code = CAST($1 AS bigint)",
+        &[util::opt(dict_code)],
+    )
+    .await?;
+    if affected == 0 {
+        return Err(util::not_found(locale, "sys.dict_data_not_found"));
+    }
+    Ok(Json(ApiEnvelope::ok(json!({"deleted": 1}))))
+}
+
+// ---------------------------------------------------------------------------
+// 参数管理（sys_config）
+// ---------------------------------------------------------------------------
+
+const CONFIG_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
+    SELECT config_id, config_name, config_key, config_value, config_type, remark, create_time \
+    FROM sys_config WHERE config_id = CAST($1 AS bigint)) t";
+
+async fn config_row(conn: &mut PgConnection, locale: Locale, config_id: i64) -> Result<Value, ApiError> {
+    util::one(conn, CONFIG_SELECT, &[util::opt(config_id)])
+        .await?
+        .ok_or_else(|| util::not_found(locale, "sys.config_not_found"))
+}
+
+pub async fn list_configs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    const FILTER: &str = "(CAST($1 AS text) IS NULL OR config_name ILIKE '%' || $1 || '%' OR config_key ILIKE '%' || $1 || '%' OR config_value ILIKE '%' || $1 || '%')";
+    let total = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text FROM sys_config WHERE {FILTER}"),
+        &[kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".to_string())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT config_id, config_name, config_key, config_value, config_type, remark, create_time \
+         FROM sys_config WHERE {FILTER} ORDER BY config_id \
+         LIMIT CAST($2 AS bigint) OFFSET CAST($3 AS bigint)) t"
+    );
+    let items = util::rows(
+        &mut conn,
+        &sql,
+        &[kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
+}
+
+pub async fn create_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let config_name = text_field(&body, &["configName"]).unwrap_or_default();
+    let config_key = text_field(&body, &["configKey"]).unwrap_or_default();
+    let config_value = text_field(&body, &["configValue"]).unwrap_or_default();
+    if config_name.is_empty() || config_key.is_empty() {
+        return Err(util::bad(locale, "sys.config_required"));
+    }
+    let config_type = if text_field(&body, &["configType"]).as_deref() == Some("Y") { "Y" } else { "N" };
+    let remark = text_field(&body, &["remark"]).unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let dup = util::scalar(
+        conn,
+        "SELECT 1::text FROM sys_config WHERE config_key = $1",
+        &[util::opt(&config_key)],
+    )
+    .await?;
+    if dup.is_some() {
+        return Err(util::bad(locale, "sys.config_key_dup"));
+    }
+    let config_id = util::next_id(conn, "sys_config", "config_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, remark) \
+         VALUES (CAST($1 AS bigint), '000000', $2, $3, $4, $5, 103, 1, now(), $6)",
+        &[
+            util::opt(config_id),
+            util::opt(&config_name),
+            util::opt(&config_key),
+            util::opt(&config_value),
+            util::opt(config_type),
+            util::opt(remark),
+        ],
+    )
+    .await?;
+    let result = config_row(conn, locale, config_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(result)))
+}
+
+pub async fn update_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(config_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let current = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT config_id, config_name, config_key, config_value, config_type, remark FROM sys_config WHERE config_id = CAST($1 AS bigint)) t",
+        &[util::opt(config_id)],
+    )
+    .await?
+    .ok_or_else(|| util::not_found(locale, "sys.config_not_found"))?;
+    let cur = |key: &str| current.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let config_name = text_field(&body, &["configName"]).filter(|v| !v.is_empty()).unwrap_or_else(|| cur("config_name"));
+    let config_key = text_field(&body, &["configKey"]).filter(|v| !v.is_empty()).unwrap_or_else(|| cur("config_key"));
+    let config_value = text_field(&body, &["configValue"]).unwrap_or_else(|| cur("config_value"));
+    let config_type = text_field(&body, &["configType"]).filter(|v| v == "Y" || v == "N").unwrap_or_else(|| cur("config_type"));
+    let remark = text_field(&body, &["remark"]).unwrap_or_else(|| cur("remark"));
+    if config_key != cur("config_key") {
+        let dup = util::scalar(
+            conn,
+            "SELECT 1::text FROM sys_config WHERE config_key = $1 AND config_id <> CAST($2 AS bigint)",
+            &[util::opt(&config_key), util::opt(config_id)],
+        )
+        .await?;
+        if dup.is_some() {
+            return Err(util::bad(locale, "sys.config_key_dup"));
+        }
+    }
+    util::exec(
+        conn,
+        "UPDATE sys_config SET config_name = $2, config_key = $3, config_value = $4, config_type = $5, remark = $6, update_time = now() \
+         WHERE config_id = CAST($1 AS bigint)",
+        &[
+            util::opt(config_id),
+            util::opt(&config_name),
+            util::opt(&config_key),
+            util::opt(&config_value),
+            util::opt(config_type),
+            util::opt(remark),
+        ],
+    )
+    .await?;
+    let result = config_row(conn, locale, config_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(result)))
+}
+
+pub async fn delete_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(config_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "DELETE FROM sys_config WHERE config_id = CAST($1 AS bigint)",
+        &[util::opt(config_id)],
+    )
+    .await?;
+    if affected == 0 {
+        return Err(util::not_found(locale, "sys.config_not_found"));
+    }
+    Ok(Json(ApiEnvelope::ok(json!({"deleted": 1}))))
 }

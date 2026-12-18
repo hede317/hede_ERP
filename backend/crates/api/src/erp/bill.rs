@@ -309,21 +309,20 @@ async fn insert_header(
     body: &Value,
 ) -> Result<i64, ApiError> {
     let id = util::next_id(conn, spec.table, spec.pk).await?;
-    let mut cols: Vec<String> = vec![
-        spec.pk.to_string(),
-        "tenant_id".to_string(),
-        "create_by".to_string(),
-        "create_time".to_string(),
-        "del_flag".to_string(),
-    ];
-    let mut vals: Vec<String> = vec![
-        "CAST($1 AS bigint)".to_string(),
-        "'000000'".to_string(),
-        "1".to_string(),
-        "now()".to_string(),
-        "'0'".to_string(),
-    ];
+    let mut cols: Vec<String> = vec![spec.pk.to_string()];
+    let mut vals: Vec<String> = vec!["CAST($1 AS bigint)".to_string()];
     let mut params: Vec<Option<String>> = vec![util::opt(id)];
+    // 若 spec 自身包含 tenant_id 字段（如 sys_tenant），由字段提供，不再写入默认租户
+    if !spec.fields.iter().any(|field| field.col == "tenant_id") {
+        cols.push("tenant_id".to_string());
+        vals.push("'000000'".to_string());
+    }
+    cols.push("create_by".to_string());
+    vals.push("1".to_string());
+    cols.push("create_time".to_string());
+    vals.push("now()".to_string());
+    cols.push("del_flag".to_string());
+    vals.push("'0'".to_string());
     if !spec.no_col.is_empty() {
         let prefix = format!("{}{}", spec.no_letter, chrono::Utc::now().format("%Y%m%d"));
         let no = util::next_doc_no(conn, spec.table, spec.no_col, &prefix).await?;
@@ -452,7 +451,13 @@ async fn save_lines(
             };
             push_param(&mut cols, &mut vals, &mut params, "material_id", util::opt(material_id), "bigint");
             for (dst, src) in lines.material_cols {
-                let text = material.get(*src).and_then(Value::as_str).unwrap_or("").to_string();
+                let src_key = match *src {
+                    "code" => "material_code",
+                    "name" => "material_name",
+                    "spec" => "material_spec",
+                    other => other,
+                };
+                let text = material.get(src_key).and_then(Value::as_str).unwrap_or("").to_string();
                 let value = if text.is_empty() { None } else { Some(text) };
                 push_param(&mut cols, &mut vals, &mut params, dst, value, "text");
             }

@@ -19,7 +19,7 @@ API = "http://127.0.0.1:8082"
 SHOTS = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else HERE / "intl-shots")
 SHOTS.mkdir(parents=True, exist_ok=True)
 CHROME = os.environ.get("CHROME_PATH", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-TODAY = time.strftime("%Y%m%d")
+TODAY = time.strftime("%Y%m%d", time.gmtime())
 
 PASSED = 0
 FAILED = 0
@@ -170,7 +170,7 @@ def main():
         page.click("#doc-new-btn")
         page.wait_for_selector("#doc-save")
         page.select_option('.doc-field[data-col="vendor_id"]', index=1)
-        page.fill('.doc-field[data-col="eval_period"]', "UI-2026-11")
+        page.fill('.doc-field[data-col="eval_period"]', "UI-2026-11-" + str(int(time.time()) % 100000))
         page.fill('.doc-field[data-col="total_score"]', "90")
         page.fill('.doc-field[data-col="eval_level"]', "A")
         page.click("#doc-save")
@@ -303,7 +303,8 @@ def main():
         nav(page, "/wm/batch", "#doc-new-btn")
         page.click("#doc-new-btn")
         page.wait_for_selector("#doc-save")
-        page.fill('.doc-field[data-col="batch_code"]', "UI-BATCH-001")
+        batch_code = "UI-BATCH-" + str(int(time.time()) % 1000000)
+        page.fill('.doc-field[data-col="batch_code"]', batch_code)
         page.select_option('.doc-field[data-col="material_id"]', index=1)
         page.select_option('.doc-field[data-col="warehouse_id"]', index=1)
         page.fill('.doc-field[data-col="quantity"]', "10")
@@ -311,8 +312,8 @@ def main():
         page.wait_for_selector("#modal-root .modal-backdrop", state="detached", timeout=8000)
         wait_toast(page, "保存成功")
         page.wait_for_timeout(600)
-        bt_row = page.locator('.page tbody tr:has-text("UI-BATCH-001")').first.inner_text()
-        check("batch created & listed", "UI-BATCH-001" in bt_row and "10" in bt_row, bt_row[:160])
+        bt_row = page.locator('.page tbody tr:has-text("%s")' % batch_code).first.inner_text()
+        check("batch created & listed", batch_code in bt_row and "10" in bt_row, bt_row[:160])
 
         print("== 乌尔都语 RTL ==")
         nav(page, "/wm/count", "#cnt-new-btn")

@@ -19,7 +19,7 @@ API = "http://127.0.0.1:8082"
 SHOTS = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else HERE / "intl-shots")
 SHOTS.mkdir(parents=True, exist_ok=True)
 CHROME = os.environ.get("CHROME_PATH", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-TODAY = time.strftime("%Y%m%d")
+TODAY = time.strftime("%Y%m%d", time.gmtime())
 PL_CODE = "UI-PL-" + time.strftime("%H%M%S")
 SO_REF = str(int(time.time()) % 1000000)
 SO_REF2 = str(int(SO_REF) + 7919)

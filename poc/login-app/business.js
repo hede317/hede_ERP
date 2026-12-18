@@ -1935,8 +1935,9 @@
     var row = (await api("GET", spec.api + "/" + id)).data || {};
     var html = '<div class="detail-grid">';
     if (spec.statuses) {
+      var detailStatus = row[spec.statusCol || "status"];
       html +=
-        '<div class="detail-item"><span class="detail-label">' + esc(t("colStatus")) + '</span><span class="detail-value"><span class="tag ' + (spec.tag[row.status] || "tag--muted") + '">' + esc(tEnum(spec.statusPrefix, row.status)) + "</span></span></div>";
+        '<div class="detail-item"><span class="detail-label">' + esc(t("colStatus")) + '</span><span class="detail-value"><span class="tag ' + (spec.tag[detailStatus] || "tag--muted") + '">' + esc(tEnum(spec.statusPrefix, detailStatus)) + "</span></span></div>";
     }
     spec.fields.forEach(function (f) {
       var showCol = f.show || (f.kind === "vendor" ? "vendor_name" : f.kind === "client" ? "client_name" : f.kind === "warehouse" ? "warehouse_name" : f.kind === "material" ? "material_name" : f.col);
@@ -1981,7 +1982,7 @@
     headCols += "<th>" + esc(t("actions")) + "</th>";
 
     var rows = items.map(function (r) {
-      var status = String(r.status || "");
+      var status = String(r[spec.statusCol || "status"] || "");
       var editable = !spec.statuses || !spec.editable || spec.editable.indexOf(status) >= 0;
       var base = ' data-id="' + esc(r[spec.pk]) + '">';
       var actions = '<button type="button" class="btn-link" data-act="detail"' + base + esc(t("detail")) + "</button>";
@@ -3200,6 +3201,679 @@
   }
 
   root.registerPage("erp/credit/index", renderCredits);
+
+  // ==================== Day 3：生产完整版 + Wave 0 余项（引擎页） ====================
+  registerDoc({
+    route: "erp/prod_plan/index", api: "/api/v1/erp/prd/plans", perm: "prd:plan", pk: "plan_id", noCol: "plan_no",
+    titleKey: "prodplanTitle", descKey: "prodplanDesc", newKey: "newProdplan", editKey: "editProdplan",
+    statusPrefix: "prodplan", statuses: ["DRAFT", "CONFIRMED", "RELEASED", "CLOSED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", CONFIRMED: "tag--info", RELEASED: "tag--ok", CLOSED: "tag--muted", CANCELLED: "tag--muted" },
+    labels: { plan_no: "colPlanNo", plan_name: "colPlanName", plan_type: "colPlanType", plan_date: "colPlanDate", start_date: "colStartDate", end_date: "colEndDate", priority: "colPriority", planner_name: "colPlannerName", total_quantity: "colTotalQuantity", remark: "colRemark" },
+    columns: [
+      { col: "plan_no", mono: true, label: "colPlanNo" },
+      { col: "plan_name", label: "colPlanName" },
+      { col: "plan_type", label: "colPlanType" },
+      { col: "plan_date", kind: "date", label: "colPlanDate" },
+      { col: "total_quantity", kind: "qty", label: "colTotalQuantity" },
+    ],
+    fields: [
+      { col: "plan_name", kind: "text", required: true },
+      { col: "plan_type", kind: "text", def: "MONTHLY" },
+      { col: "plan_date", kind: "date", required: true, def: todayStr() },
+      { col: "start_date", kind: "date" },
+      { col: "end_date", kind: "date" },
+      { col: "priority", kind: "number", def: "1" },
+      { col: "planner_name", kind: "text" },
+      { col: "total_quantity", kind: "number" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    actions: [
+      { name: "confirm", from: ["DRAFT"], label: "docConfirm", kind: "ok" },
+      { name: "release", from: ["CONFIRMED"], label: "docRelease", kind: "ok" },
+      { name: "close", from: ["RELEASED", "CONFIRMED"], label: "docClose", kind: "warn" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/mrp/index", api: "/api/v1/erp/prd/mrps", perm: "prd:mrp", pk: "requirement_id", noCol: "requirement_no",
+    titleKey: "mrpTitle", descKey: "mrpDesc", newKey: "newMrp", editKey: "editMrp",
+    statusPrefix: "mrp", statuses: ["DRAFT", "CONFIRMED", "ISSUED", "CLOSED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", CONFIRMED: "tag--info", ISSUED: "tag--ok", CLOSED: "tag--muted", CANCELLED: "tag--muted" },
+    labels: { requirement_no: "colRequirementNo", plan_no: "colPlanNo", requirement_date: "colRequirementDate", total_material_types: "colMaterialTypes", total_required_quantity: "colTotalReqQty", line_count: "colLines", planner_name: "colPlannerName", required_quantity: "colRequiredQty", stock_quantity: "colStockQty", shortage_quantity: "colShortageQty", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", unit: "colUnit" },
+    columns: [
+      { col: "requirement_no", mono: true, label: "colRequirementNo" },
+      { col: "plan_no", label: "colPlanNo" },
+      { col: "requirement_date", kind: "date", label: "colRequirementDate" },
+      { col: "total_required_quantity", kind: "qty", label: "colTotalReqQty" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "plan_no", kind: "text" },
+      { col: "requirement_date", kind: "date", required: true, def: todayStr() },
+      { col: "planner_name", kind: "text" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "mrpLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "required_quantity", kind: "qty", required: true, def: "1" },
+        { col: "stock_quantity", kind: "qty", def: "0" },
+        { col: "shortage_quantity", kind: "qty", def: "0" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "material_spec", label: "colSpec" },
+        { col: "unit", label: "colUnit" },
+        { col: "required_quantity", kind: "qty", label: "colRequiredQty" },
+        { col: "stock_quantity", kind: "qty", label: "colStockQty" },
+        { col: "shortage_quantity", kind: "qty", label: "colShortageQty" },
+        { col: "remark", label: "colRemark" },
+      ],
+    },
+    actions: [
+      { name: "confirm", from: ["DRAFT"], label: "docConfirm", kind: "ok" },
+      { name: "issue", from: ["CONFIRMED"], label: "docIssue", kind: "ok" },
+      { name: "close", from: ["ISSUED", "CONFIRMED"], label: "docClose", kind: "warn" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/work_report/index", api: "/api/v1/erp/prd/work-reports", perm: "prd:workreport", pk: "report_id", noCol: "report_no",
+    titleKey: "workreportTitle", descKey: "workreportDesc", newKey: "newWorkreport", editKey: "editWorkreport",
+    statusPrefix: "workreport", statusCol: "report_status", statuses: ["DRAFT", "AUDITED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", AUDITED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { report_no: "colReportNo", wo_no: "colWoNo", wo_name: "colWoName", process_name: "colProcessName", worker_name: "colWorkerName", report_date: "colReportDate", reported_qty: "colReportedQty", good_qty: "colGoodQty", scrap_qty: "colScrapQty", remark: "colRemark" },
+    columns: [
+      { col: "report_no", mono: true, label: "colReportNo" },
+      { col: "wo_no", label: "colWoNo" },
+      { col: "process_name", label: "colProcessName" },
+      { col: "worker_name", label: "colWorkerName" },
+      { col: "reported_qty", kind: "qty", label: "colReportedQty" },
+      { col: "good_qty", kind: "qty", label: "colGoodQty" },
+      { col: "report_date", kind: "date", label: "colReportDate" },
+    ],
+    fields: [
+      { col: "wo_no", kind: "text" },
+      { col: "wo_name", kind: "text" },
+      { col: "process_name", kind: "text" },
+      { col: "worker_name", kind: "text" },
+      { col: "report_date", kind: "date", required: true, def: todayStr() },
+      { col: "reported_qty", kind: "number", required: true, def: "0" },
+      { col: "good_qty", kind: "number", def: "0" },
+      { col: "scrap_qty", kind: "number", def: "0" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    actions: [
+      { name: "audit", from: ["DRAFT"], label: "docAudit", kind: "ok" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/prd_issue/index", api: "/api/v1/erp/wm/prd-issues", perm: "wm:prdissue", pk: "issue_id", noCol: "issue_code",
+    titleKey: "prdissueTitle", descKey: "prdissueDesc", newKey: "newPrdissue", editKey: "editPrdissue",
+    statusPrefix: "prdissue", statuses: ["DRAFT", "CONFIRMED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", CONFIRMED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { issue_code: "colPrdIssueNo", wo_no: "colWoNo", warehouse_id: "colWarehouse", issue_date: "colIssueDate", line_count: "colLines", issuer_name: "colIssuer", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", base_uom_name: "colUnit", quantity: "colQuantity", unit_price: "colUnitPrice", amount: "colLineAmount" },
+    columns: [
+      { col: "issue_code", mono: true, label: "colPrdIssueNo" },
+      { col: "wo_no", label: "colWoNo" },
+      { col: "warehouse_name", label: "colWarehouse" },
+      { col: "issue_date", kind: "date", label: "colIssueDate" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "wo_no", kind: "text" },
+      { col: "warehouse_id", kind: "warehouse", required: true },
+      { col: "issuer_name", kind: "text" },
+      { col: "issue_date", kind: "date", required: true, def: todayStr() },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "docLines",
+      fields: [
+        { col: "material_id", kind: "material", required: true },
+        { col: "quantity", kind: "qty", required: true, def: "1" },
+        { col: "unit_price", kind: "money", def: "0" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "material_spec", label: "colSpec" },
+        { col: "base_uom_name", label: "colUnit" },
+        { col: "quantity", kind: "qty", label: "colQuantity" },
+        { col: "unit_price", kind: "money", label: "colUnitPrice" },
+        { col: "amount", kind: "money", label: "colLineAmount" },
+        { col: "remark", label: "colRemark" },
+      ],
+    },
+    actions: [
+      { name: "confirm", from: ["DRAFT"], label: "docConfirm", kind: "ok" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/subcontract/index", api: "/api/v1/erp/prd/subcontracts", perm: "prd:subcontract", pk: "subcontract_id", noCol: "subcontract_no",
+    titleKey: "subcontractTitle", descKey: "subcontractDesc", newKey: "newSubcontract", editKey: "editSubcontract",
+    statusPrefix: "subcontract", statuses: ["DRAFT", "RELEASED", "IN_PROGRESS", "COMPLETED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", RELEASED: "tag--info", IN_PROGRESS: "tag--warn", COMPLETED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { subcontract_no: "colSubcontractNo", vendor_id: "colVendor", material_id: "colMaterialName", planned_qty: "colPlannedQty", actual_qty: "colActualQty", unit_price: "colUnitPrice", plan_start_date: "colPlanStart", plan_end_date: "colPlanEnd", wo_no: "colWoNo", remark: "colRemark" },
+    columns: [
+      { col: "subcontract_no", mono: true, label: "colSubcontractNo" },
+      { col: "vendor_name", label: "colVendor" },
+      { col: "material_name", label: "colMaterialName" },
+      { col: "planned_qty", kind: "qty", label: "colPlannedQty" },
+      { col: "unit_price", kind: "money", label: "colUnitPrice" },
+      { col: "plan_start_date", kind: "date", label: "colPlanStart" },
+      { col: "plan_end_date", kind: "date", label: "colPlanEnd" },
+    ],
+    fields: [
+      { col: "vendor_id", kind: "vendor", required: true },
+      { col: "material_id", kind: "material", required: true },
+      { col: "planned_qty", kind: "number", required: true, def: "0" },
+      { col: "unit_price", kind: "number", def: "0" },
+      { col: "plan_start_date", kind: "date" },
+      { col: "plan_end_date", kind: "date" },
+      { col: "wo_no", kind: "text" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    actions: [
+      { name: "release", from: ["DRAFT"], label: "docRelease", kind: "ok" },
+      { name: "start", from: ["RELEASED"], label: "docStart", kind: "ok" },
+      { name: "complete", from: ["IN_PROGRESS"], label: "docComplete", kind: "ok" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/bom/index", api: "/api/v1/erp/prd/boms", perm: "prd:bom", pk: "bom_id",
+    titleKey: "bomTitle", descKey: "bomDesc", newKey: "newBom", editKey: "editBom",
+    labels: { bom_name: "colBomName", bom_version: "colBomVersion", bom_type: "colBomType", source_type: "colType", parent_material_id: "colParentMaterial", effective_date: "colEffectiveDate", expiry_date: "colExpiryDate", material_code: "colMaterialCode", material_name: "colMaterialName", child_material_id: "colChildMaterial", quantity_per_parent: "colQtyPerParent", loss_rate: "colLossRate", line_count: "colLines", remark: "colRemark" },
+    columns: [
+      { col: "bom_name", label: "colBomName" },
+      { col: "material_code", label: "colMaterialCode" },
+      { col: "material_name", label: "colMaterialName" },
+      { col: "bom_version", label: "colBomVersion" },
+      { col: "bom_type", label: "colBomType" },
+      { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    fields: [
+      { col: "bom_name", kind: "text", required: true },
+      { col: "parent_material_id", kind: "material", required: true, show: "material_name" },
+      { col: "bom_version", kind: "text", def: "V1.0", required: true },
+      { col: "bom_type", kind: "text", def: "PRODUCTION", required: true },
+      { col: "source_type", kind: "text", def: "SELF", required: true, label: "colType" },
+      { col: "effective_date", kind: "date" },
+      { col: "expiry_date", kind: "date" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    lines: {
+      labelKey: "bomLines",
+      fields: [
+        { col: "child_material_id", kind: "material", required: true },
+        { col: "quantity_per_parent", kind: "qty", required: true, def: "1" },
+        { col: "loss_rate", kind: "rate", def: "0" },
+        { col: "source_type", kind: "text", def: "SELF", required: true, label: "colType" },
+        { col: "remark", kind: "text" },
+      ],
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "quantity_per_parent", kind: "qty", label: "colQtyPerParent" },
+        { col: "loss_rate", kind: "rate", label: "colLossRate" },
+        { col: "remark", label: "colRemark" },
+      ],
+    },
+  });
+
+  registerDoc({
+    route: "erp/dept/index", api: "/api/v1/system/depts", perm: "system:dept", pk: "dept_id",
+    titleKey: "deptTitle", descKey: "deptDesc", newKey: "newDept", editKey: "editDept",
+    labels: { dept_name: "colDeptName", parent_id: "colParentId", dept_category: "colDeptCategory", order_num: "colOrderNum", phone: "colPhone", email: "colEmail", dept_code: "colDeptCode", dept_type: "colDeptType", status: "colStatus" },
+    columns: [
+      { col: "dept_name", label: "colDeptName" },
+      { col: "parent_id", kind: "qty", label: "colParentId" },
+      { col: "dept_code", mono: true, label: "colDeptCode" },
+      { col: "dept_category", label: "colDeptCategory" },
+      { col: "order_num", kind: "qty", label: "colOrderNum" },
+      { col: "phone", label: "colPhone" },
+    ],
+    fields: [
+      { col: "dept_name", kind: "text", required: true },
+      { col: "parent_id", kind: "number", def: "0" },
+      { col: "dept_category", kind: "text" },
+      { col: "order_num", kind: "number", def: "0" },
+      { col: "phone", kind: "text" },
+      { col: "email", kind: "text" },
+      { col: "dept_code", kind: "text" },
+      { col: "dept_type", kind: "text" },
+      { col: "status", kind: "text", def: "0" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/tenant/index", api: "/api/v1/system/tenants", perm: "system:tenant", pk: "id",
+    titleKey: "tenantTitle", descKey: "tenantDesc", newKey: "newTenant", editKey: "editTenant",
+    labels: { tenant_id: "colTenantId", company_name: "colCompanyName", contact_user_name: "colContactUser", contact_phone: "colContactPhone", license_number: "colLicenseNumber", address: "colAddress", domain: "colDomain", expire_time: "colExpireTime", intro: "colIntro", status: "colStatus" },
+    columns: [
+      { col: "tenant_id", mono: true, label: "colTenantId" },
+      { col: "company_name", label: "colCompanyName" },
+      { col: "contact_user_name", label: "colContactUser" },
+      { col: "contact_phone", label: "colContactPhone" },
+      { col: "expire_time", kind: "date", label: "colExpireTime" },
+    ],
+    fields: [
+      { col: "tenant_id", kind: "text", required: true },
+      { col: "company_name", kind: "text", required: true },
+      { col: "contact_user_name", kind: "text" },
+      { col: "contact_phone", kind: "text" },
+      { col: "license_number", kind: "text" },
+      { col: "address", kind: "text" },
+      { col: "domain", kind: "text" },
+      { col: "expire_time", kind: "date" },
+      { col: "intro", kind: "text", full: true },
+      { col: "status", kind: "text", def: "0" },
+      { col: "remark", kind: "text", full: true },
+    ],
+  });
+
+  // ==================== 生产退料（专用页：单行快捷新建 + 确认入库） ====================
+  var prtState = { page: 1, keyword: "", status: "" };
+
+  async function renderPrdReturns(container) {
+    var query = "?page=" + prtState.page + "&pageSize=10&keyword=" + encodeURIComponent(prtState.keyword) + "&status=" + encodeURIComponent(prtState.status);
+    var body = await api("GET", "/api/v1/erp/wm/prd-returns" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && prtState.page > 1) { prtState.page = 1; return renderPrdReturns(container); }
+    var reload = function () { return renderPrdReturns(container); };
+
+    var rows = items.map(function (r) {
+      var status = String(r.status || "");
+      var draft = status === "DRAFT";
+      var base = ' data-id="' + esc(r.return_id) + '">';
+      var actions = '<button type="button" class="btn-link" data-act="detail"' + base + esc(t("detail")) + "</button>";
+      if (draft && can("wm:prdreturn:confirm")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="confirm"' + base + esc(t("docConfirm")) + "</button>";
+      if (draft && can("wm:prdreturn:cancel")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="cancel"' + base + esc(t("docCancel")) + "</button>";
+      if (draft && can("wm:prdreturn:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.return_no) + "</td>" +
+        "<td>" + esc(r.warehouse_name || "—") + "</td>" +
+        "<td>" + esc(r.source_doc || "—") + "</td>" +
+        '<td class="num">' + esc(root.formatDate(r.return_date)) + "</td>" +
+        '<td class="num">' + esc(r.line_count === null || r.line_count === undefined ? 0 : r.line_count) + "</td>" +
+        '<td><span class="tag ' + (draft ? "tag--muted" : status === "CONFIRMED" ? "tag--ok" : "tag--muted") + '">' + esc(tEnum("prdreturn", status)) + "</span></td>" +
+        '<td class="actions-cell">' + actions + "</td></tr>"
+      );
+    }).join("");
+
+    var statusOptions = [{ value: "", label: t("allStatus") }].concat(["DRAFT", "CONFIRMED", "CANCELLED"].map(function (v) { return { value: v, label: tEnum("prdreturn", v) }; }));
+    container.innerHTML =
+      pageHead(t("prdreturnTitle"), t("prdreturnDesc"), can("wm:prdreturn:add") ? '<button type="button" class="btn btn--primary" id="prt-new-btn">' + esc(t("newPrdreturn")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="prt-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(prtState.keyword) + '">' +
+      selectHtml("prt-status", statusOptions, prtState.status) +
+      '<button type="button" class="btn" id="prt-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="prt-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colPrdReturnNo")) + "</th><th>" + esc(t("colWarehouse")) + "</th><th>" + esc(t("colSourceDoc")) + '</th><th class="num">' + esc(t("colReturnDate")) + '</th><th class="num">' + esc(t("colLines")) + "</th><th>" + esc(t("colStatus")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" + pagerHtml("prt", prtState.page, pages, total) + "</section>";
+
+    container.querySelector("#prt-status").addEventListener("change", function (event) { prtState.status = event.target.value; prtState.page = 1; reload(); });
+    var searchInput = container.querySelector("#prt-search");
+    var doSearch = function () { prtState.keyword = searchInput.value.trim(); prtState.page = 1; reload(); };
+    container.querySelector("#prt-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (event) { if (event.key === "Enter") doSearch(); });
+    container.querySelector("#prt-reset-btn").addEventListener("click", function () { prtState.keyword = ""; prtState.status = ""; prtState.page = 1; reload(); });
+    container.querySelector("#prt-prev").addEventListener("click", function () { if (prtState.page > 1) { prtState.page -= 1; reload(); } });
+    container.querySelector("#prt-next").addEventListener("click", function () { if (prtState.page < pages) { prtState.page += 1; reload(); } });
+    var newBtn = container.querySelector("#prt-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { openPrdReturnEditor(reload); });
+
+    var byId = {};
+    items.forEach(function (r) { byId[String(r.return_id)] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var act = button.getAttribute("data-act");
+        try {
+          if (act === "detail") { await openDocDetail(Object.assign({}, PRD_RETURN_DETAIL, { noCol: "return_no" }), id); return; }
+          if (act === "confirm") {
+            if (!(await root.confirm(t("docActionConfirm", { action: t("docConfirm") }), t("docConfirm")))) return;
+            await api("POST", "/api/v1/erp/wm/prd-returns/" + id + "/actions/confirm");
+            root.toast(t("docActionDone"), "success");
+            await reload();
+            return;
+          }
+          if (act === "cancel") {
+            if (!(await root.confirm(t("docActionConfirm", { action: t("docCancel") }), t("docCancel"), true))) return;
+            await api("POST", "/api/v1/erp/wm/prd-returns/" + id + "/actions/cancel");
+            root.toast(t("docActionDone"), "success");
+            await reload();
+            return;
+          }
+          if (act === "delete") {
+            if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", "/api/v1/erp/wm/prd-returns/" + id);
+            root.toast(t("deletedOk"), "success");
+            await reload();
+          }
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  var PRD_RETURN_DETAIL = {
+    api: "/api/v1/erp/wm/prd-returns", pk: "return_id", titleKey: "prdreturnTitle",
+    fields: [
+      { col: "warehouse_name", kind: "text", label: "colWarehouse", show: "warehouse_name" },
+      { col: "return_type", kind: "text", label: "colReturnType", show: "return_type" },
+      { col: "source_doc", kind: "text", label: "colSourceDoc", show: "source_doc" },
+      { col: "return_date", kind: "date", label: "colReturnDate", show: "return_date" },
+      { col: "status", kind: "text", label: "colStatus", show: "status" },
+      { col: "remark", kind: "text", label: "colRemark", show: "remark" },
+    ],
+    lines: {
+      labelKey: "sreturnLines",
+      cols: [
+        { col: "material_code", label: "colMaterialCode" },
+        { col: "material_name", label: "colMaterialName" },
+        { col: "material_spec", label: "colSpec" },
+        { col: "base_uom_name", label: "colUnit" },
+        { col: "quantity", kind: "qty", label: "colQuantity" },
+        { col: "remark", label: "colRemark" },
+      ],
+    },
+  };
+
+  async function openPrdReturnEditor(onDone) {
+    var options = await fetchOptions(true);
+    var bodyHtml =
+      '<div class="form-grid">' +
+      fieldHtml(t("colWarehouse"), selectHtml("prt-wh", docOptions(options, "warehouse"), ""), { required: true }) +
+      fieldHtml(t("colSourceDoc"), '<input class="input" id="prt-source" placeholder="WO...">') +
+      fieldHtml(t("colReturnDate"), '<input class="input" type="date" id="prt-date" value="' + todayStr() + '">', { required: true }) +
+      fieldHtml(t("colMaterialName"), selectHtml("prt-material", docOptions(options, "material"), ""), { required: true }) +
+      fieldHtml(t("colQuantity"), '<input class="input input--num" id="prt-qty" inputmode="decimal" value="1">', { required: true }) +
+      fieldHtml(t("colRemark"), '<input class="input" id="prt-remark">', { full: true }) +
+      "</div>" +
+      '<p class="modal-error" id="prt-error"></p>';
+    root.openModal({
+      title: t("newPrdreturn"),
+      body: bodyHtml,
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "prt-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#prt-error");
+            errEl.textContent = "";
+            var wh = h.body.querySelector("#prt-wh").value;
+            var material = h.body.querySelector("#prt-material").value;
+            var qty = h.body.querySelector("#prt-qty").value.trim();
+            if (!wh || !material || !qty || !isNumber(qty) || Number(qty) <= 0) { errEl.textContent = t("billRequired"); return; }
+            btn.disabled = true;
+            try {
+              await api("POST", "/api/v1/erp/wm/prd-returns", {
+                warehouseId: wh,
+                sourceDoc: h.body.querySelector("#prt-source").value.trim(),
+                returnDate: h.body.querySelector("#prt-date").value,
+                remark: h.body.querySelector("#prt-remark").value.trim(),
+                lines: [{ materialId: material, quantity: qty }],
+              });
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  // ==================== 岗位 / 通知公告 / 文件存储（小型专用页） ====================
+  function miniListHandler(container, reload, items, apiBase, editor, deleteLabel) {
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var act = button.getAttribute("data-act");
+        var row = items.filter(function (x) { return String(x[editor.pk]) === String(id); })[0];
+        try {
+          if (act === "edit") { await editor.open(row, reload); return; }
+          if (act === "delete") {
+            if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", apiBase + "/" + id);
+            root.toast(t("deletedOk"), "success");
+            await reload();
+          }
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  async function renderPosts(container) {
+    var body = await api("GET", "/api/v1/system/posts?page=1&pageSize=100&keyword=" + encodeURIComponent(postState.keyword));
+    var items = (body.data && body.data.items) || [];
+    var total = Number((body.data || {}).total) || 0;
+    var reload = function () { return renderPosts(container); };
+    var rows = items.map(function (r) {
+      var base = ' data-id="' + esc(r.post_id) + '">';
+      var actions = "";
+      if (can("system:post:edit")) actions += '<button type="button" class="btn-link" data-act="edit"' + base + esc(t("edit")) + "</button>";
+      if (can("system:post:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
+      return "<tr><td class=\"mono\">" + esc(r.post_code) + "</td><td>" + esc(r.post_name) + '</td><td class="num">' + esc(r.post_sort) + "</td><td>" + esc(r.remark || "—") + '</td><td class="actions-cell">' + (actions || "—") + "</td></tr>";
+    }).join("");
+    container.innerHTML =
+      pageHead(t("postTitle"), t("postDesc"), can("system:post:add") ? '<button type="button" class="btn btn--primary" id="post-new-btn">' + esc(t("newPost")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group"><input class="input input--search" id="post-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(postState.keyword) + '"><button type="button" class="btn" id="post-search-btn">' + esc(t("search")) + "</button></div><span class=\"panel-note\">" + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colPostCode")) + "</th><th>" + esc(t("colPostName")) + '</th><th class="num">' + esc(t("colPostSort")) + "</th><th>" + esc(t("colRemark")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="5" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+    var newBtn = container.querySelector("#post-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { postEditor.open(null, reload); });
+    var input = container.querySelector("#post-search");
+    var go = function () { postState.keyword = input.value.trim(); reload(); };
+    container.querySelector("#post-search-btn").addEventListener("click", go);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
+    miniListHandler(container, reload, items, "/api/v1/system/posts", postEditor);
+  }
+
+  var postEditor = {
+    pk: "post_id",
+    open: function (row, onDone) {
+      var isEdit = !!row;
+      root.openModal({
+        title: isEdit ? t("editPost") : t("newPost"),
+        body:
+          '<div class="form-grid">' +
+          fieldHtml(t("colPostCode"), '<input class="input" id="post-code" value="' + esc(isEdit ? row.post_code : "") + '">', { required: true }) +
+          fieldHtml(t("colPostName"), '<input class="input" id="post-name" value="' + esc(isEdit ? row.post_name : "") + '">', { required: true }) +
+          fieldHtml(t("colPostSort"), '<input class="input input--num" id="post-sort" inputmode="numeric" value="' + esc(isEdit ? row.post_sort : "0") + '">') +
+          fieldHtml(t("colRemark"), '<input class="input" id="post-remark" value="' + esc(isEdit ? row.remark || "" : "") + '">', { full: true }) +
+          '</div><p class="modal-error" id="post-error"></p>',
+        footer: [
+          { label: t("cancel"), onClick: function (h) { h.close(); } },
+          {
+            label: t("save"), kind: "primary", id: "post-save",
+            onClick: async function (h, btn) {
+              var errEl = h.body.querySelector("#post-error");
+              errEl.textContent = "";
+              var payload = {
+                postCode: h.body.querySelector("#post-code").value.trim(),
+                postName: h.body.querySelector("#post-name").value.trim(),
+                postSort: h.body.querySelector("#post-sort").value.trim() || "0",
+                remark: h.body.querySelector("#post-remark").value.trim(),
+              };
+              if (!payload.postCode || !payload.postName) { errEl.textContent = t("billRequired"); return; }
+              btn.disabled = true;
+              try {
+                if (isEdit) await api("PUT", "/api/v1/system/posts/" + row.post_id, payload);
+                else await api("POST", "/api/v1/system/posts", payload);
+                root.toast(t("savedOk"), "success");
+                h.close();
+                await onDone();
+              } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+            },
+          },
+        ],
+      });
+    },
+  };
+  var postState = { keyword: "" };
+
+  async function renderNotices(container) {
+    var body = await api("GET", "/api/v1/system/notices?page=1&pageSize=50&keyword=" + encodeURIComponent(noticeState.keyword));
+    var items = (body.data && body.data.items) || [];
+    var total = Number((body.data || {}).total) || 0;
+    var reload = function () { return renderNotices(container); };
+    var rows = items.map(function (r) {
+      var base = ' data-id="' + esc(r.notice_id) + '">';
+      var actions = "";
+      if (can("system:notice:edit")) actions += '<button type="button" class="btn-link" data-act="edit"' + base + esc(t("edit")) + "</button>";
+      if (can("system:notice:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
+      return "<tr><td>" + esc(r.notice_title) + "</td><td>" + esc(r.notice_type || "—") + "</td><td>" + esc(String(r.notice_content || "").slice(0, 40)) + (String(r.notice_content || "").length > 40 ? "…" : "") + '</td><td class="num">' + esc(root.formatDateTime(r.create_time)) + '</td><td class="actions-cell">' + (actions || "—") + "</td></tr>";
+    }).join("");
+    container.innerHTML =
+      pageHead(t("noticeTitle"), t("noticeDesc"), can("system:notice:add") ? '<button type="button" class="btn btn--primary" id="notice-new-btn">' + esc(t("newNotice")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group"><input class="input input--search" id="notice-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(noticeState.keyword) + '"><button type="button" class="btn" id="notice-search-btn">' + esc(t("search")) + "</button></div><span class=\"panel-note\">" + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colNoticeTitle")) + "</th><th>" + esc(t("colNoticeType")) + "</th><th>" + esc(t("colNoticeContent")) + '</th><th class="num">' + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="5" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+    var newBtn = container.querySelector("#notice-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { noticeEditor.open(null, reload); });
+    var input = container.querySelector("#notice-search");
+    var go = function () { noticeState.keyword = input.value.trim(); reload(); };
+    container.querySelector("#notice-search-btn").addEventListener("click", go);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
+    miniListHandler(container, reload, items, "/api/v1/system/notices", noticeEditor);
+  }
+
+  var noticeEditor = {
+    pk: "notice_id",
+    open: function (row, onDone) {
+      var isEdit = !!row;
+      root.openModal({
+        title: isEdit ? t("editNotice") : t("newNotice"),
+        size: "lg",
+        body:
+          '<div class="form-grid">' +
+          fieldHtml(t("colNoticeTitle"), '<input class="input" id="nt-title" value="' + esc(isEdit ? row.notice_title : "") + '">', { required: true }) +
+          fieldHtml(t("colNoticeType"), selectHtml("nt-type", [{ value: "1", label: "1" }, { value: "2", label: "2" }], isEdit ? row.notice_type || "1" : "1")) +
+          fieldHtml(t("colNoticeContent"), '<textarea class="input" id="nt-content" rows="4">' + esc(isEdit ? row.notice_content || "" : "") + "</textarea>", { full: true }) +
+          fieldHtml(t("colRemark"), '<input class="input" id="nt-remark" value="' + esc(isEdit ? row.remark || "" : "") + '">', { full: true }) +
+          '</div><p class="modal-error" id="nt-error"></p>',
+        footer: [
+          { label: t("cancel"), onClick: function (h) { h.close(); } },
+          {
+            label: t("save"), kind: "primary", id: "nt-save",
+            onClick: async function (h, btn) {
+              var errEl = h.body.querySelector("#nt-error");
+              errEl.textContent = "";
+              var payload = {
+                noticeTitle: h.body.querySelector("#nt-title").value.trim(),
+                noticeType: h.body.querySelector("#nt-type").value,
+                noticeContent: h.body.querySelector("#nt-content").value,
+                remark: h.body.querySelector("#nt-remark").value.trim(),
+              };
+              if (!payload.noticeTitle) { errEl.textContent = t("billRequired"); return; }
+              btn.disabled = true;
+              try {
+                if (isEdit) await api("PUT", "/api/v1/system/notices/" + row.notice_id, payload);
+                else await api("POST", "/api/v1/system/notices", payload);
+                root.toast(t("savedOk"), "success");
+                h.close();
+                await onDone();
+              } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+            },
+          },
+        ],
+      });
+    },
+  };
+  var noticeState = { keyword: "" };
+
+  async function renderOss(container) {
+    var body = await api("GET", "/api/v1/system/oss-files?page=1&pageSize=50&keyword=" + encodeURIComponent(ossState.keyword));
+    var items = (body.data && body.data.items) || [];
+    var total = Number((body.data || {}).total) || 0;
+    var reload = function () { return renderOss(container); };
+    var rows = items.map(function (r) {
+      var actions = "";
+      if (can("system:oss:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(r.oss_id) + '">' + esc(t("delete")) + "</button>";
+      return "<tr><td>" + esc(r.file_name) + "</td><td>" + esc(r.original_name) + "</td><td>" + esc(r.service || "—") + '</td><td class="mono">' + esc(r.url || "—") + '</td><td class="num">' + esc(root.formatDateTime(r.create_time)) + '</td><td class="actions-cell">' + (actions || "—") + "</td></tr>";
+    }).join("");
+    container.innerHTML =
+      pageHead(t("ossTitle"), t("ossDesc"), can("system:oss:add") ? '<button type="button" class="btn btn--primary" id="oss-new-btn">' + esc(t("newOss")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group"><input class="input input--search" id="oss-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(ossState.keyword) + '"><button type="button" class="btn" id="oss-search-btn">' + esc(t("search")) + "</button></div><span class=\"panel-note\">" + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colFileName")) + "</th><th>" + esc(t("colOriginalName")) + "</th><th>" + esc(t("colService")) + "</th><th>" + esc(t("colUrl")) + '</th><th class="num">' + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="6" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+    var newBtn = container.querySelector("#oss-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { ossEditor.open(reload); });
+    var input = container.querySelector("#oss-search");
+    var go = function () { ossState.keyword = input.value.trim(); reload(); };
+    container.querySelector("#oss-search-btn").addEventListener("click", go);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
+    miniListHandler(container, reload, items, "/api/v1/system/oss-files", { pk: "oss_id", open: function () {} });
+  }
+
+  var ossEditor = {
+    pk: "oss_id",
+    open: function (onDone) {
+      root.openModal({
+        title: t("newOss"),
+        body:
+          '<div class="form-grid">' +
+          fieldHtml(t("colFileName"), '<input class="input" id="oss-fname" placeholder="2026/12/a.png">', { required: true }) +
+          fieldHtml(t("colOriginalName"), '<input class="input" id="oss-orig" placeholder="a.png">', { required: true }) +
+          fieldHtml(t("colFileSuffix"), '<input class="input" id="oss-suffix" placeholder="png">') +
+          fieldHtml(t("colUrl"), '<input class="input" id="oss-url" placeholder="/profile/oss/a.png">') +
+          fieldHtml(t("colService"), '<input class="input" id="oss-service" value="local">') +
+          '</div><p class="modal-error" id="oss-error"></p>',
+        footer: [
+          { label: t("cancel"), onClick: function (h) { h.close(); } },
+          {
+            label: t("save"), kind: "primary", id: "oss-save",
+            onClick: async function (h, btn) {
+              var errEl = h.body.querySelector("#oss-error");
+              errEl.textContent = "";
+              var payload = {
+                fileName: h.body.querySelector("#oss-fname").value.trim(),
+                originalName: h.body.querySelector("#oss-orig").value.trim(),
+                fileSuffix: h.body.querySelector("#oss-suffix").value.trim(),
+                url: h.body.querySelector("#oss-url").value.trim(),
+                service: h.body.querySelector("#oss-service").value.trim() || "local",
+              };
+              if (!payload.fileName || !payload.originalName) { errEl.textContent = t("billRequired"); return; }
+              btn.disabled = true;
+              try {
+                await api("POST", "/api/v1/system/oss-files", payload);
+                root.toast(t("savedOk"), "success");
+                h.close();
+                await onDone();
+              } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+            },
+          },
+        ],
+      });
+    },
+  };
+  var ossState = { keyword: "" };
+
+  root.registerPage("erp/prd_return/index", renderPrdReturns);
+  root.registerPage("erp/post/index", renderPosts);
+  root.registerPage("erp/notice/index", renderNotices);
+  root.registerPage("erp/oss/index", renderOss);
 
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);

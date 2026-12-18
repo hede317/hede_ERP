@@ -3,6 +3,10 @@ pub mod finance;
 pub mod material;
 pub mod options;
 pub mod production;
+pub mod production_docs;
+pub mod production_extra;
+pub mod system_docs;
+pub mod system_extra;
 pub mod purchase;
 pub mod purchase_docs;
 pub mod requisition;
@@ -81,6 +85,27 @@ pub fn router() -> Router<AppState> {
         )
         // ---- 业务单据公共下拉选项 ----
         .route("/common/options", get(options::list))
+        // ---- 生产完整版：计划 / 物料需求 / 报工 / 领料 / 退料 / 委外 / BOM ----
+        .route("/prd/plans", get(production_docs::prodplan_list).post(production_docs::prodplan_create))
+        .route("/prd/plans/{id}", get(production_docs::prodplan_get).put(production_docs::prodplan_update).delete(production_docs::prodplan_remove))
+        .route("/prd/plans/{id}/actions/{action}", post(production_docs::prodplan_action))
+        .route("/prd/mrps", get(production_docs::mrp_list).post(production_docs::mrp_create))
+        .route("/prd/mrps/{id}", get(production_docs::mrp_get).put(production_docs::mrp_update).delete(production_docs::mrp_remove))
+        .route("/prd/mrps/{id}/actions/{action}", post(production_docs::mrp_action))
+        .route("/prd/work-reports", get(production_docs::workreport_list).post(production_docs::workreport_create))
+        .route("/prd/work-reports/{id}", get(production_docs::workreport_get).put(production_docs::workreport_update).delete(production_docs::workreport_remove))
+        .route("/prd/work-reports/{id}/actions/{action}", post(production_docs::workreport_action))
+        .route("/prd/subcontracts", get(production_docs::subcontract_list).post(production_docs::subcontract_create))
+        .route("/prd/subcontracts/{id}", get(production_docs::subcontract_get).put(production_docs::subcontract_update).delete(production_docs::subcontract_remove))
+        .route("/prd/subcontracts/{id}/actions/{action}", post(production_docs::subcontract_action))
+        .route("/prd/boms", get(production_docs::bom_list).post(production_docs::bom_create))
+        .route("/prd/boms/{id}", get(production_docs::bom_get).put(production_docs::bom_update).delete(production_docs::bom_remove))
+        .route("/wm/prd-issues", get(production_docs::prdissue_list).post(production_docs::prdissue_create))
+        .route("/wm/prd-issues/{id}", get(production_docs::prdissue_get).put(production_docs::prdissue_update).delete(production_docs::prdissue_remove))
+        .route("/wm/prd-issues/{id}/actions/{action}", post(production_docs::prdissue_action))
+        .route("/wm/prd-returns", get(production_extra::prdreturn_list).post(production_extra::prdreturn_create))
+        .route("/wm/prd-returns/{id}", get(production_extra::prdreturn_get).delete(production_extra::prdreturn_remove))
+        .route("/wm/prd-returns/{id}/actions/{action}", post(production_extra::prdreturn_action))
         // ---- 销售完整版：报价单 / 销售合同 / 价格表 / 信用额度 / 销售退货 / 销售发票核销 ----
         .route("/so/quotations", get(sales_docs::quotation_list).post(sales_docs::quotation_create))
         .route("/so/quotations/{id}", get(sales_docs::quotation_get).put(sales_docs::quotation_update).delete(sales_docs::quotation_remove))

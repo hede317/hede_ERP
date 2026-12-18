@@ -38,6 +38,30 @@ pub fn router() -> Router<AppState> {
             "/dicts/data/{dict_code}",
             axum::routing::put(update_dict_data).delete(delete_dict_data),
         )
+        .route("/depts", get(crate::erp::system_docs::dept_list).post(crate::erp::system_docs::dept_create))
+        .route(
+            "/depts/{id}",
+            get(crate::erp::system_docs::dept_get).put(crate::erp::system_docs::dept_update).delete(crate::erp::system_docs::dept_remove),
+        )
+        .route("/tenants", get(crate::erp::system_docs::tenant_list).post(crate::erp::system_docs::tenant_create))
+        .route(
+            "/tenants/{id}",
+            get(crate::erp::system_docs::tenant_get).put(crate::erp::system_docs::tenant_update).delete(crate::erp::system_docs::tenant_remove),
+        )
+        .route("/posts", get(crate::erp::system_extra::post_list).post(crate::erp::system_extra::post_create))
+        .route(
+            "/posts/{post_id}",
+            axum::routing::put(crate::erp::system_extra::post_update).delete(crate::erp::system_extra::post_remove),
+        )
+        .route("/notices", get(crate::erp::system_extra::notice_list).post(crate::erp::system_extra::notice_create))
+        .route(
+            "/notices/{notice_id}",
+            get(crate::erp::system_extra::notice_get)
+                .put(crate::erp::system_extra::notice_update)
+                .delete(crate::erp::system_extra::notice_remove),
+        )
+        .route("/oss-files", get(crate::erp::system_extra::oss_list).post(crate::erp::system_extra::oss_create))
+        .route("/oss-files/{oss_id}", axum::routing::delete(crate::erp::system_extra::oss_remove))
         .route("/configs", get(list_configs).post(create_config))
         .route(
             "/configs/{config_id}",

@@ -13,6 +13,7 @@ pub mod purchase;
 pub mod purchase_docs;
 pub mod requisition;
 pub mod sales_docs;
+pub mod schedule_mes;
 pub mod sales_extra;
 pub mod sales_order;
 pub mod util;
@@ -87,6 +88,13 @@ pub fn router() -> Router<AppState> {
         )
         // ---- 业务单据公共下拉选项 ----
         .route("/common/options", get(options::list))
+        // ---- Day 5：排程计划 / MES 派工 ----
+        .route("/prd/schedule-plans", get(schedule_mes::schedule_list).post(schedule_mes::schedule_create))
+        .route("/prd/schedule-plans/{id}", get(schedule_mes::schedule_get).put(schedule_mes::schedule_update).delete(schedule_mes::schedule_remove))
+        .route("/prd/schedule-plans/{id}/actions/{action}", post(schedule_mes::schedule_action))
+        .route("/mes/dispatches", get(schedule_mes::dispatch_list).post(schedule_mes::dispatch_create))
+        .route("/mes/dispatches/{id}", get(schedule_mes::dispatch_get).put(schedule_mes::dispatch_update).delete(schedule_mes::dispatch_remove))
+        .route("/mes/dispatches/{id}/actions/{action}", post(schedule_mes::dispatch_action))
         // ---- 财务深化：汇率 / 固定资产 / 期间关账 / 账龄 / 现金流量表 ----
         .route("/fin/currency-rates", get(finance_docs::rate_list).post(finance_docs::rate_create))
         .route("/fin/currency-rates/{id}", get(finance_docs::rate_get).put(finance_docs::rate_update).delete(finance_docs::rate_remove))

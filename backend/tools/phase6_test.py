@@ -390,7 +390,7 @@ def main():
             leaf += len(top["children"])
         else:
             leaf += 1
-    check("admin routers 7 groups / 62 pages", st == 200 and len(data) == 7 and leaf == 62, (len(data), leaf))
+    check("admin routers 7 groups / 64 pages", st == 200 and len(data) == 7 and leaf == 64, (len(data), leaf))
     texts = json.dumps(data, ensure_ascii=False)
     check("routers localized (Purchase Contracts / Stock Taking)", "Purchase Contracts" in texts and "Stock Taking" in texts, texts[:120])
     st, rb = call("/getRouters", token=buyer, lang="zh")
@@ -402,8 +402,8 @@ def main():
     st, cov = call("/api/v1/system/i18n/coverage", token=ADMIN_TOKEN)
     d = cov.get("data") or {}
     ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
-    check("i18n coverage: 743 keys x 6 zero missing", st == 200 and d.get("keyCount") == 743 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
-    check("i18n coverage: menu 265 keys, status 136 keys", ns.get("menu", {}).get("keys") == 265 and ns.get("status", {}).get("keys") == 136, (ns.get("menu", {}).get("keys"), ns.get("status", {}).get("keys")))
+    check("i18n coverage: 777 keys x 6 zero missing", st == 200 and d.get("keyCount") == 777 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
+    check("i18n coverage: menu 279 keys, status 144 keys", ns.get("menu", {}).get("keys") == 279 and ns.get("status", {}).get("keys") == 144, (ns.get("menu", {}).get("keys"), ns.get("status", {}).get("keys")))
 
     print(f"\nRESULT: {P} passed, {F} failed")
     return 0 if F == 0 else 1

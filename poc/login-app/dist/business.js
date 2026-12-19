@@ -4036,6 +4036,73 @@
   }
   root.registerPage("erp/fin_cashflow/index", renderCashflow);
 
+  // ==================== Day 5：排程计划 / MES 派工 ====================
+  registerDoc({
+    route: "erp/schedule_plan/index", api: "/api/v1/erp/prd/schedule-plans", perm: "prd:schedule", pk: "plan_id", noCol: "plan_no",
+    titleKey: "scheduleTitle", descKey: "scheduleDesc", newKey: "newSchedule", editKey: "editSchedule",
+    statusPrefix: "schedule", statuses: ["DRAFT", "CONFIRMED", "RELEASED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
+    tag: { DRAFT: "tag--muted", CONFIRMED: "tag--info", RELEASED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { plan_no: "colPlanNo", plan_name: "colPlanName", workshop_name: "colWorkshopName", start_date: "colStartDate", horizon_days: "colHorizonDays", strategy: "colStrategy", wo_count: "colWoCount", task_count: "colTaskCount", total_hours: "colTotalHours", remark: "colRemark" },
+    columns: [
+      { col: "plan_no", mono: true, label: "colPlanNo" },
+      { col: "plan_name", label: "colPlanName" },
+      { col: "workshop_name", label: "colWorkshopName" },
+      { col: "start_date", kind: "date", label: "colStartDate" },
+      { col: "task_count", kind: "qty", label: "colTaskCount" },
+      { col: "total_hours", kind: "qty", label: "colTotalHours" },
+    ],
+    fields: [
+      { col: "plan_name", kind: "text", required: true },
+      { col: "workshop_name", kind: "text" },
+      { col: "start_date", kind: "date", required: true, def: todayStr() },
+      { col: "horizon_days", kind: "number", def: "7" },
+      { col: "strategy", kind: "text", def: "ORDER_DATE" },
+      { col: "wo_count", kind: "number", def: "0" },
+      { col: "task_count", kind: "number", def: "0" },
+      { col: "total_hours", kind: "number", def: "0" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    actions: [
+      { name: "confirm", from: ["DRAFT"], label: "docConfirm", kind: "ok" },
+      { name: "release", from: ["CONFIRMED"], label: "docRelease", kind: "ok" },
+      { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
+    ],
+  });
+  registerDoc({
+    route: "erp/mes_dispatch/index", api: "/api/v1/erp/mes/dispatches", perm: "mes:dispatch", pk: "dispatch_id", noCol: "dispatch_no",
+    titleKey: "dispatchTitle", descKey: "dispatchDesc", newKey: "newDispatch", editKey: "editDispatch",
+    statusPrefix: "dispatch", statusCol: "dispatch_status", statuses: ["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"], editable: ["PENDING"], filterable: true,
+    tag: { PENDING: "tag--muted", IN_PROGRESS: "tag--warn", COMPLETED: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { dispatch_no: "colDispatchNo", mes_wo_id: "colMesWoId", process_id: "colProcessId", wo_no: "colWoNo", process_code: "colProcessCode", process_name: "colProcessName", workcenter_code: "colWorkcenterCode", operator_name: "colOperatorName", planned_qty: "colPlannedQty", good_qty: "colGoodQty", scrap_qty: "colScrapQty", actual_start_time: "colActualStart", actual_end_time: "colActualEnd", remark: "colRemark" },
+    columns: [
+      { col: "dispatch_no", mono: true, label: "colDispatchNo" },
+      { col: "wo_no", label: "colWoNo" },
+      { col: "process_name", label: "colProcessName" },
+      { col: "workcenter_code", label: "colWorkcenterCode" },
+      { col: "operator_name", label: "colOperatorName" },
+      { col: "planned_qty", kind: "qty", label: "colPlannedQty" },
+      { col: "good_qty", kind: "qty", label: "colGoodQty" },
+    ],
+    fields: [
+      { col: "mes_wo_id", kind: "number", required: true, def: "0" },
+      { col: "process_id", kind: "number", required: true, def: "0" },
+      { col: "wo_no", kind: "text" },
+      { col: "process_code", kind: "text" },
+      { col: "process_name", kind: "text" },
+      { col: "workcenter_code", kind: "text" },
+      { col: "operator_name", kind: "text" },
+      { col: "planned_qty", kind: "number", required: true, def: "1" },
+      { col: "good_qty", kind: "number", def: "0" },
+      { col: "scrap_qty", kind: "number", def: "0" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    actions: [
+      { name: "start", from: ["PENDING"], label: "docStart", kind: "ok" },
+      { name: "complete", from: ["IN_PROGRESS"], label: "docComplete", kind: "ok" },
+      { name: "cancel", from: ["PENDING"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);
   root.registerPage("erp/sales-issue/index", renderSalesIssue);

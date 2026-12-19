@@ -275,6 +275,8 @@ const GENERIC_RESOURCES: &[(&str, &str)] = &[
     ("/api/v1/erp/fin/currency-rates", "fin:rate"),
     ("/api/v1/erp/fin/assets", "fin:asset"),
     ("/api/v1/erp/fin/periods", "fin:period"),
+    ("/api/v1/erp/prd/schedule-plans", "prd:schedule"),
+    ("/api/v1/erp/mes/dispatches", "mes:dispatch"),
 ];
 
 fn generic_write_perm(method: &Method, path: &str) -> Option<String> {
@@ -346,6 +348,10 @@ fn requirement(method: &Method, path: &str) -> Requirement {
     // 生产
     if path.starts_with("/api/v1/erp/prd/") {
         return Requirement::Prefixes(&["prd:"]);
+    }
+    // MES（Day 5）：读按 mes: 前缀，写由 generic_write_perm 映射按钮权限点
+    if path.starts_with("/api/v1/erp/mes/") {
+        return Requirement::Prefixes(&["mes:"]);
     }
     // 仓储与库存
     if path.starts_with("/api/v1/erp/wm/sales-issues") {

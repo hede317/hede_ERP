@@ -201,11 +201,11 @@ def main():
     check("readonly role cancel 403", st == 403)
     _, menus = call("/api/v1/system/menus")
     buttons = [m for m in menus["data"] if m["menu_type"] == "F"]
-    check("265 menus / 197 buttons", len(menus["data"]) == 265 and len(buttons) == 197, (len(menus["data"]), len(buttons)))
+    check("279 menus / 209 buttons", len(menus["data"]) == 279 and len(buttons) == 209, (len(menus["data"]), len(buttons)))
     _, cov = call("/api/v1/system/i18n/coverage")
     d = cov["data"]
     ns = {x["namespace"]: x for x in d["namespaces"]}
-    check("coverage 743 keys / 4458 entries / menu 265 / no missing", d["keyCount"] == 743 and d["entriesTotal"] == 4458 and ns["menu"]["keys"] == 265 and all(v == 0 for v in d["missing"].values()), (d["keyCount"], d["entriesTotal"], ns["menu"]["keys"], d["missing"]))
+    check("coverage 777 keys / 4662 entries / menu 279 / no missing", d["keyCount"] == 777 and d["entriesTotal"] == 4662 and ns["menu"]["keys"] == 279 and all(v == 0 for v in d["missing"].values()), (d["keyCount"], d["entriesTotal"], ns["menu"]["keys"], d["missing"]))
     _, entries = call("/api/v1/i18n/entries?namespace=status&locale=ur-PK")
     check("status dict has req.CONVERTED in ur", entries["data"]["entries"].get("req.CONVERTED") and entries["data"]["entries"].get("req.CONVERTED") != "req.CONVERTED")
 

@@ -289,6 +289,7 @@ fn lookup(key: &str) -> Option<[&'static str; 6]> {
         "bill.line_invalid" => ["明细行数据不合法（物料、数量或单价）", "Invalid line (material, quantity or price)", "Linha inválida (material, quantidade ou preço)", "Ligne invalide (matériau, quantité ou prix)", "غلط لائن (مٹیریل، مقدار یا قیمت)", "অবৈধ লাইন (উপাদান, পরিমাণ বা মূল্য)"],
         "bill.required" => ["必填字段缺失或格式不正确", "A required field is missing or invalid", "Campo obrigatório ausente ou inválido", "Un champ obligatoire est manquant ou invalide", "لازمی فیلڈ غائب یا غلط ہے", "আবশ্যক ক্ষেত্র অনুপস্থিত বা অবৈধ"],
         "bill.lookup_invalid" => ["关联的主数据不存在", "Referenced master data not found", "Dados mestres referenciados não encontrados", "Données de référence introuvables", "متعلقہ ماسٹر ڈیٹا موجود نہیں", "সম্পর্কিত মাস্টার ডেটা পাওয়া যায়নি"],
+        "fin.period_has_draft" => ["该期间存在未过账凭证，不能关账", "The period has unposted vouchers and cannot be closed", "O período possui comprovantes não lançados e não pode ser fechado", "La période contient des écritures non comptabilisées et ne peut pas être clôturée", "اس مدت میں غیر پوسٹ شدہ واؤچرز موجود ہیں، بند نہیں کیا جا سکتا", "এই সময়কালে পোস্ট না করা ভাউচার রয়েছে, বন্ধ করা যাবে না"],
         _ => return None,
     };
     let _ = pick;

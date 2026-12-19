@@ -311,3 +311,17 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 已知限制 | 生产退料页面仅单行快捷新建；BOM 未做多版本生效切换/替代料；无自动 MRP 展开；OSS 无二进制上传；公告/岗位/OSS 无软删；`prd_work_order` 既有页面未与报工/领料联动回写 |
 | 下一步（Day 4，待您回来继续） | Wave 1-5 财务深化（应收应付核销与账龄、汇率、成本、固定资产、关账、现金流量表）+ Wave 1-6 收尾（文件上传、在线用户、缓存监控）；再往后 Day 5：Wave 2 排程/MES/工作流/报表 + Wave 3 外围 + Wave 4 收尾 |
 
+## 16. Wave 1-5 财务深化（2026-12-18 Day 4 批次）
+
+| 项目 | 状态 |
+| --- | --- |
+| 汇率管理 | `gl_currency_rate` 引擎 CRUD（`/api/v1/erp/fin/currency-rates`，`fin:rate:add/edit/delete`），`(currency, rate_date, rate_type)` 唯一 |
+| 固定资产 | `fa_asset` 引擎 CRUD（`/fin/assets`）+ `dispose` 动作（`IN_USE → DISPOSED`）；`fin:asset:*` 按钮权限；不含自动折旧计提 |
+| 期间关账 | `GET /fin/period-closes`（12 期间、已过账/草稿凭证数）、`POST /fin/periods/{id}/actions/close|open`：存在草稿凭证禁止关账（`fin.period_has_draft` 六语言），关账/反关账写 `gl_period` 并记 `fin_close_log`；`fin:period:close/open` |
+| 账龄分析 | `GET /fin/aging?type=ar|ap&asOf=`：销售发票（应收）/采购发票（应付）按天数分 0-30/31-60/61-90/90+ 并汇总；页面带分档卡片与明细表 |
+| 现金流量表 | `GET /fin/cash-flow`：1001/1002 为现金，已过账凭证按对方科目归为经营/投资/筹资，输出流入/流出/净额/凭证数与合计 |
+| 权限与迁移 | 迁移 014：5 页面（740~744）+ 9 按钮（727~735）+ 词条 246 条（菜单 14、表 3、列 19、状态 2）× 6 → `sys_i18n_entry` 4,458 条 / 743 键零缺失；菜单 265（6 目录 + 62 页 + 197 按钮）；管理员与财务专员授予 |
+| 验收 | 后端 `phase9_test.py` 39/39；前端 `e2e_phase9.py` 12/12；干净库 18 套全绿共 816 项（后端 558 + 前端 258） |
+| 已知限制 | 现金流量表为全量已过账凭证简化分类（未按期间筛选、未区分经营/投资/筹资的细项）；固定资产无自动折旧与处置损益凭证；账龄按发票全额计算（未考虑部分核销/收款）；成本核算、报表配置、OSS 上传、在线用户、缓存监控未实现 |
+| 下一步（Day 5，待继续） | Wave 2 扩展：排程、MES 核心、轻量 BPMN 工作流、报表；Wave 3 外围：IoT/AI/IM/支付；Wave 4 收尾：性能、部署脚本、最终回归与文档定稿 |
+

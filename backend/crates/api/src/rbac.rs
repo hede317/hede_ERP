@@ -272,6 +272,9 @@ const GENERIC_RESOURCES: &[(&str, &str)] = &[
     ("/api/v1/erp/prd/boms", "prd:bom"),
     ("/api/v1/erp/wm/prd-issues", "wm:prdissue"),
     ("/api/v1/erp/wm/prd-returns", "wm:prdreturn"),
+    ("/api/v1/erp/fin/currency-rates", "fin:rate"),
+    ("/api/v1/erp/fin/assets", "fin:asset"),
+    ("/api/v1/erp/fin/periods", "fin:period"),
 ];
 
 fn generic_write_perm(method: &Method, path: &str) -> Option<String> {

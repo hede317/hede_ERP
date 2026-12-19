@@ -3875,6 +3875,167 @@
   root.registerPage("erp/notice/index", renderNotices);
   root.registerPage("erp/oss/index", renderOss);
 
+  // ==================== Day 4：财务深化（汇率 / 固定资产 / 期间关账 / 账龄分析 / 现金流量表） ====================
+  registerDoc({
+    route: "erp/fin_rate/index", api: "/api/v1/erp/fin/currency-rates", perm: "fin:rate", pk: "rate_id",
+    titleKey: "rateTitle", descKey: "rateDesc", newKey: "newRate", editKey: "editRate",
+    labels: { currency: "colCurrency", base_currency: "colBaseCurrency", rate_date: "colRateDate", rate: "colRate", rate_type: "colRateType" },
+    columns: [
+      { col: "currency", mono: true, label: "colCurrency" },
+      { col: "base_currency", mono: true, label: "colBaseCurrency" },
+      { col: "rate_date", kind: "date", label: "colRateDate" },
+      { col: "rate", kind: "qty", label: "colRate" },
+      { col: "rate_type", label: "colRateType" },
+    ],
+    fields: [
+      { col: "currency", kind: "text", required: true, def: "USD" },
+      { col: "base_currency", kind: "text", def: "CNY" },
+      { col: "rate_date", kind: "date", required: true, def: todayStr() },
+      { col: "rate", kind: "number", required: true, def: "7.1" },
+      { col: "rate_type", kind: "text", def: "SPOT" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/fin_asset/index", api: "/api/v1/erp/fin/assets", perm: "fin:asset", pk: "asset_id",
+    titleKey: "assetTitle", descKey: "assetDesc", newKey: "newAsset", editKey: "editAsset",
+    statusPrefix: "asset", statuses: ["IN_USE", "DISPOSED"], editable: ["IN_USE"], filterable: true,
+    tag: { IN_USE: "tag--ok", DISPOSED: "tag--muted" },
+    labels: { asset_no: "colAssetNo", asset_name: "colAssetName", category_id: "colCategoryId", original_value: "colOriginalValue", salvage_value: "colSalvageValue", useful_life: "colUsefulLife", depreciation_method: "colDepreciationMethod", acquisition_date: "colAcquisitionDate", in_use_date: "colInUseDate", location: "colLocation", cumulative_depreciation: "colCumulativeDepreciation", net_book_value: "colNetBookValue", status: "colStatus" },
+    columns: [
+      { col: "asset_no", mono: true, label: "colAssetNo" },
+      { col: "asset_name", label: "colAssetName" },
+      { col: "original_value", kind: "money", label: "colOriginalValue" },
+      { col: "cumulative_depreciation", kind: "money", label: "colCumulativeDepreciation" },
+      { col: "net_book_value", kind: "money", label: "colNetBookValue" },
+      { col: "acquisition_date", kind: "date", label: "colAcquisitionDate" },
+    ],
+    fields: [
+      { col: "asset_no", kind: "text", required: true },
+      { col: "asset_name", kind: "text", required: true },
+      { col: "category_id", kind: "number", required: true, def: "0" },
+      { col: "original_value", kind: "number", required: true, def: "0" },
+      { col: "salvage_value", kind: "number", def: "0" },
+      { col: "useful_life", kind: "number", required: true, def: "10" },
+      { col: "depreciation_method", kind: "text", def: "STRAIGHT_LINE" },
+      { col: "acquisition_date", kind: "date", required: true, def: todayStr() },
+      { col: "in_use_date", kind: "date" },
+      { col: "location", kind: "text" },
+      { col: "cumulative_depreciation", kind: "number", required: true, def: "0" },
+      { col: "net_book_value", kind: "number", required: true, def: "0" },
+      { col: "status", kind: "text", required: true, def: "IN_USE" },
+    ],
+    actions: [
+      { name: "dispose", from: ["IN_USE"], label: "docDispose", kind: "warn" },
+    ],
+  });
+
+  // ==================== 期间关账 ====================
+  async function renderPeriods(container) {
+    var body = await api("GET", "/api/v1/erp/fin/period-closes");
+    var items = (body.data && body.data.items) || [];
+    var reload = function () { return renderPeriods(container); };
+    var rows = items.map(function (r) {
+      var status = String(r.status || "");
+      var closed = status === "CLOSED";
+      var actions = "";
+      if (!closed && can("fin:period:close")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="close" data-id="' + esc(r.period_id) + '">' + esc(t("docClose")) + "</button>";
+      if (closed && can("fin:period:open")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="open" data-id="' + esc(r.period_id) + '">' + esc(t("docReopen")) + "</button>";
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.fiscal_year) + "-" + esc(String(r.period_no).padStart(2, "0")) + "</td>" +
+        "<td>" + esc(r.period_name || "—") + "</td>" +
+        '<td class="num">' + esc(root.formatDate(r.start_date)) + " ~ " + esc(root.formatDate(r.end_date)) + "</td>" +
+        '<td><span class="tag ' + (closed ? "tag--info" : "tag--ok") + '">' + esc(tEnum("period", status)) + "</span></td>" +
+        '<td class="num">' + esc(r.voucher_count === null || r.voucher_count === undefined ? 0 : r.voucher_count) + "</td>" +
+        '<td class="num">' + esc(r.draft_count === null || r.draft_count === undefined ? 0 : r.draft_count) + "</td>" +
+        '<td class="num">' + esc(r.closed_time ? root.formatDateTime(r.closed_time) : "—") + "</td>" +
+        '<td class="actions-cell">' + (actions || "—") + "</td></tr>"
+      );
+    }).join("");
+    container.innerHTML =
+      pageHead(t("periodTitle"), t("periodDesc"), "") +
+      '<section class="panel"><div class="table-wrap"><table><thead><tr>' +
+      "<th>" + esc(t("colFiscalYear")) + "</th><th>" + esc(t("colPeriodName")) + '</th><th class="num">' + esc(t("colPeriodRange")) + "</th><th>" + esc(t("colStatus")) + '</th><th class="num">' + esc(t("colVoucherCount")) + '</th><th class="num">' + esc(t("colDraftCount")) + '</th><th class="num">' + esc(t("colClosedTime")) + "</th><th>" + esc(t("actions")) + "</th>" +
+      "</tr></thead><tbody>" + (rows || '<tr><td colspan="8" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var act = button.getAttribute("data-act");
+        var id = button.getAttribute("data-id");
+        var label = t(act === "close" ? "docClose" : "docReopen");
+        try {
+          if (!(await root.confirm(t("docActionConfirm", { action: label }), label, true))) return;
+          await api("POST", "/api/v1/erp/fin/periods/" + id + "/actions/" + act);
+          root.toast(t("docActionDone"), "success");
+          await reload();
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+  root.registerPage("erp/fin_period/index", renderPeriods);
+
+  // ==================== 账龄分析 ====================
+  var agingState = { type: "ar", asOf: todayStr() };
+
+  async function renderAging(container) {
+    var body = await api("GET", "/api/v1/erp/fin/aging?type=" + encodeURIComponent(agingState.type) + "&asOf=" + encodeURIComponent(agingState.asOf));
+    var data = body.data || {};
+    var rows = Array.isArray(data.rows) ? data.rows : [];
+    var buckets = data.buckets || {};
+    var keys = ["0-30", "31-60", "61-90", "90+"];
+    var bucketCards = keys.map(function (k) {
+      return '<div class="detail-item"><span class="detail-label">' + esc(k) + ' ' + esc(t("colDays")) + '</span><span class="detail-value num">' + esc(root.formatMoney(buckets[k] || 0)) + "</span></div>";
+    }).join("") + '<div class="detail-item"><span class="detail-label">' + esc(t("totalRow")) + '</span><span class="detail-value num">' + esc(root.formatMoney(buckets.total || 0)) + "</span></div>";
+    var trs = rows.map(function (r) {
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.doc_no || "—") + "</td>" +
+        "<td>" + esc(r.partner || "—") + "</td>" +
+        '<td class="num">' + esc(root.formatDate(r.doc_date)) + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.amount)) + "</td>" +
+        '<td class="num">' + esc(r.days) + "</td>" +
+        '<td><span class="tag tag--muted">' + esc(r.bucket) + "</span></td></tr>"
+      );
+    }).join("");
+    container.innerHTML =
+      pageHead(t("agingTitle"), t("agingDesc"), "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      selectHtml("aging-type", [{ value: "ar", label: t("agingTypeAR") }, { value: "ap", label: t("agingTypeAP") }], agingState.type) +
+      '<input class="input" type="date" id="aging-asof" value="' + esc(agingState.asOf) + '">' +
+      '<button type="button" class="btn btn--primary" id="aging-load">' + esc(t("search")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: rows.length })) + "</span></div>" +
+      '<div class="detail-grid" id="aging-buckets">' + bucketCards + "</div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colDocNo")) + "</th><th>" + esc(t("colPartner")) + '</th><th class="num">' + esc(t("colDocDate")) + '</th><th class="num">' + esc(t("colAmount")) + '</th><th class="num">' + esc(t("colDays")) + "</th><th>" + esc(t("colBucket")) + "</th></tr></thead><tbody>" +
+      (trs || '<tr><td colspan="6" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+    var reload = function () { return renderAging(container); };
+    container.querySelector("#aging-type").addEventListener("change", function (e) { agingState.type = e.target.value; reload(); });
+    container.querySelector("#aging-load").addEventListener("click", function () { agingState.asOf = container.querySelector("#aging-asof").value || todayStr(); reload(); });
+  }
+  root.registerPage("erp/fin_aging/index", renderAging);
+
+  // ==================== 现金流量表 ====================
+  async function renderCashflow(container) {
+    var body = await api("GET", "/api/v1/erp/fin/cash-flow");
+    var data = body.data || {};
+    var cats = Array.isArray(data.categories) ? data.categories : [];
+    var totals = data.totals || {};
+    var labelOf = function (c) { return c === "OPERATING" ? t("cashOp") : c === "INVESTING" ? t("cashInv") : c === "FINANCING" ? t("cashFin") : c; };
+    var trs = cats.map(function (r) {
+      return (
+        "<tr><td>" + esc(labelOf(r.category)) + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.inflow)) + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.outflow)) + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.net)) + "</td>" +
+        '<td class="num">' + esc(r.voucher_count) + "</td></tr>"
+      );
+    }).join("");
+    trs += '<tr style="font-weight:600"><td>' + esc(t("totalRow")) + '</td><td class="num">' + esc(root.formatMoney(totals.inflow || 0)) + '</td><td class="num">' + esc(root.formatMoney(totals.outflow || 0)) + '</td><td class="num">' + esc(root.formatMoney(totals.net || 0)) + "</td><td></td></tr>";
+    container.innerHTML =
+      pageHead(t("cashflowTitle"), t("cashflowDesc"), "") +
+      '<section class="panel"><div class="table-wrap"><table><thead><tr><th>' + esc(t("colCategory")) + '</th><th class="num">' + esc(t("colInflow")) + '</th><th class="num">' + esc(t("colOutflow")) + '</th><th class="num">' + esc(t("colNetFlow")) + '</th><th class="num">' + esc(t("colVouchers")) + "</th></tr></thead><tbody>" + trs + "</tbody></table></div></section>";
+  }
+  root.registerPage("erp/fin_cashflow/index", renderCashflow);
+
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);
   root.registerPage("erp/sales-issue/index", renderSalesIssue);

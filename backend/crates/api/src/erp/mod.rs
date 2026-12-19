@@ -1,5 +1,7 @@
 pub mod bill;
 pub mod finance;
+pub mod finance_docs;
+pub mod finance_extra;
 pub mod material;
 pub mod options;
 pub mod production;
@@ -85,6 +87,16 @@ pub fn router() -> Router<AppState> {
         )
         // ---- 业务单据公共下拉选项 ----
         .route("/common/options", get(options::list))
+        // ---- 财务深化：汇率 / 固定资产 / 期间关账 / 账龄 / 现金流量表 ----
+        .route("/fin/currency-rates", get(finance_docs::rate_list).post(finance_docs::rate_create))
+        .route("/fin/currency-rates/{id}", get(finance_docs::rate_get).put(finance_docs::rate_update).delete(finance_docs::rate_remove))
+        .route("/fin/assets", get(finance_docs::asset_list).post(finance_docs::asset_create))
+        .route("/fin/assets/{id}", get(finance_docs::asset_get).put(finance_docs::asset_update).delete(finance_docs::asset_remove))
+        .route("/fin/assets/{id}/actions/{action}", post(finance_docs::asset_action))
+        .route("/fin/period-closes", get(finance_extra::period_list))
+        .route("/fin/periods/{period_id}/actions/{action}", post(finance_extra::period_action))
+        .route("/fin/aging", get(finance_extra::aging))
+        .route("/fin/cash-flow", get(finance_extra::cash_flow))
         // ---- 生产完整版：计划 / 物料需求 / 报工 / 领料 / 退料 / 委外 / BOM ----
         .route("/prd/plans", get(production_docs::prodplan_list).post(production_docs::prodplan_create))
         .route("/prd/plans/{id}", get(production_docs::prodplan_get).put(production_docs::prodplan_update).delete(production_docs::prodplan_remove))

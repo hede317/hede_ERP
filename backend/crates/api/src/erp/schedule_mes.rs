@@ -17,6 +17,7 @@ static SCHEDULE_FIELDS: &[Field] = &[
 ];
 static SCHEDULE_ACTIONS: &[Action] = &[
     Action { name: "confirm", from: &["DRAFT"], to: "CONFIRMED", effect: Effect::None, stamp_now: &[] },
+    Action { name: "solve", from: &["DRAFT"], to: "CONFIRMED", effect: Effect::None, stamp_now: &[] },
     Action { name: "release", from: &["CONFIRMED"], to: "RELEASED", effect: Effect::None, stamp_now: &[] },
     Action { name: "cancel", from: &["DRAFT"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];
@@ -28,7 +29,7 @@ static SCHEDULE_PLAN: BillSpec = BillSpec {
     status_col: "status",
     initial_status: "DRAFT",
     editable: &["DRAFT"],
-    select: "plan_id, plan_no, plan_name, workshop_name, start_date, horizon_days, strategy, wo_count, task_count, total_hours, status, remark, create_time",
+    select: "plan_id, plan_no, plan_name, workshop_name, start_date, horizon_days, strategy, wo_count, task_count, total_hours, makespan_date, status, remark, create_time",
     extra_select: "",
     search: "(CAST($1 AS text) IS NULL OR plan_no ILIKE '%' || $1 || '%' OR plan_name ILIKE '%' || $1 || '%' OR workshop_name ILIKE '%' || $1 || '%' OR strategy ILIKE '%' || $1 || '%' OR remark ILIKE '%' || $1 || '%')",
     lookups: &[],

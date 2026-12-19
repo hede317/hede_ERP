@@ -139,14 +139,14 @@ check("finance routers exclude 排程计划 & MES 派工", "排程计划" not in
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 7 groups / 65 pages", st == 200 and len(data) == 7 and leaf == 65, (len(data), leaf))
+check("admin routers 7 groups / 73 pages", st == 200 and len(data) == 7 and leaf == 73, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("routers localized (Schedule Plans / MES Dispatch)", "Schedule Plans" in atxt and "MES Dispatch" in atxt, atxt[:100])
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)
 d = cov.get("data") or {}
 ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
-check("i18n coverage: 786 keys x 6 zero missing", st == 200 and d.get("keyCount") == 786 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
-check("i18n coverage: menu 283 / status 144 / table 81 / column 225", ns.get("menu", {}).get("keys") == 283 and ns.get("status", {}).get("keys") == 144 and ns.get("table", {}).get("keys") == 81 and ns.get("column", {}).get("keys") == 225, {k: v.get("keys") for k, v in ns.items()})
+check("i18n coverage: 891 keys x 6 zero missing", st == 200 and d.get("keyCount") == 891 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
+check("i18n coverage: menu 321 / status 153 / table 89 / column 275", ns.get("menu", {}).get("keys") == 321 and ns.get("status", {}).get("keys") == 153 and ns.get("table", {}).get("keys") == 89 and ns.get("column", {}).get("keys") == 275, {k: v.get("keys") for k, v in ns.items()})
 st, entries = call("/api/v1/i18n/entries?namespace=status&locale=ur-PK")
 val = (entries.get("data") or {}).get("entries", {}).get("dispatch.IN_PROGRESS")
 check("status dict dispatch.IN_PROGRESS localized in ur", bool(val) and val != "dispatch.IN_PROGRESS", val)

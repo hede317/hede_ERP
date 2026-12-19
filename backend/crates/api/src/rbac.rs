@@ -278,6 +278,14 @@ const GENERIC_RESOURCES: &[(&str, &str)] = &[
     ("/api/v1/erp/prd/schedule-plans", "prd:schedule"),
     ("/api/v1/erp/mes/dispatches", "mes:dispatch"),
     ("/api/v1/erp/rpt/definitions", "rpt:def"),
+    ("/api/v1/erp/wf/flows", "wf:flow"),
+    ("/api/v1/erp/wf/tasks", "wf:task"),
+    ("/api/v1/erp/qc/iqcs", "qc:iqc"),
+    ("/api/v1/erp/eq/equipments", "eq:equipment"),
+    ("/api/v1/erp/iot/devices", "iot:device"),
+    ("/api/v1/erp/ai/knowledge-docs", "ai:doc"),
+    ("/api/v1/erp/im/messages", "im:message"),
+    ("/api/v1/erp/pay/orders", "pay:order"),
 ];
 
 fn generic_write_perm(method: &Method, path: &str) -> Option<String> {
@@ -357,6 +365,31 @@ fn requirement(method: &Method, path: &str) -> Requirement {
     // 报表中心（SQL 数据集报表）：读按 rpt: 前缀，写由 generic_write_perm 映射按钮权限点
     if path.starts_with("/api/v1/erp/rpt/") {
         return Requirement::Prefixes(&["rpt:"]);
+    }
+    // Day 7：工作流 / 质量 / 设备 / IoT / AI / IM / 支付 / 成本（读按各自前缀，写由 generic_write_perm 映射按钮权限）
+    if path.starts_with("/api/v1/erp/wf/") {
+        return Requirement::Prefixes(&["wf:"]);
+    }
+    if path.starts_with("/api/v1/erp/qc/") {
+        return Requirement::Prefixes(&["qc:"]);
+    }
+    if path.starts_with("/api/v1/erp/eq/") {
+        return Requirement::Prefixes(&["eq:"]);
+    }
+    if path.starts_with("/api/v1/erp/iot/") {
+        return Requirement::Prefixes(&["iot:"]);
+    }
+    if path.starts_with("/api/v1/erp/ai/") {
+        return Requirement::Prefixes(&["ai:"]);
+    }
+    if path.starts_with("/api/v1/erp/im/") {
+        return Requirement::Prefixes(&["im:"]);
+    }
+    if path.starts_with("/api/v1/erp/pay/") {
+        return Requirement::Prefixes(&["pay:"]);
+    }
+    if path.starts_with("/api/v1/erp/cost/") {
+        return Requirement::Prefixes(&["cost:"]);
     }
     // 仓储与库存
     if path.starts_with("/api/v1/erp/wm/sales-issues") {

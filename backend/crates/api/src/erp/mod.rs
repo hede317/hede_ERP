@@ -1,4 +1,6 @@
 pub mod bill;
+pub mod day7_docs;
+pub mod day7_extra;
 pub mod finance;
 pub mod finance_docs;
 pub mod finance_extra;
@@ -89,6 +91,32 @@ pub fn router() -> Router<AppState> {
         )
         // ---- 业务单据公共下拉选项 ----
         .route("/common/options", get(options::list))
+        // ---- Day 7：工作流 / MES 质量与设备 / 成本核算 / 排程求解 / IoT / AI / IM / 支付 ----
+        .route("/wf/flows", get(day7_extra::flow_list).post(day7_extra::flow_create))
+        .route("/wf/flows/{id}", put(day7_extra::flow_update).delete(day7_extra::flow_remove))
+        .route("/wf/tasks", get(day7_extra::task_list).post(day7_extra::task_create))
+        .route("/wf/tasks/{id}", axum::routing::delete(day7_extra::task_remove))
+        .route("/wf/tasks/{id}/actions/{action}", post(day7_extra::task_action))
+        .route("/cost/summary", get(day7_extra::cost_summary))
+        .route("/prd/schedule-plans/{id}/tasks", get(day7_extra::schedule_tasks))
+        .route("/qc/iqcs", get(day7_docs::iqc_list).post(day7_docs::iqc_create))
+        .route("/qc/iqcs/{id}", get(day7_docs::iqc_get).put(day7_docs::iqc_update).delete(day7_docs::iqc_remove))
+        .route("/qc/iqcs/{id}/actions/{action}", post(day7_docs::iqc_action))
+        .route("/eq/equipments", get(day7_docs::equipment_list).post(day7_docs::equipment_create))
+        .route("/eq/equipments/{id}", get(day7_docs::equipment_get).put(day7_docs::equipment_update).delete(day7_docs::equipment_remove))
+        .route("/eq/equipments/{id}/actions/{action}", post(day7_docs::equipment_action))
+        .route("/iot/devices", get(day7_docs::iot_list).post(day7_docs::iot_create))
+        .route("/iot/devices/{id}", get(day7_docs::iot_get).put(day7_docs::iot_update).delete(day7_docs::iot_remove))
+        .route("/iot/devices/{id}/actions/{action}", post(day7_docs::iot_action))
+        .route("/ai/knowledge-docs", get(day7_docs::aidoc_list).post(day7_docs::aidoc_create))
+        .route("/ai/knowledge-docs/{id}", get(day7_docs::aidoc_get).put(day7_docs::aidoc_update).delete(day7_docs::aidoc_remove))
+        .route("/ai/knowledge-docs/{id}/actions/{action}", post(day7_docs::aidoc_action))
+        .route("/im/messages", get(day7_docs::im_list).post(day7_docs::im_create))
+        .route("/im/messages/{id}", get(day7_docs::im_get).put(day7_docs::im_update).delete(day7_docs::im_remove))
+        .route("/im/messages/{id}/actions/{action}", post(day7_docs::im_action))
+        .route("/pay/orders", get(day7_docs::pay_list).post(day7_docs::pay_create))
+        .route("/pay/orders/{id}", get(day7_docs::pay_get).put(day7_docs::pay_update).delete(day7_docs::pay_remove))
+        .route("/pay/orders/{id}/actions/{action}", post(day7_docs::pay_action))
         // ---- 报表中心（SQL 数据集报表 CRUD + 运行 + CSV 导出） ----
         .route("/rpt/definitions", get(report_extra::report_list).post(report_extra::report_create))
         .route("/rpt/definitions/{id}", get(report_extra::report_get).put(report_extra::report_update).delete(report_extra::report_remove))

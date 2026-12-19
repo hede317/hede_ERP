@@ -352,3 +352,16 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 安全修复记录 | CORS 白名单初版将空环境变量解析为空 `HeaderValue` 导致退化为拒绝所有来源，已通过过滤空字符串修复（未设置时回退 permissive） |
 | 仍未做 | 通用 BPMN 工作流引擎、MES 质量/设备/SPC、成本核算、固定资产自动折旧、现金流量表按期间筛选、账龄部分核销、自动 MRP、仓储预留释放/序列号、OSS 上传、在线用户/缓存监控、验证码 Redis 化、租户隔离/字段级权限、IM/支付 |
 
+## 19. Day 7：未做模块补齐（工作流 / MES 质量与设备 / 成本核算 / 排程求解 / IoT / AI / IM / 支付）（2026-12-19）
+
+| 块 | 状态 |
+| --- | --- |
+| 工作流中心 | `wf_flow_config` 流程定义 CRUD + `wf_my_business` 审批任务（列表/状态筛选、发起、`approve`/`reject`、删除，仅 `PENDING` 可操作）；页面 416 工作流中心；`wf:flow:*` / `wf:task:*` 按钮权限 |
+| MES 质量检验 / 设备台账 | IQC `qc_iqc`（`IQC…`，`PENDING → PASS / FAIL`，判定后锁定，物料/供应商下拉回填编码名称，页面 752，`qc:iqc:*`）；设备台账 `eq_equipment`（在用/闲置，新建后只读，页面 753，`eq:equipment:*`） |
+| 成本核算 | `GET /api/v1/erp/cost/summary`：按物料汇总库存数量 / 金额（Σ 数量 × 单位成本）/ 加权平均成本 + 已确认生产领料成本；页面 745 成本核算（财务中心） |
+| 排程求解 | 排程计划新增 `solve` 动作（`DRAFT → CONFIRMED`）：贪心串行排产 20 张以内的 `CREATED/RELEASED/IN_PROGRESS` 工单写入 `prd_schedule_task`（1 件 = 1 小时、每日 8 小时、08:00 起），回写 `wo_count/task_count/total_hours/makespan_date`；`GET /{id}/tasks`；按钮 804 `prd:schedule:solve` 授予管理员与仓管员 |
+| IoT / AI / IM / 支付 | IoT 设备 `iot_device`（页面 417）、AI 知识库文档 `ai_knowledge_document`（页面 418，主键 id）、站内消息 `im_message`（页面 419）、模拟支付订单 `pay_order`（`PAY…`，`UNPAID → PAID` 记 `pay_time` / `CANCELLED`，页面 420，授予管理员与财务专员） |
+| 权限与词条 | `rbac.rs` 新增 8 个通用单据资源（wf:flow、wf:task、qc:iqc、eq:equipment、iot:device、ai:doc、im:message、pay:order）与 8 个读前缀（wf:、qc:、eq:、iot:、ai:、im:、pay:、cost:）；迁移 017：8 页面（416~420、745、752、753）+ 30 按钮（775~804）+ 660 条词条（净新增 105 键）→ `sys_i18n_entry` 5,346 条 / 891 键零缺失；菜单 321（6 目录 + 73 页 + 242 按钮）；`DICT13` 95 键（1,020 键 × 6） |
+| 验收 | 后端 `phase12_test.py` 85/85；前端 `e2e_phase12.py` 28/28；干净库 24 套全绿共 1,017 项（后端 12 套 718 + 前端 12 套 299） |
+| 踩坑记录 | ① 迁移 017 初版把多语言按钮标签数组写进 `sys_menu.perms`（varchar(100) 溢出）且生成器把按钮词条拆成单字 → 重写为权限字符串 + 规范六语言词条；② 按钮菜单 i18n 重建时误删 8 行页面 `VALUES` 与丢失 1 个逗号 → psql 单事务执行定位修复；③ 引擎 spec 同时把 `status` 放进 fields 与 status_col 会重复列插入（equipment/ai_doc）→ 移除 fields 中的 status；IQC 的 material_code/material_name/vendor_name 与 lookup 冗余列重复 → 从 fields 移除；④ `ai_knowledge_document.status` 为 char(1)（启用标记）不是处理状态 → 不作为状态机列；⑤ 前端支付订单 spec 需 `statusCol: "order_status"` 才能渲染状态标签与动作按钮；⑥ `iot_device.protocol_type`、`prd_schedule_plan.strategy` 为 NOT NULL → 更新/创建需带值；⑦ 引擎删除受 `ensure_editable` 约束（判定/支付/取消后不可删）；⑧ e2e 点击靠下的侧栏菜单会把窗口滚走导致截图空白 → 跳转后 `window.scrollTo(0,0)` |
+| 仍未做 | 通用 BPMN 工作流引擎、MES IPQC/OQC / 点检 / OEE / SPC、标准成本/差异、APS 高级排程、IoT 告警规则、AI 文档解析/向量检索、IM 会话推送、支付对账/退款、报表设计器、OSS 文件上传、在线用户/缓存监控、验证码 Redis 化、租户隔离/字段级权限 |

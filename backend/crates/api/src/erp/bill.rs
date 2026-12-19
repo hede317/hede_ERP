@@ -1036,6 +1036,9 @@ pub async fn action(
         spec.table, sets, spec.pk
     );
     util::exec(conn, &sql, &[util::opt(id), util::opt(action.to)]).await?;
+    if spec.table == "prd_schedule_plan" && action.name == "solve" {
+        super::day7_extra::solve_schedule(conn, locale, &current).await?;
+    }
     if action.name == "verify" && (spec.table == "pu_invoice" || spec.table == "so_invoice") {
         super::finance_extra::auto_invoice_voucher(conn, locale, spec.table, &current).await?;
     }

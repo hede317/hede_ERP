@@ -4064,6 +4064,7 @@
     ],
     actions: [
       { name: "confirm", from: ["DRAFT"], label: "docConfirm", kind: "ok" },
+      { name: "solve", from: ["DRAFT"], label: "docSolve", kind: "ok" },
       { name: "release", from: ["CONFIRMED"], label: "docRelease", kind: "ok" },
       { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
     ],
@@ -4200,6 +4201,285 @@
     });
   }
   root.registerPage("erp/report/index", renderReports);
+
+  // ==================== Day 7：MES 质量检验 / 设备台账 / IoT 设备 / AI 知识库 / 站内消息 / 支付订单 ====================
+  registerDoc({
+    route: "erp/qc/index", api: "/api/v1/erp/qc/iqcs", perm: "qc:iqc", pk: "iqc_id", noCol: "iqc_no",
+    titleKey: "qcTitle", descKey: "qcDesc", newKey: "newQc", editKey: "editQc",
+    statusPrefix: "iqc", statuses: ["PENDING", "PASS", "FAIL"], editable: ["PENDING"], filterable: true,
+    tag: { PENDING: "tag--muted", PASS: "tag--ok", FAIL: "tag--danger" },
+    labels: { iqc_no: "colIqcNo", material_id: "colMaterialName", material_name: "colMaterialName", material_code: "colMaterialCode", vendor_id: "colVendor", vendor_name: "colVendor", quantity: "colQuantity", sample_qty: "colSampleQty", defect_qty: "colDefectQty", inspect_result: "colInspectResult", inspector_name: "colInspector", inspect_time: "colInspectTime", remark: "colRemark" },
+    columns: [
+      { col: "iqc_no", mono: true, label: "colIqcNo" },
+      { col: "material_name", label: "colMaterialName" },
+      { col: "quantity", kind: "qty", label: "colQuantity" },
+      { col: "sample_qty", kind: "qty", label: "colSampleQty" },
+      { col: "defect_qty", kind: "qty", label: "colDefectQty" },
+      { col: "inspect_result", label: "colInspectResult" },
+      { col: "inspector_name", label: "colInspector" },
+      { col: "inspect_time", kind: "date", label: "colInspectTime" },
+    ],
+    fields: [
+      { col: "material_id", kind: "material", required: true },
+      { col: "vendor_id", kind: "vendor" },
+      { col: "quantity", kind: "number", required: true, def: "1" },
+      { col: "sample_qty", kind: "number", def: "1" },
+      { col: "defect_qty", kind: "number", def: "0" },
+      { col: "inspect_result", kind: "text", def: "PASS" },
+      { col: "inspector_name", kind: "text" },
+      { col: "inspect_time", kind: "date", required: true, def: todayStr() },
+      { col: "remark", kind: "text", full: true },
+    ],
+    actions: [
+      { name: "pass", from: ["PENDING"], label: "qcPass", kind: "ok" },
+      { name: "fail", from: ["PENDING"], label: "qcFail", kind: "danger" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/equipment/index", api: "/api/v1/erp/eq/equipments", perm: "eq:equipment", pk: "equipment_id",
+    titleKey: "eqTitle", descKey: "eqDesc", newKey: "newEq", editKey: "editEq",
+    statusPrefix: "eqstatus", statuses: ["ACTIVE", "IDLE"], editable: [], filterable: false,
+    tag: { ACTIVE: "tag--ok", IDLE: "tag--muted" },
+    labels: { equipment_code: "colEqCode", equipment_name: "colEqName", equipment_type: "colEqType", model: "colModel", manufacturer: "colManufacturer", location: "colLocation", workcenter_code: "colWorkcenter", purchase_date: "colPurchaseDate", warranty_date: "colWarrantyDate", status: "colStatus", remark: "colRemark" },
+    columns: [
+      { col: "equipment_code", mono: true, label: "colEqCode" },
+      { col: "equipment_name", label: "colEqName" },
+      { col: "equipment_type", label: "colEqType" },
+      { col: "model", label: "colModel" },
+      { col: "manufacturer", label: "colManufacturer" },
+      { col: "location", label: "colLocation" },
+      { col: "workcenter_code", label: "colWorkcenter" },
+    ],
+    fields: [
+      { col: "equipment_code", kind: "text", required: true },
+      { col: "equipment_name", kind: "text", required: true },
+      { col: "equipment_type", kind: "text" },
+      { col: "model", kind: "text" },
+      { col: "manufacturer", kind: "text" },
+      { col: "location", kind: "text" },
+      { col: "workcenter_code", kind: "text" },
+      { col: "purchase_date", kind: "date" },
+      { col: "warranty_date", kind: "date" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/iot_device/index", api: "/api/v1/erp/iot/devices", perm: "iot:device", pk: "device_id",
+    titleKey: "iotTitle", descKey: "iotDesc", newKey: "newIot", editKey: "editIot",
+    labels: { device_code: "colDeviceCode", device_name: "colDeviceName", product_id: "colProductId", product_name: "colProductName", protocol_type: "colProtocolType", connection_status: "colConnStatus", ip_address: "colIp", firmware_version: "colFirmware", location: "colLocation", remark: "colRemark" },
+    columns: [
+      { col: "device_code", mono: true, label: "colDeviceCode" },
+      { col: "device_name", label: "colDeviceName" },
+      { col: "product_name", label: "colProductName" },
+      { col: "protocol_type", label: "colProtocolType" },
+      { col: "connection_status", label: "colConnStatus" },
+      { col: "ip_address", mono: true, label: "colIp" },
+    ],
+    fields: [
+      { col: "device_code", kind: "text", required: true },
+      { col: "device_name", kind: "text", required: true },
+      { col: "product_id", kind: "number", required: true, def: "0" },
+      { col: "product_name", kind: "text" },
+      { col: "protocol_type", kind: "text", def: "MQTT" },
+      { col: "connection_status", kind: "text", def: "OFFLINE" },
+      { col: "ip_address", kind: "text" },
+      { col: "firmware_version", kind: "text" },
+      { col: "location", kind: "text" },
+      { col: "remark", kind: "text", full: true },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/ai_doc/index", api: "/api/v1/erp/ai/knowledge-docs", perm: "ai:doc", pk: "id",
+    titleKey: "aiTitle", descKey: "aiDesc", newKey: "newAi", editKey: "editAi",
+    labels: { knowledge_id: "colKnowledgeId", file_name: "colFileName", file_path: "colFilePath", file_size: "colFileSize", chunk_count: "colChunkCount", status: "colStatus", error_message: "colErrorMsg" },
+    columns: [
+      { col: "knowledge_id", kind: "qty", label: "colKnowledgeId" },
+      { col: "file_name", label: "colFileName" },
+      { col: "file_path", mono: true, label: "colFilePath" },
+      { col: "file_size", kind: "qty", label: "colFileSize" },
+      { col: "chunk_count", kind: "qty", label: "colChunkCount" },
+    ],
+    fields: [
+      { col: "knowledge_id", kind: "number", required: true, def: "0" },
+      { col: "file_name", kind: "text", required: true },
+      { col: "file_path", kind: "text" },
+      { col: "file_size", kind: "number", def: "0" },
+      { col: "chunk_count", kind: "number", def: "0" },
+      { col: "error_message", kind: "text", full: true },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/im_message/index", api: "/api/v1/erp/im/messages", perm: "im:message", pk: "message_id",
+    titleKey: "imTitle", descKey: "imDesc", newKey: "newIm", editKey: "editIm",
+    labels: { from_user_id: "colFromUser", to_user_id: "colToUser", content: "colContent", msg_type: "colMsgType", is_read: "colIsRead" },
+    columns: [
+      { col: "from_user_id", kind: "qty", label: "colFromUser" },
+      { col: "to_user_id", kind: "qty", label: "colToUser" },
+      { col: "msg_type", label: "colMsgType" },
+      { col: "content", label: "colContent" },
+      { col: "is_read", label: "colIsRead" },
+    ],
+    fields: [
+      { col: "from_user_id", kind: "number", required: true, def: "1" },
+      { col: "to_user_id", kind: "number" },
+      { col: "content", kind: "text", required: true, full: true },
+      { col: "msg_type", kind: "text", def: "TEXT" },
+      { col: "is_read", kind: "text", def: "N" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/pay_order/index", api: "/api/v1/erp/pay/orders", perm: "pay:order", pk: "order_id", noCol: "order_number",
+    titleKey: "payTitle", descKey: "payDesc", newKey: "newPay", editKey: "editPay",
+    statusCol: "order_status", statusPrefix: "pay", statuses: ["UNPAID", "PAID", "CANCELLED"], editable: ["UNPAID"], filterable: true,
+    tag: { UNPAID: "tag--warn", PAID: "tag--ok", CANCELLED: "tag--muted" },
+    labels: { order_number: "colOrderNumber", third_number: "colThirdNumber", order_status: "colOrderStatus", biz_type: "colBizType", biz_id: "colBizId", client_id: "colClientName", total_amount: "colTotalAmount", actual_amount: "colActualAmount", order_content: "colOrderContent", pay_type: "colPayType", pay_time: "colPayTime" },
+    columns: [
+      { col: "order_number", mono: true, label: "colOrderNumber" },
+      { col: "biz_type", label: "colBizType" },
+      { col: "total_amount", kind: "money", label: "colTotalAmount" },
+      { col: "actual_amount", kind: "money", label: "colActualAmount" },
+      { col: "pay_type", label: "colPayType" },
+      { col: "pay_time", kind: "date", label: "colPayTime" },
+    ],
+    fields: [
+      { col: "biz_type", kind: "text", def: "ORDER" },
+      { col: "biz_id", kind: "number" },
+      { col: "client_id", kind: "number" },
+      { col: "total_amount", kind: "number", required: true, def: "0" },
+      { col: "actual_amount", kind: "number", def: "0" },
+      { col: "order_content", kind: "text", full: true },
+      { col: "pay_type", kind: "text", def: "MOCK" },
+    ],
+    actions: [
+      { name: "pay", from: ["UNPAID"], label: "docPay", kind: "ok" },
+      { name: "cancel", from: ["UNPAID"], label: "docCancel", kind: "warn" },
+    ],
+  });
+
+  // ==================== 工作流中心（流程定义 + 审批任务） ====================
+  var wfFlows = [];
+  var wfTasks = [];
+  async function renderWorkflow(container) {
+    var fRes = await api("GET", "/api/v1/erp/wf/flows?page=1&pageSize=20&keyword=");
+    var tRes = await api("GET", "/api/v1/erp/wf/tasks?page=1&pageSize=10&keyword=");
+    wfFlows = (fRes.data && fRes.data.items) || [];
+    wfTasks = (tRes.data && tRes.data.items) || [];
+    var reload = function () { return renderWorkflow(container); };
+    var flowRows = wfFlows.map(function (f) {
+      var actions = "";
+      if (can("wf:flow:edit")) actions += '<button type="button" class="btn-link" data-wf-act="flow-edit" data-id="' + esc(f.id) + '">' + esc(t("edit")) + "</button>";
+      if (can("wf:flow:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-wf-act="flow-delete" data-id="' + esc(f.id) + '">' + esc(t("delete")) + "</button>";
+      return "<tr><td class=\"mono\">" + esc(f.model_id) + "</td><td class=\"mono\">" + esc(f.node_key) + "</td><td>" + esc(f.node_name || "—") + "</td><td>" + esc(f.form_key || "—") + "</td><td>" + esc(f.app_type || "—") + '</td><td class="actions-cell">' + (actions || "—") + "</td></tr>";
+    }).join("");
+    var taskRows = wfTasks.map(function (tk) {
+      var status = String(tk.act_status || "");
+      var base = ' data-id="' + esc(tk.id) + '">';
+      var actions = "";
+      if (status === "PENDING" && can("wf:task:approve")) actions += '<button type="button" class="btn-link btn-link--ok" data-wf-act="task-approve"' + base + esc(t("wfApprove")) + "</button>";
+      if (status === "PENDING" && can("wf:task:reject")) actions += '<button type="button" class="btn-link btn-link--danger" data-wf-act="task-reject"' + base + esc(t("wfReject")) + "</button>";
+      if (can("wf:task:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-wf-act="task-delete"' + base + esc(t("delete")) + "</button>";
+      return "<tr><td>" + esc(tk.title) + '</td><td class="mono">' + esc(tk.process_definition_key || "—") + "</td><td>" + esc(tk.proposer || "—") + "</td><td>" + esc(tk.data_id || "—") + '</td><td><span class="tag ' + (status === "APPROVED" ? "tag--ok" : status === "REJECTED" ? "tag--danger" : "tag--warn") + '">' + esc(tEnum("task", status)) + '</span></td><td class="actions-cell">' + (actions || "—") + "</td></tr>";
+    }).join("");
+    container.innerHTML =
+      pageHead(t("wfTitle"), t("wfDesc"), "") +
+      '<section class="panel"><div class="panel-head"><h2 class="panel-title">' + esc(t("wfFlowSection")) + '</h2>' + (can("wf:flow:add") ? '<button type="button" class="btn btn--sm btn--primary" id="wf-new-flow">' + esc(t("wfNewFlow")) + "</button>" : "") + "</div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("wfFlowKey")) + "</th><th>" + esc(t("wfNodeKey")) + "</th><th>" + esc(t("wfNodeName")) + "</th><th>" + esc(t("wfFormKey")) + "</th><th>" + esc(t("wfAppType")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (flowRows || '<tr><td colspan="6" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>" +
+      '<section class="panel"><div class="panel-head"><h2 class="panel-title">' + esc(t("wfTaskSection")) + '</h2>' + (can("wf:task:add") ? '<button type="button" class="btn btn--sm btn--primary" id="wf-new-task">' + esc(t("wfNewTask")) + "</button>" : "") + "</div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("wfTitleCol")) + "</th><th>" + esc(t("wfFlowKey")) + "</th><th>" + esc(t("wfProposer")) + "</th><th>" + esc(t("wfDataId")) + "</th><th>" + esc(t("colStatus")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (taskRows || '<tr><td colspan="6" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+
+    var newFlow = container.querySelector("#wf-new-flow"); if (newFlow) newFlow.addEventListener("click", function () { openWfFlowEditor(null, reload); });
+    var newTask = container.querySelector("#wf-new-task"); if (newTask) newTask.addEventListener("click", function () { openWfTaskEditor(reload); });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-wf-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var act = button.getAttribute("data-wf-act"); var id = button.getAttribute("data-id");
+        try {
+          if (act === "flow-edit") { var f = wfFlows.filter(function (x) { return String(x.id) === String(id); })[0]; openWfFlowEditor(f, reload); return; }
+          if (act === "flow-delete") { if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return; await api("DELETE", "/api/v1/erp/wf/flows/" + id); root.toast(t("deletedOk"), "success"); await reload(); return; }
+          if (act === "task-delete") { if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return; await api("DELETE", "/api/v1/erp/wf/tasks/" + id); root.toast(t("deletedOk"), "success"); await reload(); return; }
+          if (act === "task-approve" || act === "task-reject") {
+            var action = act === "task-approve" ? "approve" : "reject";
+            var label = t(act === "task-approve" ? "wfApprove" : "wfReject");
+            if (!(await root.confirm(t("docActionConfirm", { action: label }), label, action === "reject"))) return;
+            await api("POST", "/api/v1/erp/wf/tasks/" + id + "/actions/" + action);
+            root.toast(t("docActionDone"), "success"); await reload();
+          }
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+  function openWfFlowEditor(row, onDone) {
+    var isEdit = !!row;
+    root.openModal({
+      title: isEdit ? t("wfEditFlow") : t("wfNewFlow"),
+      body: '<div class="form-grid">' +
+        fieldHtml(t("wfFlowKey"), '<input class="input" id="wff-model" value="' + esc(isEdit ? row.model_id : "") + '" placeholder="PU_ORDER">', { required: true }) +
+        fieldHtml(t("wfNodeKey"), '<input class="input" id="wff-node" value="' + esc(isEdit ? row.node_key : "") + '" placeholder="APPROVE_1">', { required: true }) +
+        fieldHtml(t("wfNodeName"), '<input class="input" id="wff-node-name" value="' + esc(isEdit ? row.node_name || "" : "") + '">') +
+        fieldHtml(t("wfFormKey"), '<input class="input" id="wff-form" value="' + esc(isEdit ? row.form_key || "" : "") + '">') +
+        fieldHtml(t("wfAppType"), '<input class="input" id="wff-app" value="' + esc(isEdit ? row.app_type || "" : "ERP") + '">') +
+        '</div><p class="modal-error" id="wff-error"></p>',
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        { label: t("save"), kind: "primary", id: "wff-save", onClick: async function (h, btn) {
+          var errEl = h.body.querySelector("#wff-error"); errEl.textContent = "";
+          var payload = { modelId: h.body.querySelector("#wff-model").value.trim(), nodeKey: h.body.querySelector("#wff-node").value.trim(), nodeName: h.body.querySelector("#wff-node-name").value.trim(), formKey: h.body.querySelector("#wff-form").value.trim(), appType: h.body.querySelector("#wff-app").value.trim() };
+          if (!payload.modelId || !payload.nodeKey) { errEl.textContent = t("billRequired"); return; }
+          btn.disabled = true;
+          try {
+            if (isEdit) await api("PUT", "/api/v1/erp/wf/flows/" + row.id, payload); else await api("POST", "/api/v1/erp/wf/flows", payload);
+            root.toast(t("savedOk"), "success"); h.close(); await onDone();
+          } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+        } },
+      ],
+    });
+  }
+  function openWfTaskEditor(onDone) {
+    root.openModal({
+      title: t("wfNewTask"),
+      body: '<div class="form-grid">' +
+        fieldHtml(t("wfTitleCol"), '<input class="input" id="wft-title" placeholder="' + esc(t("wfTitleCol")) + '">', { required: true, full: true }) +
+        fieldHtml(t("wfFlowKey"), '<input class="input" id="wft-flow" value="GENERAL">') +
+        fieldHtml(t("wfProposer"), '<input class="input" id="wft-proposer" value="admin">') +
+        fieldHtml(t("wfDataId"), '<input class="input" id="wft-data" placeholder="PO-001">') +
+        '</div><p class="modal-error" id="wft-error"></p>',
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        { label: t("save"), kind: "primary", id: "wft-save", onClick: async function (h, btn) {
+          var errEl = h.body.querySelector("#wft-error"); errEl.textContent = "";
+          var payload = { title: h.body.querySelector("#wft-title").value.trim(), processDefinitionKey: h.body.querySelector("#wft-flow").value.trim() || "GENERAL", proposer: h.body.querySelector("#wft-proposer").value.trim(), dataId: h.body.querySelector("#wft-data").value.trim() };
+          if (!payload.title) { errEl.textContent = t("billRequired"); return; }
+          btn.disabled = true;
+          try { await api("POST", "/api/v1/erp/wf/tasks", payload); root.toast(t("savedOk"), "success"); h.close(); await onDone(); } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+        } },
+      ],
+    });
+  }
+  root.registerPage("erp/workflow/index", renderWorkflow);
+
+  // ==================== 成本核算（库存移动加权成本 + 生产领料成本） ====================
+  async function renderCost(container) {
+    var body = await api("GET", "/api/v1/erp/cost/summary");
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var rows = items.map(function (r) {
+      return "<tr><td class=\"mono\">" + esc(r.material_code || "—") + "</td><td>" + esc(r.material_name || "—") + '</td><td class="num">' + esc(formatQty(r.quantity)) + '</td><td class="num">' + esc(root.formatMoney(r.amount)) + '</td><td class="num">' + esc(r.avg_cost || "—") + "</td></tr>";
+    }).join("");
+    container.innerHTML =
+      pageHead(t("costTitle"), t("costDesc"), "") +
+      '<section class="panel"><div class="detail-grid">' +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("costTotalQty")) + '</span><span class="detail-value num" id="cost-total-qty">' + esc(formatQty(data.totalQuantity || 0)) + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("costTotalAmount")) + '</span><span class="detail-value num" id="cost-total-amount">' + esc(root.formatMoney(data.totalAmount || 0)) + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("costProdCost")) + '</span><span class="detail-value num" id="cost-prod-cost">' + esc(root.formatMoney(data.productionIssueCost || 0)) + "</span></div>" +
+      '</div><div class="table-wrap"><table><thead><tr><th>' + esc(t("colMaterialCode")) + "</th><th>" + esc(t("colMaterialName")) + '</th><th class="num">' + esc(t("colQuantity")) + '</th><th class="num">' + esc(t("costAmount")) + '</th><th class="num">' + esc(t("costAvgCost")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="5" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+  }
+  root.registerPage("erp/cost/index", renderCost);
 
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);

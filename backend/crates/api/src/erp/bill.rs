@@ -3,7 +3,7 @@
 //! 列表（分页/关键字/状态筛选）、详情（含明细）、新增、修改、删除（软删）、状态动作（`/{id}/actions/{action}`）。
 //! 金额规则：数量 6 位小数微单位、单价按分，行金额/税额四舍五入 half-up 后写回明细行并汇总到抬头。
 
-use axum::extract::{Query, State};
+use axum::extract::{Extension, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -13,6 +13,7 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::util::{self, ListQuery};
@@ -131,6 +132,23 @@ pub struct BillSpec {
     pub lines: Option<LineSpec>,
     pub sums: &'static [SumRule],
     pub actions: &'static [Action],
+}
+
+fn esc_tenant(tenant: &str) -> String {
+    tenant.replace('\'', "''")
+}
+
+/// 业务单据引擎表按租户隔离；`sys_tenant` 为平台级租户主数据不参与过滤。
+fn scoped(table: &str) -> bool {
+    table != "sys_tenant"
+}
+
+fn tenant_and(table: &str, tenant: &str) -> String {
+    if scoped(table) {
+        format!(" AND tenant_id = '{}'", esc_tenant(tenant))
+    } else {
+        String::new()
+    }
 }
 
 pub fn camel(col: &str) -> String {
@@ -309,6 +327,7 @@ async fn insert_header(
     locale: Locale,
     spec: &BillSpec,
     body: &Value,
+    tenant: &str,
 ) -> Result<i64, ApiError> {
     let id = util::next_id(conn, spec.table, spec.pk).await?;
     let mut cols: Vec<String> = vec![spec.pk.to_string()];
@@ -317,7 +336,7 @@ async fn insert_header(
     // 若 spec 自身包含 tenant_id 字段（如 sys_tenant），由字段提供，不再写入默认租户
     if !spec.fields.iter().any(|field| field.col == "tenant_id") {
         cols.push("tenant_id".to_string());
-        vals.push("'000000'".to_string());
+        vals.push(format!("'{}'", esc_tenant(tenant)));
     }
     cols.push("create_by".to_string());
     vals.push("1".to_string());
@@ -362,6 +381,7 @@ async fn update_header(
     spec: &BillSpec,
     id: i64,
     body: &Value,
+    tenant: &str,
 ) -> Result<(), ApiError> {
     let values = header_values(conn, locale, spec, body).await?;
     let mut sets: Vec<String> = Vec::new();
@@ -378,10 +398,11 @@ async fn update_header(
     }
     sets.push("update_time = now()".to_string());
     let sql = format!(
-        "UPDATE {} SET {} WHERE {} = CAST($1 AS bigint)",
+        "UPDATE {} SET {} WHERE {} = CAST($1 AS bigint){}",
         spec.table,
         sets.join(", "),
-        spec.pk
+        spec.pk,
+        tenant_and(spec.table, tenant)
     );
     util::exec(conn, &sql, &params).await?;
     Ok(())
@@ -408,6 +429,7 @@ async fn save_lines(
     spec: &BillSpec,
     header_id: i64,
     body: &Value,
+    tenant: &str,
 ) -> Result<(), ApiError> {
     let Some(lines) = &spec.lines else {
         return Ok(());
@@ -419,8 +441,10 @@ async fn save_lines(
         return Err(util::bad(locale, "bill.lines_required"));
     }
     let clear_sql = format!(
-        "UPDATE {} SET del_flag = '1', update_time = now() WHERE {} = CAST($1 AS bigint) AND del_flag = '0'",
-        lines.table, lines.fk
+        "UPDATE {} SET del_flag = '1', update_time = now() WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{}",
+        lines.table,
+        lines.fk,
+        tenant_and(lines.table, tenant)
     );
     util::exec(conn, &clear_sql, &[util::opt(header_id)]).await?;
     let mut next_pk = util::next_id(conn, lines.table, lines.pk).await?;
@@ -436,7 +460,7 @@ async fn save_lines(
         let mut vals: Vec<String> = vec![
             "CAST($1 AS bigint)".to_string(),
             "CAST($2 AS bigint)".to_string(),
-            "'000000'".to_string(),
+            format!("'{}'", esc_tenant(tenant)),
             "1".to_string(),
             "now()".to_string(),
             "'0'".to_string(),
@@ -539,15 +563,19 @@ async fn save_lines(
     Ok(())
 }
 
-async fn detail(conn: &mut PgConnection, locale: Locale, spec: &BillSpec, id: i64) -> Result<Value, ApiError> {
+async fn detail(conn: &mut PgConnection, locale: Locale, spec: &BillSpec, id: i64, tenant: &str) -> Result<Value, ApiError> {
     let extra = if spec.extra_select.is_empty() {
         String::new()
     } else {
         format!(", {}", spec.extra_select)
     };
     let sql = format!(
-        "SELECT row_to_json(t)::text FROM (SELECT {}{} FROM {} WHERE {} = CAST($1 AS bigint) AND del_flag = '0') t",
-        spec.select, extra, spec.table, spec.pk
+        "SELECT row_to_json(t)::text FROM (SELECT {}{} FROM {} WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{}) t",
+        spec.select,
+        extra,
+        spec.table,
+        spec.pk,
+        tenant_and(spec.table, tenant)
     );
     let mut row = util::one(conn, &sql, &[util::opt(id)])
         .await?
@@ -567,10 +595,13 @@ async fn ensure_editable(
     locale: Locale,
     spec: &BillSpec,
     id: i64,
+    tenant: &str,
 ) -> Result<(), ApiError> {
     let exists_sql = format!(
-        "SELECT 1::text FROM {} WHERE {} = CAST($1 AS bigint) AND del_flag = '0'",
-        spec.table, spec.pk
+        "SELECT 1::text FROM {} WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{}",
+        spec.table,
+        spec.pk,
+        tenant_and(spec.table, tenant)
     );
     if util::scalar(conn, &exists_sql, &[util::opt(id)]).await?.is_none() {
         return Err(util::not_found(locale, "bill.not_found"));
@@ -579,8 +610,11 @@ async fn ensure_editable(
         return Ok(());
     }
     let status_sql = format!(
-        "SELECT {}::text FROM {} WHERE {} = CAST($1 AS bigint) AND del_flag = '0'",
-        spec.status_col, spec.table, spec.pk
+        "SELECT {}::text FROM {} WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{}",
+        spec.status_col,
+        spec.table,
+        spec.pk,
+        tenant_and(spec.table, tenant)
     );
     let status = util::scalar(conn, &status_sql, &[util::opt(id)])
         .await?
@@ -608,6 +642,7 @@ async fn apply_stock(
     doc_type: &str,
     tx_type: &str,
     qty_col: &str,
+    tenant: &str,
 ) -> Result<(), ApiError> {
     let lines = header
         .get("lines")
@@ -635,11 +670,15 @@ async fn apply_stock(
         let material_spec = line_text(line, "material_spec");
         let base_uom_name = line_text(line, "base_uom_name").or_else(|| line_text(line, "unit"));
         if incoming {
+            let existing_sql = format!(
+                "SELECT row_to_json(t)::text FROM (SELECT stock_id, COALESCE(stock_quantity, 0)::text AS q \
+                 FROM wm_material_stock WHERE del_flag = '0'{} AND material_id = CAST($1 AS bigint) \
+                   AND warehouse_id = CAST($2 AS bigint) AND batch_id IS NULL ORDER BY stock_id LIMIT 1) t",
+                tenant_and("wm_material_stock", tenant)
+            );
             let existing = util::one(
                 conn,
-                "SELECT row_to_json(t)::text FROM (SELECT stock_id, COALESCE(stock_quantity, 0)::text AS q \
-                 FROM wm_material_stock WHERE del_flag = '0' AND material_id = CAST($1 AS bigint) \
-                   AND warehouse_id = CAST($2 AS bigint) AND batch_id IS NULL ORDER BY stock_id LIMIT 1) t",
+                &existing_sql,
                 &[util::opt(material_id), util::opt(warehouse_id)],
             )
             .await?;
@@ -662,11 +701,15 @@ async fn apply_stock(
                 }
                 None => {
                     let sid = util::next_id(conn, "wm_material_stock", "stock_id").await?;
-                    util::exec(
-                        conn,
+                    let stock_insert_sql = format!(
                         "INSERT INTO wm_material_stock (stock_id, material_id, material_code, material_name, material_spec, base_uom_name, \
                          warehouse_id, warehouse_code, warehouse_name, stock_quantity, reserved_quantity, tenant_id, create_dept, create_by, create_time, del_flag) \
-                         VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, CAST($10 AS numeric), 0, '000000', 103, 1, now(), '0')",
+                         VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, CAST($10 AS numeric), 0, '{}', 103, 1, now(), '0')",
+                        esc_tenant(tenant)
+                    );
+                    util::exec(
+                        conn,
+                        &stock_insert_sql,
                         &[
                             util::opt(sid),
                             util::opt(material_id),
@@ -686,8 +729,7 @@ async fn apply_stock(
             };
             let after = before + qty;
             let tx_id = util::next_id(conn, "wm_material_stock_tx", "tx_id").await?;
-            util::exec(
-                conn,
+            let tx_insert_sql = format!(
                 "INSERT INTO wm_material_stock_tx \
                  (tx_id, tx_type, material_id, material_code, material_name, material_spec, base_uom_name, \
                   warehouse_id, warehouse_code, warehouse_name, source_doc_type, source_doc_id, source_doc_code, \
@@ -695,7 +737,12 @@ async fn apply_stock(
                   tx_date, erp_date, tenant_id, create_by, create_time, del_flag) \
                  VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, $7, CAST($8 AS bigint), $9, $10, \
                   $11, CAST($12 AS bigint), $13, CAST($14 AS bigint), CAST($15 AS bigint), 1, \
-                  CAST($16 AS numeric), CAST($17 AS numeric), CAST($18 AS numeric), now(), now(), '000000', 1, now(), '0')",
+                  CAST($16 AS numeric), CAST($17 AS numeric), CAST($18 AS numeric), now(), now(), '{}', 1, now(), '0')",
+                esc_tenant(tenant)
+            );
+            util::exec(
+                conn,
+                &tx_insert_sql,
                 &[
                     util::opt(tx_id),
                     util::opt(tx_type),
@@ -719,10 +766,14 @@ async fn apply_stock(
             )
             .await?;
         } else {
+            let available_sql = format!(
+                "SELECT COALESCE(SUM(stock_quantity - COALESCE(reserved_quantity, 0)), 0)::text \
+                 FROM wm_material_stock WHERE del_flag = '0'{} AND material_id = CAST($1 AS bigint) AND (CAST($2 AS bigint) = 0 OR warehouse_id = CAST($2 AS bigint))",
+                tenant_and("wm_material_stock", tenant)
+            );
             let available_text = util::scalar(
                 conn,
-                "SELECT COALESCE(SUM(stock_quantity - COALESCE(reserved_quantity, 0)), 0)::text \
-                 FROM wm_material_stock WHERE del_flag = '0' AND material_id = CAST($1 AS bigint) AND (CAST($2 AS bigint) = 0 OR warehouse_id = CAST($2 AS bigint))",
+                &available_sql,
                 &[util::opt(material_id), util::opt(warehouse_id)],
             )
             .await?
@@ -735,14 +786,18 @@ async fn apply_stock(
                     &format!("{material_code} {material_name}", material_name = material_name.clone().unwrap_or_default()),
                 ));
             }
-            let stocks = util::rows(
-                conn,
+            let stocks_sql = format!(
                 "SELECT row_to_json(t)::text FROM ( \
                     SELECT stock_id, COALESCE(stock_quantity, 0)::text AS stock_quantity, \
                            COALESCE(reserved_quantity, 0)::text AS reserved_quantity, \
                            warehouse_id, COALESCE(warehouse_code, '') AS warehouse_code, COALESCE(warehouse_name, '') AS warehouse_name \
-                    FROM wm_material_stock WHERE del_flag = '0' AND material_id = CAST($1 AS bigint) \
+                    FROM wm_material_stock WHERE del_flag = '0'{} AND material_id = CAST($1 AS bigint) \
                       AND (CAST($2 AS bigint) = 0 OR warehouse_id = CAST($2 AS bigint)) AND stock_quantity > 0 ORDER BY stock_id) t",
+                tenant_and("wm_material_stock", tenant)
+            );
+            let stocks = util::rows(
+                conn,
+                &stocks_sql,
                 &[util::opt(material_id), util::opt(warehouse_id)],
             )
             .await?;
@@ -784,8 +839,7 @@ async fn apply_stock(
                     )
                 };
                 let tx_id = util::next_id(conn, "wm_material_stock_tx", "tx_id").await?;
-                util::exec(
-                    conn,
+                let out_tx_sql = format!(
                     "INSERT INTO wm_material_stock_tx \
                      (tx_id, tx_type, material_id, material_code, material_name, material_spec, base_uom_name, \
                       warehouse_id, warehouse_code, warehouse_name, source_doc_type, source_doc_id, source_doc_code, \
@@ -793,7 +847,12 @@ async fn apply_stock(
                       tx_date, erp_date, tenant_id, create_by, create_time, del_flag) \
                      VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, $7, CAST($8 AS bigint), $9, $10, \
                       $11, CAST($12 AS bigint), $13, CAST($14 AS bigint), CAST($15 AS bigint), -1, \
-                      CAST($16 AS numeric), CAST($17 AS numeric), CAST($18 AS numeric), now(), now(), '000000', 1, now(), '0')",
+                      CAST($16 AS numeric), CAST($17 AS numeric), CAST($18 AS numeric), now(), now(), '{}', 1, now(), '0')",
+                    esc_tenant(tenant)
+                );
+                util::exec(
+                    conn,
+                    &out_tx_sql,
                     &[
                         util::opt(tx_id),
                         util::opt(tx_type),
@@ -829,6 +888,7 @@ async fn apply_effect(
     spec: &BillSpec,
     header: &Value,
     effect: Effect,
+    tenant: &str,
 ) -> Result<(), ApiError> {
     let h_warehouse_id = header.get("warehouse_id").and_then(util::value_as_i64).unwrap_or(0);
     let h_warehouse_code = line_text(header, "warehouse_code");
@@ -836,10 +896,10 @@ async fn apply_effect(
     match effect {
         Effect::None => Ok(()),
         Effect::In { doc_type, tx_type } => {
-            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, true, doc_type, tx_type, "quantity").await
+            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, true, doc_type, tx_type, "quantity", tenant).await
         }
         Effect::Out { doc_type, tx_type } => {
-            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, false, doc_type, tx_type, "quantity").await
+            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, false, doc_type, tx_type, "quantity", tenant).await
         }
         Effect::Transfer => {
             let from_id = header.get("from_warehouse_id").and_then(util::value_as_i64).unwrap_or(0);
@@ -848,14 +908,14 @@ async fn apply_effect(
             let to_id = header.get("to_warehouse_id").and_then(util::value_as_i64).unwrap_or(0);
             let to_code = line_text(header, "to_warehouse_code");
             let to_name = line_text(header, "to_warehouse_name");
-            apply_stock(conn, locale, spec, header, from_id, from_code, from_name, false, "WM_TRANSFER", "TRANSFER_OUT", "quantity").await?;
-            apply_stock(conn, locale, spec, header, to_id, to_code, to_name, true, "WM_TRANSFER", "TRANSFER_IN", "quantity").await
+            apply_stock(conn, locale, spec, header, from_id, from_code, from_name, false, "WM_TRANSFER", "TRANSFER_OUT", "quantity", tenant).await?;
+            apply_stock(conn, locale, spec, header, to_id, to_code, to_name, true, "WM_TRANSFER", "TRANSFER_IN", "quantity", tenant).await
         }
         Effect::InQty { doc_type, tx_type, qty_col } => {
-            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, true, doc_type, tx_type, qty_col).await
+            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, true, doc_type, tx_type, qty_col, tenant).await
         }
         Effect::OutQty { doc_type, tx_type, qty_col } => {
-            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, false, doc_type, tx_type, qty_col).await
+            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, false, doc_type, tx_type, qty_col, tenant).await
         }
     }
 }
@@ -878,12 +938,13 @@ pub async fn list(
     headers: HeaderMap,
     query: Query<ListQuery>,
     spec: &'static BillSpec,
+    tenant: &str,
 ) -> ApiResult<Value> {
     let _ = locale::resolve(&headers, query.lang.as_deref());
     let (page, page_size) = query.paging();
     let kw = query.kw();
     let status = if spec.status_col.is_empty() { None } else { query.status() };
-    let mut where_sql = format!("del_flag = '0' AND ({})", spec.search);
+    let mut where_sql = format!("del_flag = '0'{} AND ({})", tenant_and(spec.table, tenant), spec.search);
     let mut count_params: Vec<Option<String>> = vec![kw.clone()];
     let mut list_params: Vec<Option<String>> = vec![kw.clone()];
     if !spec.status_col.is_empty() {
@@ -930,10 +991,11 @@ pub async fn get(
     query: Query<ListQuery>,
     id: i64,
     spec: &'static BillSpec,
+    tenant: &str,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut conn = state.pool.acquire().await?;
-    let row = detail(&mut conn, locale, spec, id).await?;
+    let row = detail(&mut conn, locale, spec, id, tenant).await?;
     Ok(Json(ApiEnvelope::ok(row)))
 }
 
@@ -943,13 +1005,14 @@ pub async fn create(
     query: Query<ListQuery>,
     body: Value,
     spec: &'static BillSpec,
+    tenant: &str,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
-    let id = insert_header(conn, locale, spec, &body).await.map_err(|err| duplicate_or(err, locale))?;
-    save_lines(conn, locale, spec, id, &body).await.map_err(|err| duplicate_or(err, locale))?;
-    let row = detail(conn, locale, spec, id).await?;
+    let id = insert_header(conn, locale, spec, &body, tenant).await.map_err(|err| duplicate_or(err, locale))?;
+    save_lines(conn, locale, spec, id, &body, tenant).await.map_err(|err| duplicate_or(err, locale))?;
+    let row = detail(conn, locale, spec, id, tenant).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(row)))
 }
@@ -961,16 +1024,17 @@ pub async fn update(
     id: i64,
     body: Value,
     spec: &'static BillSpec,
+    tenant: &str,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
-    ensure_editable(conn, locale, spec, id).await?;
-    update_header(conn, locale, spec, id, &body).await.map_err(|err| duplicate_or(err, locale))?;
+    ensure_editable(conn, locale, spec, id, tenant).await?;
+    update_header(conn, locale, spec, id, &body, tenant).await.map_err(|err| duplicate_or(err, locale))?;
     if spec.lines.is_some() && body.get("lines").is_some() {
-        save_lines(conn, locale, spec, id, &body).await.map_err(|err| duplicate_or(err, locale))?;
+        save_lines(conn, locale, spec, id, &body, tenant).await.map_err(|err| duplicate_or(err, locale))?;
     }
-    let row = detail(conn, locale, spec, id).await?;
+    let row = detail(conn, locale, spec, id, tenant).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(row)))
 }
@@ -981,20 +1045,25 @@ pub async fn remove(
     query: Query<ListQuery>,
     id: i64,
     spec: &'static BillSpec,
+    tenant: &str,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
-    ensure_editable(conn, locale, spec, id).await?;
+    ensure_editable(conn, locale, spec, id, tenant).await?;
     let sql = format!(
-        "UPDATE {} SET del_flag = '1', update_time = now() WHERE {} = CAST($1 AS bigint)",
-        spec.table, spec.pk
+        "UPDATE {} SET del_flag = '1', update_time = now() WHERE {} = CAST($1 AS bigint){}",
+        spec.table,
+        spec.pk,
+        tenant_and(spec.table, tenant)
     );
     util::exec(conn, &sql, &[util::opt(id)]).await?;
     if let Some(lines) = &spec.lines {
         let line_sql = format!(
-            "UPDATE {} SET del_flag = '1', update_time = now() WHERE {} = CAST($1 AS bigint) AND del_flag = '0'",
-            lines.table, lines.fk
+            "UPDATE {} SET del_flag = '1', update_time = now() WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{}",
+            lines.table,
+            lines.fk,
+            tenant_and(lines.table, tenant)
         );
         util::exec(conn, &line_sql, &[util::opt(id)]).await?;
     }
@@ -1009,6 +1078,7 @@ pub async fn action(
     id: i64,
     action_name: &str,
     spec: &'static BillSpec,
+    tenant: &str,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let Some(action) = spec.actions.iter().find(|item| item.name == action_name) else {
@@ -1019,21 +1089,24 @@ pub async fn action(
     }
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
-    let current = detail(conn, locale, spec, id).await?;
+    let current = detail(conn, locale, spec, id, tenant).await?;
     if !spec.status_col.is_empty() {
         let status = current.get(spec.status_col).and_then(Value::as_str).unwrap_or("");
         if !action.from.contains(&status) {
             return Err(util::bad(locale, "bill.invalid_status"));
         }
     }
-    apply_effect(conn, locale, spec, &current, action.effect).await?;
+    apply_effect(conn, locale, spec, &current, action.effect, tenant).await?;
     let mut sets = format!("{} = $2", spec.status_col);
     for col in action.stamp_now {
         sets.push_str(&format!(", {col} = now()"));
     }
     let sql = format!(
-        "UPDATE {} SET {}, update_time = now() WHERE {} = CAST($1 AS bigint)",
-        spec.table, sets, spec.pk
+        "UPDATE {} SET {}, update_time = now() WHERE {} = CAST($1 AS bigint){}",
+        spec.table,
+        sets,
+        spec.pk,
+        tenant_and(spec.table, tenant)
     );
     util::exec(conn, &sql, &[util::opt(id), util::opt(action.to)]).await?;
     if spec.table == "prd_schedule_plan" && action.name == "solve" {
@@ -1042,7 +1115,7 @@ pub async fn action(
     if action.name == "verify" && (spec.table == "pu_invoice" || spec.table == "so_invoice") {
         super::finance_extra::auto_invoice_voucher(conn, locale, spec.table, &current).await?;
     }
-    let row = detail(conn, locale, spec, id).await?;
+    let row = detail(conn, locale, spec, id, tenant).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(row)))
 }
@@ -1054,49 +1127,55 @@ macro_rules! bill_api {
             axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
             headers: axum::http::HeaderMap,
             axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
         ) -> crate::error::ApiResult<serde_json::Value> {
-            crate::erp::bill::list(axum::extract::State(state), headers, axum::extract::Query(query), &$spec).await
+            crate::erp::bill::list(axum::extract::State(state), headers, axum::extract::Query(query), &$spec, &auth.tenant_id).await
         }
         pub async fn $get(
             axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
             headers: axum::http::HeaderMap,
             axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
             axum::extract::Path(id): axum::extract::Path<i64>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
         ) -> crate::error::ApiResult<serde_json::Value> {
-            crate::erp::bill::get(axum::extract::State(state), headers, axum::extract::Query(query), id, &$spec).await
+            crate::erp::bill::get(axum::extract::State(state), headers, axum::extract::Query(query), id, &$spec, &auth.tenant_id).await
         }
         pub async fn $create(
             axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
             headers: axum::http::HeaderMap,
             axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
             axum::Json(body): axum::Json<serde_json::Value>,
         ) -> crate::error::ApiResult<serde_json::Value> {
-            crate::erp::bill::create(axum::extract::State(state), headers, axum::extract::Query(query), body, &$spec).await
+            crate::erp::bill::create(axum::extract::State(state), headers, axum::extract::Query(query), body, &$spec, &auth.tenant_id).await
         }
         pub async fn $update(
             axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
             headers: axum::http::HeaderMap,
             axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
             axum::extract::Path(id): axum::extract::Path<i64>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
             axum::Json(body): axum::Json<serde_json::Value>,
         ) -> crate::error::ApiResult<serde_json::Value> {
-            crate::erp::bill::update(axum::extract::State(state), headers, axum::extract::Query(query), id, body, &$spec).await
+            crate::erp::bill::update(axum::extract::State(state), headers, axum::extract::Query(query), id, body, &$spec, &auth.tenant_id).await
         }
         pub async fn $remove(
             axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
             headers: axum::http::HeaderMap,
             axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
             axum::extract::Path(id): axum::extract::Path<i64>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
         ) -> crate::error::ApiResult<serde_json::Value> {
-            crate::erp::bill::remove(axum::extract::State(state), headers, axum::extract::Query(query), id, &$spec).await
+            crate::erp::bill::remove(axum::extract::State(state), headers, axum::extract::Query(query), id, &$spec, &auth.tenant_id).await
         }
         pub async fn $action(
             axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
             headers: axum::http::HeaderMap,
             axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
             axum::extract::Path((id, action)): axum::extract::Path<(i64, String)>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
         ) -> crate::error::ApiResult<serde_json::Value> {
-            crate::erp::bill::action(axum::extract::State(state), headers, axum::extract::Query(query), id, &action, &$spec).await
+            crate::erp::bill::action(axum::extract::State(state), headers, axum::extract::Query(query), id, &action, &$spec, &auth.tenant_id).await
         }
     };
 }

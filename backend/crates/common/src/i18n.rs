@@ -300,6 +300,8 @@ fn lookup(key: &str) -> Option<[&'static str; 6]> {
         "fin.no_planned_depreciation" => ["该期间没有待过账的折旧计划", "There is no planned depreciation to post for this period", "Não há depreciação planejada para lançar neste período", "Aucun amortissement planifié à comptabiliser pour cette période", "اس مدت میں کوئی منصوبہ شدہ فرسودگی پوسٹ کرنے کو نہیں", "এই সময়ের জন্য পোস্ট করার মতো পরিকল্পিত অবচয় নেই"],
         "prd.bom_not_found" => ["未找到该物料的可用 BOM", "No effective BOM found for this material", "Nenhuma BOM ativa encontrada para este material", "Aucune nomenclature (BOM) active trouvée pour ce matériau", "اس مواد کے لیے کوئی فعال BOM نہیں ملا", "এই উপাদানের জন্য কোনো সক্রিয় BOM পাওয়া যায়নি"],
         "wm.sn_rule_missing" => ["未找到可用的序列号规则", "No active serial number rule found", "Nenhuma regra de número de série ativa encontrada", "Aucune règle de numéro de série active trouvée", "کوئی فعال سیریل نمبر قاعدہ نہیں ملا", "কোনো সক্রিয় সিরিয়াল নম্বর নিয়ম পাওয়া যায়নি"],
+        "sys.field_invalid" => ["字段权限配置不合法（表或列不存在）", "Invalid field permission (table or column not found)", "Permissão de campo inválida (tabela ou coluna não encontrada)", "Permission de champ invalide (table ou colonne introuvable)", "فیلڈ اجازت غلط ہے (ٹیبل یا کالم موجود نہیں)", "ফিল্ড অনুমতি অবৈধ (টেবিল বা কলাম পাওয়া যায়নি)"],
+        "sys.upload_too_large" => ["上传文件超过大小限制（最大 20MB）", "Uploaded file exceeds the size limit (max 20MB)", "O arquivo enviado excede o limite de tamanho (máx. 20MB)", "Le fichier téléversé dépasse la taille maximale (20 Mo)", "اپ لوڈ کردہ فائل سائز کی حد (زیادہ سے زیادہ 20MB) سے تجاوز کرتی ہے", "আপলোড করা ফাইল আকার সীমা (সর্বোচ্চ 20MB) ছাড়িয়ে গেছে"],
         _ => return None,
     };
     let _ = pick;

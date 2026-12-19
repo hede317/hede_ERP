@@ -3821,16 +3821,63 @@
     var reload = function () { return renderOss(container); };
     var rows = items.map(function (r) {
       var actions = "";
+      if (r.service === "local" && r.url && String(r.url).indexOf("/download/") >= 0) {
+        actions += '<button type="button" class="btn-link" data-act="download" data-url="' + esc(r.url) + '" data-name="' + esc(r.original_name || "download.bin") + '">' + esc(t("ossDownload")) + "</button>";
+      }
       if (can("system:oss:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(r.oss_id) + '">' + esc(t("delete")) + "</button>";
       return "<tr><td>" + esc(r.file_name) + "</td><td>" + esc(r.original_name) + "</td><td>" + esc(r.service || "—") + '</td><td class="mono">' + esc(r.url || "—") + '</td><td class="num">' + esc(root.formatDateTime(r.create_time)) + '</td><td class="actions-cell">' + (actions || "—") + "</td></tr>";
     }).join("");
+    var ossActions = "";
+    if (can("system:oss:add")) {
+      ossActions += '<input type="file" id="oss-upload-input" class="input" style="max-width:220px" aria-label="' + esc(t("ossUpload")) + '">' +
+        '<button type="button" class="btn btn--primary" id="oss-upload-btn">' + esc(t("ossUpload")) + "</button>" +
+        '<button type="button" class="btn" id="oss-new-btn">' + esc(t("newOss")) + "</button>";
+    }
     container.innerHTML =
-      pageHead(t("ossTitle"), t("ossDesc"), can("system:oss:add") ? '<button type="button" class="btn btn--primary" id="oss-new-btn">' + esc(t("newOss")) + "</button>" : "") +
+      pageHead(t("ossTitle"), t("ossDesc"), ossActions) +
       '<section class="panel"><div class="toolbar"><div class="toolbar-group"><input class="input input--search" id="oss-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(ossState.keyword) + '"><button type="button" class="btn" id="oss-search-btn">' + esc(t("search")) + "</button></div><span class=\"panel-note\">" + esc(t("totalRecords", { n: total })) + "</span></div>" +
       '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colFileName")) + "</th><th>" + esc(t("colOriginalName")) + "</th><th>" + esc(t("colService")) + "</th><th>" + esc(t("colUrl")) + '</th><th class="num">' + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
       (rows || '<tr><td colspan="6" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
     var newBtn = container.querySelector("#oss-new-btn");
     if (newBtn) newBtn.addEventListener("click", function () { ossEditor.open(reload); });
+    var uploadBtn = container.querySelector("#oss-upload-btn");
+    if (uploadBtn) uploadBtn.addEventListener("click", async function () {
+      var fileInput = container.querySelector("#oss-upload-input");
+      var file = fileInput && fileInput.files && fileInput.files[0];
+      if (!file) { root.toast(t("ossChooseFile"), "error"); return; }
+      try {
+        var token = root.getToken ? root.getToken() : "";
+        var uploadUrl = root.apiBase + "/api/v1/system/oss-files/upload?fileName=" + encodeURIComponent(file.name) +
+          "&originalName=" + encodeURIComponent(file.name) + "&lang=" + encodeURIComponent(i18n.current());
+        var uploadRes = await fetch(uploadUrl, {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token, "Content-Type": "application/octet-stream" },
+          body: await file.arrayBuffer(),
+        });
+        var uploadBody = await uploadRes.json().catch(function () { return null; });
+        if (!uploadRes.ok || (uploadBody && uploadBody.ok === false)) {
+          throw new Error((uploadBody && (uploadBody.error || uploadBody.msg)) || ("HTTP " + uploadRes.status));
+        }
+        root.toast(t("savedOk"), "success");
+        await reload();
+      } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+    });
+    Array.prototype.forEach.call(container.querySelectorAll('[data-act="download"]'), function (button) {
+      button.addEventListener("click", async function () {
+        try {
+          var token = root.getToken ? root.getToken() : "";
+          var downloadRes = await fetch(root.apiBase + button.getAttribute("data-url"), { headers: { Authorization: "Bearer " + token } });
+          if (!downloadRes.ok) throw new Error("HTTP " + downloadRes.status);
+          var blob = await downloadRes.blob();
+          var link = document.createElement("a");
+          link.href = URL.createObjectURL(blob);
+          link.download = button.getAttribute("data-name") || "download.bin";
+          document.body.appendChild(link);
+          link.click();
+          setTimeout(function () { URL.revokeObjectURL(link.href); if (link.parentNode) link.parentNode.removeChild(link); }, 1000);
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
     var input = container.querySelector("#oss-search");
     var go = function () { ossState.keyword = input.value.trim(); reload(); };
     container.querySelector("#oss-search-btn").addEventListener("click", go);
@@ -4972,6 +5019,195 @@
       ],
     });
   }
+
+  // ==================== Day 9：字段级权限 / 在线用户 / 缓存监控 ====================
+  var fpState = { page: 1, keyword: "" };
+  async function renderFieldPerms(container) {
+    var query = "?page=" + fpState.page + "&pageSize=10&keyword=" + encodeURIComponent(fpState.keyword);
+    var body = await api("GET", "/api/v1/system/field-perms" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && fpState.page > 1) { fpState.page = 1; return renderFieldPerms(container); }
+    var reload = function () { return renderFieldPerms(container); };
+    var rows = items.map(function (r) {
+      var actions = "";
+      if (can("system:field:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(r.perm_id) + '">' + esc(t("edit")) + "</button>";
+      if (can("system:field:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(r.perm_id) + '">' + esc(t("delete")) + "</button>";
+      var typeClass = r.perm_type === "HIDDEN" ? "tag--danger" : "tag--warn";
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.role_key) + "</td>" +
+        '<td class="mono">' + esc(r.table_name) + "</td>" +
+        '<td class="mono">' + esc(r.field_name) + "</td>" +
+        '<td><span class="tag ' + typeClass + '">' + esc(r.perm_type === "HIDDEN" ? t("permHidden") : t("permReadonly")) + "</span></td>" +
+        "<td>" + esc(r.remark || "—") + "</td>" +
+        '<td class="num">' + esc(root.formatDateTime(r.create_time)) + "</td>" +
+        '<td class="actions-cell">' + (actions || "—") + "</td></tr>"
+      );
+    }).join("");
+    container.innerHTML =
+      pageHead(t("fieldPermTitle"), t("fieldPermDesc"), can("system:field:add") ? '<button type="button" class="btn btn--primary" id="fp-new-btn">' + esc(t("newFieldPerm")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="fp-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(fpState.keyword) + '">' +
+      '<button type="button" class="btn" id="fp-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="fp-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colRoleKey")) + "</th><th>" + esc(t("colTableName")) + "</th><th>" + esc(t("colFieldName")) + "</th><th>" + esc(t("colPermType")) + "</th><th>" + esc(t("colRemark")) + '</th><th class="num">' + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" + pagerHtml("fp", fpState.page, pages, total) + "</section>";
+    var newBtn = container.querySelector("#fp-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { openFieldPermEditor(null, reload); });
+    var input = container.querySelector("#fp-search");
+    var go = function () { fpState.keyword = input.value.trim(); fpState.page = 1; reload(); };
+    container.querySelector("#fp-search-btn").addEventListener("click", go);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
+    container.querySelector("#fp-reset-btn").addEventListener("click", function () { fpState.keyword = ""; fpState.page = 1; reload(); });
+    bindPager(container, "fp", fpState, pages, reload);
+    var byId = {};
+    items.forEach(function (r) { byId[String(r.perm_id)] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var act = button.getAttribute("data-act");
+        try {
+          if (act === "edit") { openFieldPermEditor(byId[String(id)], reload); return; }
+          if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+          await api("DELETE", "/api/v1/system/field-perms/" + id);
+          root.toast(t("deletedOk"), "success");
+          await reload();
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+  function openFieldPermEditor(row, onDone) {
+    var isEdit = !!row;
+    var roleOptions = ["admin", "buyer", "keeper", "finance", "translator"].map(function (key) { return { value: key, label: key }; });
+    var typeOptions = [{ value: "HIDDEN", label: t("permHidden") }, { value: "READONLY", label: t("permReadonly") }];
+    root.openModal({
+      title: isEdit ? t("editFieldPerm") : t("newFieldPerm"),
+      body:
+        '<div class="form-grid">' +
+        fieldHtml(t("fpRole"), selectHtml("fp-role", roleOptions, row ? row.role_key : "buyer"), { required: true }) +
+        fieldHtml(t("fpTable"), '<input class="input" id="fp-table" placeholder="bd_material" value="' + esc(row ? row.table_name : "") + '">', { required: true }) +
+        fieldHtml(t("fpField"), '<input class="input" id="fp-field" placeholder="standard_cost" value="' + esc(row ? row.field_name : "") + '">', { required: true }) +
+        fieldHtml(t("fpType"), selectHtml("fp-type", typeOptions, row ? row.perm_type : "HIDDEN"), { required: true }) +
+        fieldHtml(t("colRemark"), '<input class="input" id="fp-remark" value="' + esc(row ? row.remark || "" : "") + '">', { full: true }) +
+        '</div><p class="modal-error" id="fp-error"></p>',
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"), kind: "primary", id: "fp-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#fp-error");
+            errEl.textContent = "";
+            var payload = {
+              roleKey: h.body.querySelector("#fp-role").value,
+              tableName: h.body.querySelector("#fp-table").value.trim(),
+              fieldName: h.body.querySelector("#fp-field").value.trim(),
+              permType: h.body.querySelector("#fp-type").value,
+              remark: h.body.querySelector("#fp-remark").value.trim(),
+            };
+            if (!payload.tableName || !payload.fieldName) { errEl.textContent = t("billRequired"); return; }
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/system/field-perms/" + row.perm_id, payload);
+              else await api("POST", "/api/v1/system/field-perms", payload);
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+  root.registerPage("system/field-perms", renderFieldPerms);
+
+  var onlineState = { page: 1, keyword: "" };
+  async function renderOnlineUsers(container) {
+    var query = "?page=" + onlineState.page + "&pageSize=50&keyword=" + encodeURIComponent(onlineState.keyword);
+    var body = await api("GET", "/api/v1/system/online-users" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var reload = function () { return renderOnlineUsers(container); };
+    var rows = items.map(function (r) {
+      var actions = "";
+      if (can("system:online:force")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="kick" data-id="' + esc(r.session_id) + '">' + esc(t("onlineKick")) + "</button>";
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(String(r.session_id || "").slice(0, 18)) + "…</td>" +
+        "<td>" + esc(r.user_name || "—") + "</td>" +
+        '<td class="mono">' + esc(r.tenant_id || "—") + "</td>" +
+        '<td class="mono">' + esc(r.ipaddr || "—") + "</td>" +
+        '<td class="num">' + esc(root.formatDateTime(r.login_time)) + "</td>" +
+        '<td class="num">' + esc(root.formatDateTime(r.last_seen)) + "</td>" +
+        '<td class="actions-cell">' + (actions || "—") + "</td></tr>"
+      );
+    }).join("");
+    container.innerHTML =
+      pageHead(t("onlineTitle"), t("onlineDesc"), "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="online-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(onlineState.keyword) + '">' +
+      '<button type="button" class="btn" id="online-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="online-refresh-btn">' + esc(t("cacheRefresh")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("onlineBackend")) + ": " + esc(data.backend || "—") + " · " + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colSessionId")) + "</th><th>" + esc(t("colUserName")) + "</th><th>" + esc(t("colTenantId")) + "</th><th>" + esc(t("colIpaddr")) + '</th><th class="num">' + esc(t("colLoginTime")) + '</th><th class="num">' + esc(t("colLastSeen")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+    var input = container.querySelector("#online-search");
+    var go = function () { onlineState.keyword = input.value.trim(); reload(); };
+    container.querySelector("#online-search-btn").addEventListener("click", go);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
+    container.querySelector("#online-refresh-btn").addEventListener("click", reload);
+    Array.prototype.forEach.call(container.querySelectorAll('[data-act="kick"]'), function (button) {
+      button.addEventListener("click", async function () {
+        try {
+          if (!(await root.confirm(t("docActionConfirm", { action: t("onlineKick") }), t("onlineKick"), true))) return;
+          await api("DELETE", "/api/v1/system/online-users/" + encodeURIComponent(button.getAttribute("data-id")));
+          root.toast(t("docActionDone"), "success");
+          await reload();
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+  root.registerPage("system/online-users", renderOnlineUsers);
+
+  async function renderCacheMonitor(container) {
+    var body = await api("GET", "/api/v1/system/cache");
+    var data = body.data || {};
+    var counts = data.counts || {};
+    var reload = function () { return renderCacheMonitor(container); };
+    var clearBtn = function (id, label, scope) {
+      if (!can("system:cache:clear")) return "";
+      return '<button type="button" class="btn" id="' + id + '" data-scope="' + scope + '">' + esc(label) + "</button>";
+    };
+    container.innerHTML =
+      pageHead(t("cacheTitle"), t("cacheDesc"), '<button type="button" class="btn" id="cache-refresh">' + esc(t("cacheRefresh")) + "</button>") +
+      '<section class="panel"><div class="detail-grid" id="cache-cards">' +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("cacheBackend")) + '</span><span class="detail-value" id="cache-backend">' + esc(data.backend || "—") + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("cacheCaptcha")) + '</span><span class="detail-value num" id="cache-captcha">' + esc(counts.captcha === undefined ? 0 : counts.captcha) + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("cacheLoginGuard")) + '</span><span class="detail-value num" id="cache-login-guard">' + esc(counts.loginGuard === undefined ? 0 : counts.loginGuard) + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("cacheSessions")) + '</span><span class="detail-value num" id="cache-sessions">' + esc(counts.sessions === undefined ? 0 : counts.sessions) + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("cacheRevoked")) + '</span><span class="detail-value num" id="cache-revoked">' + esc(counts.revoked === undefined ? 0 : counts.revoked) + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("cacheTotal")) + '</span><span class="detail-value num" id="cache-total">' + esc(data.total === undefined ? 0 : data.total) + "</span></div>" +
+      '</div><div class="toolbar"><div class="toolbar-group">' +
+      clearBtn("cache-clear-captcha", t("cacheClearCaptcha"), "captcha") +
+      clearBtn("cache-clear-guard", t("cacheClearGuard"), "guard") +
+      clearBtn("cache-clear-revoked", t("cacheClearRevoked"), "revoked") +
+      '</div></div></section>';
+    container.querySelector("#cache-refresh").addEventListener("click", reload);
+    Array.prototype.forEach.call(container.querySelectorAll("[data-scope]"), function (button) {
+      button.addEventListener("click", async function () {
+        try {
+          await api("POST", "/api/v1/system/cache/clear?scope=" + encodeURIComponent(button.getAttribute("data-scope")));
+          root.toast(t("docActionDone"), "success");
+          await reload();
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+  root.registerPage("system/cache", renderCacheMonitor);
 
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);

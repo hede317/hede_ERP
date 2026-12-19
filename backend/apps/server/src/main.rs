@@ -36,8 +36,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app = hede_ERP_api::build_router(hede_ERP_api::AppState {
         pool,
-        captcha: Default::default(),
-        login_guard: Default::default(),
+        cache: hede_ERP_api::cache::CacheStore::from_env(),
     });
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     tracing::info!(%bind_addr, "hede_ERP listening");

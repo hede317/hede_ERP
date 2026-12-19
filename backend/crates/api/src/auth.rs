@@ -2,10 +2,7 @@
 //! 验证码存内存（单实例 POC）；生产应换 Redis。JWT 密钥读 HEDE_ERP_JWT_SECRET。
 //! 所有面向用户的提示文案通过 `hede_ERP_common::i18n` 按请求语言（zh/en/pt/fr/ur/bn）返回。
 
-use std::collections::HashMap;
 use std::io::Cursor;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
@@ -21,75 +18,51 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::cache::{now_ms, CacheStore, SessionInfo, CAPTCHA_PREFIX, LOGIN_GUARD_PREFIX};
 use crate::locale;
 use crate::routes::AppState;
 
-#[derive(Clone)]
-pub struct CaptchaEntry {
-    pub code: String,
-    pub expires_at: Instant,
-}
-
-pub type CaptchaStore = Arc<Mutex<HashMap<String, CaptchaEntry>>>;
-
-#[derive(Clone, Debug)]
-pub struct LoginFailState {
-    pub fails: u32,
-    pub window_start: Instant,
-    pub locked_until: Option<Instant>,
-}
-
-/// 登录失败限流（内存，单实例 POC）：10 分钟窗口内连续 5 次密码/账号错误后锁定 5 分钟。
-pub type LoginGuard = Arc<Mutex<HashMap<String, LoginFailState>>>;
-
-const LOGIN_FAIL_WINDOW_SECS: u64 = 600;
-const LOGIN_LOCK_SECS: u64 = 300;
+const LOGIN_FAIL_WINDOW_MS: u64 = 600_000;
+const LOGIN_LOCK_MS: u64 = 300_000;
 const LOGIN_MAX_FAILS: u32 = 5;
 
-fn guard_locked(guard: &LoginGuard, key: &str) -> bool {
-    let Ok(mut store) = guard.lock() else {
-        return false;
-    };
-    let now = Instant::now();
-    if let Some(entry) = store.get(key) {
-        if let Some(until) = entry.locked_until {
-            if until > now {
-                return true;
-            }
-        }
+/// 登录失败限流（内存或 Redis 存储，跨实例一致）：10 分钟窗口内连续 5 次密码/账号错误后锁定 5 分钟。
+fn guard_key(tenant_id: &str, username: &str) -> String {
+    format!("{LOGIN_GUARD_PREFIX}{tenant_id}:{username}")
+}
+
+fn guard_state(cache: &CacheStore, key: &str) -> Option<(u32, u64, u64)> {
+    let text = cache.get(key)?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    Some((
+        value.get("fails").and_then(Value::as_u64).unwrap_or(0) as u32,
+        value.get("window_start").and_then(Value::as_u64).unwrap_or(0),
+        value.get("locked_until").and_then(Value::as_u64).unwrap_or(0),
+    ))
+}
+
+fn guard_locked(cache: &CacheStore, key: &str) -> bool {
+    if let Some((_, _, locked_until)) = guard_state(cache, key) {
+        return locked_until > now_ms();
     }
-    store.retain(|_, entry| match entry.locked_until {
-        Some(until) => until > now,
-        None => now.duration_since(entry.window_start).as_secs() < LOGIN_FAIL_WINDOW_SECS,
-    });
     false
 }
 
-fn guard_record_fail(guard: &LoginGuard, key: &str) {
-    let Ok(mut store) = guard.lock() else {
-        return;
-    };
-    let now = Instant::now();
-    let entry = store.entry(key.to_string()).or_insert(LoginFailState {
-        fails: 0,
-        window_start: now,
-        locked_until: None,
-    });
-    if now.duration_since(entry.window_start).as_secs() >= LOGIN_FAIL_WINDOW_SECS {
-        entry.fails = 0;
-        entry.window_start = now;
-        entry.locked_until = None;
+fn guard_record_fail(cache: &CacheStore, key: &str) {
+    let now = now_ms();
+    let (mut fails, mut window_start, _) = guard_state(cache, key).unwrap_or((0, now, 0));
+    if now.saturating_sub(window_start) >= LOGIN_FAIL_WINDOW_MS || window_start == 0 {
+        fails = 0;
+        window_start = now;
     }
-    entry.fails += 1;
-    if entry.fails >= LOGIN_MAX_FAILS {
-        entry.locked_until = Some(now + Duration::from_secs(LOGIN_LOCK_SECS));
-    }
+    fails += 1;
+    let locked_until = if fails >= LOGIN_MAX_FAILS { now + LOGIN_LOCK_MS } else { 0 };
+    let value = json!({"fails": fails, "window_start": window_start, "locked_until": locked_until});
+    cache.set(key, &value.to_string(), (LOGIN_FAIL_WINDOW_MS + LOGIN_LOCK_MS) / 1000);
 }
 
-fn guard_clear(guard: &LoginGuard, key: &str) {
-    if let Ok(mut store) = guard.lock() {
-        store.remove(key);
-    }
+fn guard_clear(cache: &CacheStore, key: &str) {
+    cache.del(key);
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -165,17 +138,9 @@ async fn captcha_code(
     };
     let img = base64::engine::general_purpose::STANDARD.encode(gif);
     let uuid = Uuid::new_v4().simple().to_string();
-    if let Ok(mut store) = state.captcha.lock() {
-        let now = Instant::now();
-        store.retain(|_, entry| entry.expires_at > now);
-        store.insert(
-            uuid.clone(),
-            CaptchaEntry {
-                code: code.clone(),
-                expires_at: now + Duration::from_secs(300),
-            },
-        );
-    }
+    state
+        .cache
+        .set(&format!("{CAPTCHA_PREFIX}{uuid}"), &code, 300);
     let mut data = json!({"captchaEnabled": true, "uuid": uuid, "img": img, "locale": locale.code()});
     if std::env::var("HEDE_ERP_CAPTCHA_DEBUG").map(|v| v == "true").unwrap_or(false) {
         data["debugCode"] = json!(code);
@@ -199,8 +164,10 @@ pub(crate) struct Claims {
     pub(crate) sub: String,
     pub(crate) tenant_id: String,
     pub(crate) username: String,
-    iat: usize,
-    exp: usize,
+    #[serde(default)]
+    pub(crate) jti: String,
+    pub(crate) iat: usize,
+    pub(crate) exp: usize,
 }
 
 fn jwt_secret() -> String {
@@ -209,12 +176,14 @@ fn jwt_secret() -> String {
 }
 
 /// 写入登录日志（`sys_logininfor`），成功/失败都记录，供「日志审计」页面查询。
-async fn record_login(state: &AppState, user_name: &str, ok: bool, msg: &str) {
+async fn record_login(state: &AppState, tenant_id: &str, user_name: &str, ok: bool, msg: &str) {
     let text: String = msg.chars().take(200).collect();
+    let tenant = if tenant_id.trim().is_empty() { "000000" } else { tenant_id.trim() };
     let _ = sqlx::query(
         "INSERT INTO sys_logininfor (info_id, tenant_id, user_name, ipaddr, status, msg, login_time) \
-         VALUES ((SELECT COALESCE(MAX(info_id), 0) + 1 FROM sys_logininfor), '000000', $1, '127.0.0.1', $2, $3, now())",
+         VALUES ((SELECT COALESCE(MAX(info_id), 0) + 1 FROM sys_logininfor), $1, $2, '127.0.0.1', $3, $4, now())",
     )
+    .bind(tenant)
     .bind(user_name)
     .bind(if ok { "0" } else { "1" })
     .bind(text)
@@ -241,46 +210,42 @@ async fn login(
 
     if tenant_id.is_empty() {
         let m = t(locale, "auth.tenant_required");
-        record_login(&state, &username, false, m).await;
+        record_login(&state, &tenant_id, &username, false, m).await;
         return fail_l(locale, m);
     }
     if username.is_empty() {
         let m = t(locale, "auth.username_required");
-        record_login(&state, &username, false, m).await;
+        record_login(&state, &tenant_id, &username, false, m).await;
         return fail_l(locale, m);
     }
     if password.is_empty() {
         let m = t(locale, "auth.password_required");
-        record_login(&state, &username, false, m).await;
+        record_login(&state, &tenant_id, &username, false, m).await;
         return fail_l(locale, m);
     }
     if code.is_empty() || uuid.is_empty() {
         let m = t(locale, "auth.captcha_required");
-        record_login(&state, &username, false, m).await;
+        record_login(&state, &tenant_id, &username, false, m).await;
         return fail_l(locale, m);
     }
 
-    let captcha_ok = {
-        let mut store = match state.captcha.lock() {
-            Ok(store) => store,
-            Err(_) => return fail_l(locale, t(locale, "auth.captcha_unavailable")),
-        };
-        match store.remove(&uuid) {
-            None => Err(t(locale, "auth.captcha_invalid")),
-            Some(entry) if entry.expires_at <= Instant::now() => Err(t(locale, "auth.captcha_expired")),
-            Some(entry) if !entry.code.eq_ignore_ascii_case(&code) => Err(t(locale, "auth.captcha_wrong")),
-            Some(_) => Ok(()),
-        }
+    let captcha_key = format!("{CAPTCHA_PREFIX}{uuid}");
+    let stored_code = state.cache.get(&captcha_key);
+    state.cache.del(&captcha_key);
+    let captcha_ok = match stored_code {
+        None => Err(t(locale, "auth.captcha_invalid")),
+        Some(entry) if !entry.eq_ignore_ascii_case(&code) => Err(t(locale, "auth.captcha_wrong")),
+        Some(_) => Ok(()),
     };
     if let Err(message) = captcha_ok {
-        record_login(&state, &username, false, message).await;
+        record_login(&state, &tenant_id, &username, false, message).await;
         return fail_l(locale, message);
     }
     // 登录失败限流：连续失败 5 次后临时锁定 5 分钟
-    let guard_key = format!("{tenant_id}:{username}");
-    if guard_locked(&state.login_guard, &guard_key) {
+    let guard_store_key = guard_key(&tenant_id, &username);
+    if guard_locked(&state.cache, &guard_store_key) {
         let m = t(locale, "auth.too_many_attempts");
-        record_login(&state, &username, false, m).await;
+        record_login(&state, &tenant_id, &username, false, m).await;
         return fail_l(locale, m);
     }
 
@@ -296,40 +261,42 @@ async fn login(
         Ok(row) => row,
         Err(_) => {
             let m = t(locale, "auth.user_query_failed");
-            record_login(&state, &username, false, m).await;
+            record_login(&state, &tenant_id, &username, false, m).await;
             return fail_l(locale, m);
         }
     };
     let Some(row) = row else {
-        guard_record_fail(&state.login_guard, &guard_key);
+        guard_record_fail(&state.cache, &guard_store_key);
         let m = t(locale, "auth.user_not_found");
-        record_login(&state, &username, false, m).await;
+        record_login(&state, &tenant_id, &username, false, m).await;
         return fail_l(locale, m);
     };
     let status: Option<String> = row.try_get("status").ok();
     if status.as_deref().unwrap_or("0") != "0" {
         let m = t(locale, "auth.user_disabled");
-        record_login(&state, &username, false, m).await;
+        record_login(&state, &tenant_id, &username, false, m).await;
         return fail_l(locale, m);
     }
     let hash: String = row.try_get("password").unwrap_or_default();
     let password_ok = bcrypt::verify(&password, &hash).unwrap_or(false);
     if !password_ok {
-        guard_record_fail(&state.login_guard, &guard_key);
+        guard_record_fail(&state.cache, &guard_store_key);
         let m = t(locale, "auth.password_wrong");
-        record_login(&state, &username, false, m).await;
+        record_login(&state, &tenant_id, &username, false, m).await;
         return fail_l(locale, m);
     }
-    guard_clear(&state.login_guard, &guard_key);
+    guard_clear(&state.cache, &guard_store_key);
 
     let user_id: i64 = row.try_get("user_id").unwrap_or(0);
     let user_name: String = row.try_get("user_name").unwrap_or_default();
     let now = chrono::Utc::now().timestamp() as usize;
     let expire_in = 24 * 3600usize;
+    let jti = Uuid::new_v4().to_string();
     let claims = Claims {
         sub: user_id.to_string(),
         tenant_id: tenant_id.clone(),
         username: user_name.clone(),
+        jti: jti.clone(),
         iat: now,
         exp: now + expire_in,
     };
@@ -345,7 +312,28 @@ async fn login(
         .bind(user_id)
         .execute(&state.pool)
         .await;
-    record_login(&state, &user_name, true, t(locale, "ok")).await;
+    let ip = headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let login_time = chrono::Utc::now().to_rfc3339();
+    state.cache.save_session(
+        &SessionInfo {
+            jti: jti.clone(),
+            user_id,
+            username: user_name.clone(),
+            tenant_id: tenant_id.clone(),
+            ip,
+            login_time: login_time.clone(),
+            last_seen: login_time,
+            exp: (now + expire_in) as i64,
+        },
+        expire_in as u64,
+    );
+    record_login(&state, &tenant_id, &user_name, true, t(locale, "ok")).await;
 
     ok_l(
         locale,
@@ -362,10 +350,18 @@ async fn login(
 }
 
 async fn logout(
+    State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<LangOnly>,
 ) -> Json<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    if let Ok(claims) = bearer_claims(&headers) {
+        if !claims.jti.is_empty() {
+            state.cache.remove_session(&claims.jti);
+            let ttl = (claims.exp as i64 - chrono::Utc::now().timestamp()).max(1) as u64;
+            state.cache.revoke(&claims.jti, ttl);
+        }
+    }
     Json(json!({"code": 200, "msg": t(locale, "auth.logout_ok"), "data": null}))
 }
 

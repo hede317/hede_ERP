@@ -18,6 +18,7 @@ use hede_ERP_common::ApiEnvelope;
 use sqlx::{PgPool, Row};
 
 use crate::auth;
+use crate::cache::SessionInfo;
 use crate::locale;
 use crate::routes::AppState;
 
@@ -27,6 +28,8 @@ pub struct AuthContext {
     pub tenant_id: String,
     pub user_name: String,
     pub is_admin: bool,
+    /// 当前用户全部角色 key（用于字段级权限匹配；admin 为通配）
+    pub role_keys: Vec<String>,
     pub perms: Arc<HashSet<String>>,
 }
 
@@ -51,6 +54,7 @@ pub async fn load_context(pool: &PgPool, user_id: i64) -> Option<AuthContext> {
         return None;
     }
     let roles = auth::user_roles(pool, user_id).await;
+    let role_keys: Vec<String> = roles.iter().map(|(_, key, _)| key.clone()).collect();
     let is_admin = roles.iter().any(|(_, key, _)| key == "admin");
     let mut perms: HashSet<String> = HashSet::new();
     if !is_admin {
@@ -79,6 +83,7 @@ pub async fn load_context(pool: &PgPool, user_id: i64) -> Option<AuthContext> {
         tenant_id: row.try_get::<String, _>("tenant_id").unwrap_or_default(),
         user_name: row.try_get::<String, _>("user_name").unwrap_or_default(),
         is_admin,
+        role_keys,
         perms: Arc::new(perms),
     })
 }
@@ -519,10 +524,29 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
         Ok(claims) => claims,
         Err(key) => return error_response(StatusCode::UNAUTHORIZED, t(locale, key)),
     };
+    if !claims.jti.is_empty() && state.cache.is_revoked(&claims.jti) {
+        return error_response(StatusCode::UNAUTHORIZED, t(locale, "auth.expired"));
+    }
     let user_id: i64 = claims.sub.parse().unwrap_or(0);
     let Some(ctx) = load_context(&state.pool, user_id).await else {
         return error_response(StatusCode::UNAUTHORIZED, t(locale, "auth.unauthorized"));
     };
+    if !claims.jti.is_empty() {
+        let login_time = chrono::DateTime::from_timestamp(claims.iat as i64, 0)
+            .map(|value| value.to_rfc3339())
+            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        let ip = request_ip(&headers);
+        state.cache.touch_session(&SessionInfo {
+            jti: claims.jti.clone(),
+            user_id: ctx.user_id,
+            username: ctx.user_name.clone(),
+            tenant_id: ctx.tenant_id.clone(),
+            ip,
+            login_time,
+            last_seen: String::new(),
+            exp: claims.exp as i64,
+        });
+    }
     let allowed = match requirement(&method, &path) {
         Requirement::Any => true,
         Requirement::Admin => ctx.is_admin,

@@ -9,15 +9,14 @@ use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::auth::CaptchaStore;
+use crate::cache::CacheStore;
 use crate::error::ApiResult;
 use crate::{auth, erp, generic, i18n_admin, integration, legacy, openapi, rbac, system};
 
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
-    pub captcha: CaptchaStore,
-    pub login_guard: auth::LoginGuard,
+    pub cache: CacheStore,
 }
 
 pub fn build_router(state: AppState) -> Router {

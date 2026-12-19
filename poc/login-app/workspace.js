@@ -208,6 +208,7 @@
   }
 
   root.api = api;
+  root.getToken = getToken;
   root.escapeHtml = escapeHtml;
   root.toast = showToast;
   root.tEnum = enumLabel;
@@ -746,7 +747,9 @@
   logoutBtn.addEventListener("click", async function () {
     logoutBtn.disabled = true;
     try {
-      await fetch(API_BASE + "/auth/logout", { method: "POST" });
+      var logoutHeaders = {};
+      if (state.token) logoutHeaders.Authorization = "Bearer " + state.token;
+      await fetch(API_BASE + "/auth/logout", { method: "POST", headers: logoutHeaders });
     } catch (error) {
       // 后端不可用也允许本地退出
     }

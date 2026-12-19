@@ -61,7 +61,18 @@ pub fn router() -> Router<AppState> {
                 .delete(crate::erp::system_extra::notice_remove),
         )
         .route("/oss-files", get(crate::erp::system_extra::oss_list).post(crate::erp::system_extra::oss_create))
+        .route("/oss-files/upload", axum::routing::post(crate::erp::system_extra::oss_upload))
+        .route("/oss-files/download/{oss_id}", get(crate::erp::system_extra::oss_download))
         .route("/oss-files/{oss_id}", axum::routing::delete(crate::erp::system_extra::oss_remove))
+        .route("/field-perms", get(crate::system_day9::field_perm_list).post(crate::system_day9::field_perm_create))
+        .route(
+            "/field-perms/{perm_id}",
+            axum::routing::put(crate::system_day9::field_perm_update).delete(crate::system_day9::field_perm_remove),
+        )
+        .route("/online-users", get(crate::system_day9::online_list))
+        .route("/online-users/{jti}", axum::routing::delete(crate::system_day9::online_kick))
+        .route("/cache", get(crate::system_day9::cache_stats))
+        .route("/cache/clear", axum::routing::post(crate::system_day9::cache_clear))
         .route("/configs", get(list_configs).post(create_config))
         .route(
             "/configs/{config_id}",
@@ -184,6 +195,7 @@ async fn user_row(conn: &mut PgConnection, locale: Locale, user_id: i64) -> Resu
 pub async fn list_users(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
@@ -194,10 +206,10 @@ pub async fn list_users(
     let mut conn = state.pool.acquire().await?;
     let total = util::scalar(
         &mut conn,
-        "SELECT COUNT(*)::text FROM sys_user u WHERE u.del_flag = '0' \
+        "SELECT COUNT(*)::text FROM sys_user u WHERE u.del_flag = '0' AND u.tenant_id = $3 \
          AND (CAST($1 AS text) IS NULL OR u.user_name ILIKE '%' || $1 || '%' OR u.nick_name ILIKE '%' || $1 || '%' OR u.phonenumber ILIKE '%' || $1 || '%') \
          AND (CAST($2 AS text) IS NULL OR u.status = $2)",
-        &[kw.clone(), status.clone()],
+        &[kw.clone(), status.clone(), util::opt(&auth.tenant_id)],
     )
     .await?
     .unwrap_or_else(|| "0".to_string())
@@ -210,14 +222,14 @@ pub async fn list_users(
                          FROM sys_user_role ur JOIN sys_role r ON r.role_id = ur.role_id \
                          WHERE ur.user_id = u.user_id AND r.del_flag = '0'), '[]'::json) AS roles, \
                COALESCE((SELECT array_agg(ur.role_id) FROM sys_user_role ur WHERE ur.user_id = u.user_id), '{}') AS role_ids \
-        FROM sys_user u WHERE u.del_flag = '0' \
+        FROM sys_user u WHERE u.del_flag = '0' AND u.tenant_id = $5 \
           AND (CAST($1 AS text) IS NULL OR u.user_name ILIKE '%' || $1 || '%' OR u.nick_name ILIKE '%' || $1 || '%' OR u.phonenumber ILIKE '%' || $1 || '%') \
           AND (CAST($2 AS text) IS NULL OR u.status = $2) \
         ORDER BY u.user_id LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t";
     let items = util::rows(
         &mut conn,
         sql,
-        &[kw, status, util::opt(page_size), util::opt((page - 1) * page_size)],
+        &[kw, status, util::opt(page_size), util::opt((page - 1) * page_size), util::opt(&auth.tenant_id)],
     )
     .await?;
     Ok(Json(ApiEnvelope::ok(json!({
@@ -231,6 +243,7 @@ pub async fn list_users(
 pub async fn create_user(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -255,8 +268,8 @@ pub async fn create_user(
     let conn = &mut *tx;
     let existing = util::scalar(
         conn,
-        "SELECT 1::text FROM sys_user WHERE tenant_id = '000000' AND user_name = $1 AND del_flag = '0'",
-        &[util::opt(&user_name)],
+        "SELECT 1::text FROM sys_user WHERE tenant_id = $2 AND user_name = $1 AND del_flag = '0'",
+        &[util::opt(&user_name), util::opt(&auth.tenant_id)],
     )
     .await?;
     if existing.is_some() {
@@ -268,7 +281,7 @@ pub async fn create_user(
     util::exec(
         conn,
         "INSERT INTO sys_user (user_id, tenant_id, user_name, nick_name, user_type, email, phonenumber, sex, password, status, del_flag, create_dept, create_by, create_time, update_time) \
-         VALUES (CAST($1 AS bigint), '000000', $2, $3, 'sys_user', $4, $5, '0', $6, $7, '0', 103, 1, now(), now())",
+         VALUES (CAST($1 AS bigint), $8, $2, $3, 'sys_user', $4, $5, '0', $6, $7, '0', 103, 1, now(), now())",
         &[
             util::opt(user_id),
             util::opt(&user_name),
@@ -277,6 +290,7 @@ pub async fn create_user(
             phone,
             util::opt(hash),
             util::opt(&status),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -289,6 +303,7 @@ pub async fn create_user(
 pub async fn update_user(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(user_id): Path<i64>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
@@ -300,8 +315,8 @@ pub async fn update_user(
     let current = util::one(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT user_id, nick_name, email, phonenumber, status FROM sys_user \
-         WHERE user_id = CAST($1 AS bigint) AND del_flag = '0') t",
-        &[util::opt(user_id)],
+         WHERE user_id = CAST($1 AS bigint) AND del_flag = '0' AND tenant_id = $2) t",
+        &[util::opt(user_id), util::opt(&auth.tenant_id)],
     )
     .await?
     .ok_or_else(|| util::not_found(locale, "sys.user_not_found"))?;
@@ -343,13 +358,14 @@ pub async fn update_user(
     util::exec(
         conn,
         "UPDATE sys_user SET nick_name = $2, email = $3, phonenumber = $4, status = $5, update_time = now() \
-         WHERE user_id = CAST($1 AS bigint)",
+         WHERE user_id = CAST($1 AS bigint) AND tenant_id = $6",
         &[
             util::opt(user_id),
             util::opt(&nick_name),
             email,
             phone,
             util::opt(&status),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -362,8 +378,8 @@ pub async fn update_user(
             .map_err(|err| ApiError::from(AppError::Internal(err.to_string())))?;
         util::exec(
             conn,
-            "UPDATE sys_user SET password = $2, update_time = now() WHERE user_id = CAST($1 AS bigint)",
-            &[util::opt(user_id), util::opt(hash)],
+            "UPDATE sys_user SET password = $2, update_time = now() WHERE user_id = CAST($1 AS bigint) AND tenant_id = $3",
+            &[util::opt(user_id), util::opt(hash), util::opt(&auth.tenant_id)],
         )
         .await?;
     }
@@ -378,6 +394,7 @@ pub async fn update_user(
 pub async fn remove_user(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(user_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
@@ -390,8 +407,8 @@ pub async fn remove_user(
     let conn = &mut *tx;
     let exists = util::scalar(
         conn,
-        "SELECT 1::text FROM sys_user WHERE user_id = CAST($1 AS bigint) AND del_flag = '0'",
-        &[util::opt(user_id)],
+        "SELECT 1::text FROM sys_user WHERE user_id = CAST($1 AS bigint) AND del_flag = '0' AND tenant_id = $2",
+        &[util::opt(user_id), util::opt(&auth.tenant_id)],
     )
     .await?;
     if exists.is_none() {
@@ -399,8 +416,8 @@ pub async fn remove_user(
     }
     util::exec(
         conn,
-        "UPDATE sys_user SET del_flag = '2', status = '1', update_time = now() WHERE user_id = CAST($1 AS bigint)",
-        &[util::opt(user_id)],
+        "UPDATE sys_user SET del_flag = '2', status = '1', update_time = now() WHERE user_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(user_id), util::opt(&auth.tenant_id)],
     )
     .await?;
     util::exec(
@@ -433,6 +450,7 @@ async fn role_row(conn: &mut PgConnection, locale: Locale, role_id: i64) -> Resu
 pub async fn list_roles(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
@@ -442,9 +460,9 @@ pub async fn list_roles(
     let mut conn = state.pool.acquire().await?;
     let total = util::scalar(
         &mut conn,
-        "SELECT COUNT(*)::text FROM sys_role r WHERE r.del_flag = '0' \
+        "SELECT COUNT(*)::text FROM sys_role r WHERE r.del_flag = '0' AND r.tenant_id = $2 \
          AND (CAST($1 AS text) IS NULL OR r.role_name ILIKE '%' || $1 || '%' OR r.role_key ILIKE '%' || $1 || '%')",
-        &[kw.clone()],
+        &[kw.clone(), util::opt(&auth.tenant_id)],
     )
     .await?
     .unwrap_or_else(|| "0".to_string())
@@ -455,13 +473,13 @@ pub async fn list_roles(
                COALESCE((SELECT array_agg(rm.menu_id) FROM sys_role_menu rm WHERE rm.role_id = r.role_id), '{}') AS menu_ids, \
                (SELECT COUNT(*) FROM sys_user_role ur JOIN sys_user u ON u.user_id = ur.user_id \
                 WHERE ur.role_id = r.role_id AND u.del_flag = '0') AS user_count \
-        FROM sys_role r WHERE r.del_flag = '0' \
+        FROM sys_role r WHERE r.del_flag = '0' AND r.tenant_id = $4 \
           AND (CAST($1 AS text) IS NULL OR r.role_name ILIKE '%' || $1 || '%' OR r.role_key ILIKE '%' || $1 || '%') \
         ORDER BY r.role_sort, r.role_id LIMIT CAST($2 AS bigint) OFFSET CAST($3 AS bigint)) t";
     let items = util::rows(
         &mut conn,
         sql,
-        &[kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+        &[kw, util::opt(page_size), util::opt((page - 1) * page_size), util::opt(&auth.tenant_id)],
     )
     .await?;
     Ok(Json(ApiEnvelope::ok(json!({
@@ -475,6 +493,7 @@ pub async fn list_roles(
 pub async fn create_role(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -495,8 +514,8 @@ pub async fn create_role(
     let conn = &mut *tx;
     let dup = util::scalar(
         conn,
-        "SELECT 1::text FROM sys_role WHERE tenant_id = '000000' AND role_key = $1 AND del_flag = '0'",
-        &[util::opt(&role_key)],
+        "SELECT 1::text FROM sys_role WHERE tenant_id = $2 AND role_key = $1 AND del_flag = '0'",
+        &[util::opt(&role_key), util::opt(&auth.tenant_id)],
     )
     .await?;
     if dup.is_some() {
@@ -506,7 +525,7 @@ pub async fn create_role(
     util::exec(
         conn,
         "INSERT INTO sys_role (role_id, tenant_id, role_name, role_key, role_sort, data_scope, status, del_flag, create_dept, create_by, create_time, update_time, remark) \
-         VALUES (CAST($1 AS bigint), '000000', $2, $3, CAST($4 AS int), '1', $5, '0', 103, 1, now(), now(), $6)",
+         VALUES (CAST($1 AS bigint), $7, $2, $3, CAST($4 AS int), '1', $5, '0', 103, 1, now(), now(), $6)",
         &[
             util::opt(role_id),
             util::opt(&role_name),
@@ -514,6 +533,7 @@ pub async fn create_role(
             util::opt(role_sort),
             util::opt(&status),
             util::opt(remark),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -526,6 +546,7 @@ pub async fn create_role(
 pub async fn update_role(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(role_id): Path<i64>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
@@ -537,8 +558,8 @@ pub async fn update_role(
     let current = util::one(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT role_id, role_name, role_key, role_sort, status, remark FROM sys_role \
-         WHERE role_id = CAST($1 AS bigint) AND del_flag = '0') t",
-        &[util::opt(role_id)],
+         WHERE role_id = CAST($1 AS bigint) AND del_flag = '0' AND tenant_id = $2) t",
+        &[util::opt(role_id), util::opt(&auth.tenant_id)],
     )
     .await?
     .ok_or_else(|| util::not_found(locale, "sys.role_not_found"))?;
@@ -574,8 +595,8 @@ pub async fn update_role(
     if role_key != current_key {
         let dup = util::scalar(
             conn,
-            "SELECT 1::text FROM sys_role WHERE tenant_id = '000000' AND role_key = $1 AND del_flag = '0' AND role_id <> CAST($2 AS bigint)",
-            &[util::opt(&role_key), util::opt(role_id)],
+            "SELECT 1::text FROM sys_role WHERE tenant_id = $3 AND role_key = $1 AND del_flag = '0' AND role_id <> CAST($2 AS bigint)",
+            &[util::opt(&role_key), util::opt(role_id), util::opt(&auth.tenant_id)],
         )
         .await?;
         if dup.is_some() {
@@ -585,7 +606,7 @@ pub async fn update_role(
     util::exec(
         conn,
         "UPDATE sys_role SET role_name = $2, role_key = $3, role_sort = CAST($4 AS int), status = $5, remark = $6, update_time = now() \
-         WHERE role_id = CAST($1 AS bigint)",
+         WHERE role_id = CAST($1 AS bigint) AND tenant_id = $7",
         &[
             util::opt(role_id),
             util::opt(&role_name),
@@ -593,6 +614,7 @@ pub async fn update_role(
             util::opt(role_sort),
             util::opt(&status),
             util::opt(remark),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -609,6 +631,7 @@ pub async fn update_role(
 pub async fn remove_role(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(role_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
@@ -621,8 +644,8 @@ pub async fn remove_role(
     let conn = &mut *tx;
     let exists = util::scalar(
         conn,
-        "SELECT 1::text FROM sys_role WHERE role_id = CAST($1 AS bigint) AND del_flag = '0'",
-        &[util::opt(role_id)],
+        "SELECT 1::text FROM sys_role WHERE role_id = CAST($1 AS bigint) AND del_flag = '0' AND tenant_id = $2",
+        &[util::opt(role_id), util::opt(&auth.tenant_id)],
     )
     .await?;
     if exists.is_none() {
@@ -647,8 +670,8 @@ pub async fn remove_role(
     .await?;
     util::exec(
         conn,
-        "UPDATE sys_role SET del_flag = '2', update_time = now() WHERE role_id = CAST($1 AS bigint)",
-        &[util::opt(role_id)],
+        "UPDATE sys_role SET del_flag = '2', update_time = now() WHERE role_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(role_id), util::opt(&auth.tenant_id)],
     )
     .await?;
     tx.commit().await?;

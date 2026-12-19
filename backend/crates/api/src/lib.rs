@@ -2,6 +2,7 @@
 #![allow(non_snake_case)]
 
 pub mod auth;
+pub mod cache;
 pub mod erp;
 pub mod error;
 pub mod generic;
@@ -13,5 +14,6 @@ pub mod openapi;
 pub mod rbac;
 pub mod routes;
 pub mod system;
+pub mod system_day9;
 
 pub use routes::{AppState, build_router};

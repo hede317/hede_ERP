@@ -4,9 +4,9 @@
 //! 说明：这是“通用数据访问层”，不等于原版每个模块的业务规则（业务单据状态机、
 //! 过账、库存预留等仍由专门模块实现）。对敏感/二进制列（bytea 等）不开放读写。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::{t, Locale};
@@ -17,6 +17,7 @@ use sqlx::{PgPool, Row};
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 const RESERVED_PARAMS: &[&str] = &[
@@ -271,6 +272,53 @@ async fn fetch_row_by_pk(
     }))
 }
 
+fn tenant_scoped(meta: &TableMeta) -> bool {
+    meta.name != "sys_tenant" && meta.column("tenant_id").is_some()
+}
+
+/// 读取当前用户角色在目标表上的字段级权限配置（HIDDEN / READONLY）；admin 不受限。
+async fn load_field_perms(pool: &PgPool, auth: &AuthContext, table: &str) -> HashMap<String, String> {
+    if auth.is_admin {
+        return HashMap::new();
+    }
+    let rows = sqlx::query(
+        "SELECT role_key, field_name, perm_type FROM sys_field_perm WHERE tenant_id = $1 AND table_name = $2",
+    )
+    .bind(&auth.tenant_id)
+    .bind(table)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let roles: HashSet<&str> = auth.role_keys.iter().map(String::as_str).collect();
+    let mut map: HashMap<String, String> = HashMap::new();
+    for row in rows {
+        let role_key: String = row.try_get::<String, _>("role_key").unwrap_or_default();
+        if !roles.contains(role_key.as_str()) {
+            continue;
+        }
+        let field: String = row.try_get::<String, _>("field_name").unwrap_or_default();
+        let perm_type: String = row.try_get::<String, _>("perm_type").unwrap_or_default().to_uppercase();
+        let replace = match map.get(&field) {
+            None => true,
+            Some(existing) => existing != "HIDDEN",
+        };
+        if replace {
+            map.insert(field, perm_type);
+        }
+    }
+    map
+}
+
+fn strip_response_fields(row: &mut Value, perms: &HashMap<String, String>) {
+    if let Value::Object(map) = row {
+        for (field, perm_type) in perms {
+            if perm_type == "HIDDEN" {
+                map.remove(field);
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
@@ -363,6 +411,7 @@ pub async fn meta_table_detail(
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(table): Path<String>,
     Query(params): Query<HashMap<String, String>>,
 ) -> ApiResult<PageData<Value>> {
@@ -370,6 +419,12 @@ pub async fn list(
     let Some(meta) = load_table_meta(&state.pool, &table).await? else {
         return Err(ApiError::from(AppError::BadRequest(t(locale, "gen.table_not_found").to_string())));
     };
+    let perms = load_field_perms(&state.pool, &auth, &meta.name).await;
+    let hidden: HashSet<String> = perms
+        .iter()
+        .filter(|(_, perm_type)| perm_type.as_str() == "HIDDEN")
+        .map(|(field, _)| field.clone())
+        .collect();
     let page = params
         .get("page")
         .or_else(|| params.get("pageNum"))
@@ -384,7 +439,11 @@ pub async fn list(
         .clamp(1, 200);
     let keyword = params.get("keyword").map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
 
-    let readable = meta.readable_columns();
+    let readable: Vec<&ColumnMeta> = meta
+        .readable_columns()
+        .into_iter()
+        .filter(|column| !hidden.contains(&column.name))
+        .collect();
     let select_cols = readable
         .iter()
         .map(|column| quote_ident(&column.name))
@@ -395,6 +454,10 @@ pub async fn list(
     let mut conditions: Vec<String> = Vec::new();
     if meta.has_del_flag {
         conditions.push("\"del_flag\" = '0'".to_string());
+    }
+    if tenant_scoped(&meta) {
+        binds.push(Some(auth.tenant_id.clone()));
+        conditions.push(format!("CAST(\"tenant_id\" AS text) = ${}", binds.len()));
     }
 
     // 列等值过滤（除保留参数外，所有能匹配到列的查询参数都作为过滤条件）
@@ -519,6 +582,7 @@ fn bind_filter_value(
 pub async fn get_one(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path((table, id)): Path<(String, String)>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, None);
@@ -528,8 +592,15 @@ pub async fn get_one(
     let Some(pk_column) = meta.single_pk() else {
         return Err(ApiError::from(AppError::BadRequest(t(locale, "gen.no_primary_key").to_string())));
     };
+    let perms = load_field_perms(&state.pool, &auth, &meta.name).await;
     match fetch_row_by_pk(&state.pool, &meta, pk_column, &id).await? {
-        Some(row) => Ok(Json(ApiEnvelope::ok(row))),
+        Some(mut row) => {
+            if tenant_scoped(&meta) && row.get("tenant_id").and_then(Value::as_str) != Some(auth.tenant_id.as_str()) {
+                return Err(ApiError::from(AppError::NotFound(t(locale, "gen.record_not_found").to_string())));
+            }
+            strip_response_fields(&mut row, &perms);
+            Ok(Json(ApiEnvelope::ok(row)))
+        }
         None => Err(ApiError::from(AppError::NotFound(t(locale, "gen.record_not_found").to_string()))),
     }
 }
@@ -537,6 +608,7 @@ pub async fn get_one(
 pub async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(table): Path<String>,
     body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> ApiResult<Value> {
@@ -544,6 +616,8 @@ pub async fn create(
     let Some(meta) = load_table_meta(&state.pool, &table).await? else {
         return Err(ApiError::from(AppError::BadRequest(t(locale, "gen.table_not_found").to_string())));
     };
+    let perms = load_field_perms(&state.pool, &auth, &meta.name).await;
+    let scoped = tenant_scoped(&meta);
     let payload = match body {
         Ok(Json(Value::Object(map))) => map,
         _ => {
@@ -555,6 +629,9 @@ pub async fn create(
 
     let mut supplied: HashMap<&str, &Value> = HashMap::new();
     for (key, value) in &payload {
+        if perms.contains_key(key) || (scoped && key == "tenant_id") {
+            continue;
+        }
         if let Some(column) = meta.column(key) {
             if column.writable() {
                 supplied.insert(key.as_str(), value);
@@ -629,6 +706,12 @@ pub async fn create(
         }
     }
 
+    if scoped {
+        if let Some(column) = meta.column("tenant_id") {
+            push_column(column, Some(auth.tenant_id.clone()));
+        }
+    }
+
     // 自动写入 create_time / update_time
     for time_col in ["create_time", "update_time"] {
         if let Some(column) = meta.column(time_col) {
@@ -669,7 +752,8 @@ pub async fn create(
     }
 
     if let (Some(pk_column), Some(id)) = (single_pk, pk_value) {
-        if let Some(created) = fetch_row_by_pk(&state.pool, &meta, pk_column, &id).await? {
+        if let Some(mut created) = fetch_row_by_pk(&state.pool, &meta, pk_column, &id).await? {
+            strip_response_fields(&mut created, &perms);
             return Ok(Json(ApiEnvelope::ok(created)));
         }
     }
@@ -679,6 +763,7 @@ pub async fn create(
 pub async fn update(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path((table, id)): Path<(String, String)>,
     body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> ApiResult<Value> {
@@ -686,6 +771,8 @@ pub async fn update(
     let Some(meta) = load_table_meta(&state.pool, &table).await? else {
         return Err(ApiError::from(AppError::BadRequest(t(locale, "gen.table_not_found").to_string())));
     };
+    let perms = load_field_perms(&state.pool, &auth, &meta.name).await;
+    let scoped = tenant_scoped(&meta);
     let Some(pk_column) = meta.single_pk() else {
         return Err(ApiError::from(AppError::BadRequest(t(locale, "gen.no_primary_key").to_string())));
     };
@@ -702,6 +789,9 @@ pub async fn update(
     let mut binds: Vec<Option<String>> = Vec::new();
     let mut provided: HashMap<&str, &Value> = HashMap::new();
     for (key, value) in &payload {
+        if perms.contains_key(key) || (scoped && key == "tenant_id") {
+            continue;
+        }
         if let Some(column) = meta.column(key) {
             if column.writable() {
                 provided.insert(key.as_str(), value);
@@ -743,12 +833,19 @@ pub async fn update(
     }
     let cast = pk_column.cast_type().unwrap_or("text");
     binds.push(Some(id.clone()));
+    let id_idx = binds.len();
+    let tenant_sql = if scoped {
+        binds.push(Some(auth.tenant_id.clone()));
+        format!(" AND CAST(\"tenant_id\" AS text) = ${}", binds.len())
+    } else {
+        String::new()
+    };
     let sql = format!(
-        "UPDATE {table} SET {sets} WHERE {pk} = CAST(${idx} AS {cast})",
+        "UPDATE {table} SET {sets} WHERE {pk} = CAST(${idx} AS {cast}){tenant_sql}",
         sets = sets.join(", "),
         table = quote_ident(&meta.name),
         pk = quote_ident(&pk_column.name),
-        idx = binds.len(),
+        idx = id_idx,
     );
     let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
     for bind in &binds {
@@ -764,7 +861,10 @@ pub async fn update(
         return Err(ApiError::from(AppError::NotFound(t(locale, "gen.record_not_found").to_string())));
     }
     match fetch_row_by_pk(&state.pool, &meta, pk_column, &id).await? {
-        Some(row) => Ok(Json(ApiEnvelope::ok(row))),
+        Some(mut row) => {
+            strip_response_fields(&mut row, &perms);
+            Ok(Json(ApiEnvelope::ok(row)))
+        }
         None => Err(ApiError::from(AppError::NotFound(t(locale, "gen.record_not_found").to_string()))),
     }
 }
@@ -772,31 +872,41 @@ pub async fn update(
 pub async fn remove(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path((table, id)): Path<(String, String)>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, None);
     let Some(meta) = load_table_meta(&state.pool, &table).await? else {
         return Err(ApiError::from(AppError::BadRequest(t(locale, "gen.table_not_found").to_string())));
     };
+    let scoped = tenant_scoped(&meta);
     let Some(pk_column) = meta.single_pk() else {
         return Err(ApiError::from(AppError::BadRequest(t(locale, "gen.no_primary_key").to_string())));
     };
     let cast = pk_column.cast_type().unwrap_or("text");
+    let tenant_sql = if scoped {
+        " AND CAST(\"tenant_id\" AS text) = $2".to_string()
+    } else {
+        String::new()
+    };
     let sql = if meta.has_del_flag {
         format!(
-            "UPDATE {table} SET \"del_flag\" = '1' WHERE {pk} = CAST($1 AS {cast})",
+            "UPDATE {table} SET \"del_flag\" = '1' WHERE {pk} = CAST($1 AS {cast}){tenant_sql}",
             table = quote_ident(&meta.name),
             pk = quote_ident(&pk_column.name),
         )
     } else {
         format!(
-            "DELETE FROM {table} WHERE {pk} = CAST($1 AS {cast})",
+            "DELETE FROM {table} WHERE {pk} = CAST($1 AS {cast}){tenant_sql}",
             table = quote_ident(&meta.name),
             pk = quote_ident(&pk_column.name),
         )
     };
-    let result = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(&id)
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(&id);
+    if scoped {
+        query = query.bind(&auth.tenant_id);
+    }
+    let result = query
         .execute(&state.pool)
         .await
         .map_err(|err| {

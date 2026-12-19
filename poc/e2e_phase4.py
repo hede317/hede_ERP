@@ -200,7 +200,7 @@ def main():
         page.select_option("#cfg-type", "Y")
         page.click("#cfg-save")
         page.wait_for_selector("#modal-root .modal-backdrop", state="detached", timeout=8000)
-        page.wait_for_selector('.page tbody tr:has-text("ui.test.key"):has-text("2")', timeout=7000)
+        page.wait_for_selector('.page tbody tr:has-text("ui.test.key"):has-text("是")', timeout=7000)
         check("config updated", "是" in page.locator('.page tbody tr:has-text("ui.test.key")').inner_text(), page.locator('.page tbody tr:has-text("ui.test.key")').inner_text())
         row = page.locator('.page tbody tr:has-text("ui.test.key")')
         row.locator('[data-act="delete"]').click()

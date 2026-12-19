@@ -381,3 +381,17 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 踩坑记录 | ① MRP 明细列 `numeric(18,4)` 需先把 6 位微单位换算为 4 位小数单位再格式化，否则数值放大 100 倍；② `wm_sn` 无 `rule_version` 列（在规则表上），生成插入移除该列；③ 序列号续号必须按 `base` 前缀截取子串，不能直接取末尾数字（日期数字全为数字会并入流水）；④ `bd_serial_number_rule.rule_type` NOT NULL 无默认绕过 → 引擎字段设必填；⑤ 账龄改用 `fin_settlement` 后，原版迁移的 17 条历史核销会抵减对应发票余额，测试需按返回的动态余额断言；⑥ 现金流量表按期间测试按 12 期逐期求和更稳健（其他测试会在非 11/12 期产生凭证） |
 | 仍未做 | 通用 BPMN 引擎、MES IPQC/OQC / 点检 / OEE / SPC、标准成本与差异、APS 高级排程、IoT 告警规则、AI 文档解析与向量检索、IM 会话推送、支付对账/退款、报表设计器、OSS 文件上传、在线用户/缓存监控、验证码 Redis 化、租户隔离/字段级权限 |
 
+## 21. Day 9：系统与安全收尾（验证码/会话 Redis、租户隔离、字段级权限、OSS 上传、在线用户/缓存监控）（2026-12-19）
+
+| 块 | 状态 |
+| --- | --- |
+| Redis 缓存与会话 | `cache.rs` 零新增依赖 RESP 客户端；`HEDE_ERP_REDIS_URL` 探测失败/未配置回退内存；验证码 `hederp:captcha:*`（300s、一次性）、登录限流 `hederp:loginguard:*`（10 分钟 5 次锁 5 分钟）、JWT 新增 `jti` 与在线会话 `hederp:session:*`、吊销黑名单 `hederp:revoked:*`；中间件刷新 `last_seen` 并校验吊销；`/auth/logout` 吊销当前令牌；`GET /system/cache` 统计、`POST /system/cache/clear?scope=captcha|guard|revoked|all` 清理；页面 423 缓存监控 |
+| 在线用户 | `GET /api/v1/system/online-users`（租户过滤/关键字/分页/返回存储后端）、`DELETE /{jti}` 强制下线（吊销至过期，后续请求 401）；页面 422，按钮 `system:online:force` |
+| 租户隔离 | 迁移 019 种子第二租户 `100001`（`t2admin/admin123`，role_id 6）；`bill.rs` 全部单据引擎（列表/详情/增改删/动作/明细/库存过账）按租户过滤与写入（`sys_tenant` 平台级除外）；`generic.rs` 自动租户过滤、创建强制当前租户、忽略伪造 `tenant_id`、跨租户 404；系统用户与角色 CRUD 按租户隔离；`options.rs` 公共下拉按租户（租户二初始为空）；OSS 列表/下载/删除按租户 |
+| 字段级权限 | `sys_field_perm`（唯一 `tenant_id, role_key, table_name, field_name`）；`GET/POST /system/field-perms`、`PUT/DELETE /{perm_id}`（校验表/列存在与唯一）；`generic.rs` 对非 admin 按角色应用 `HIDDEN`（响应移除 + 写入忽略）与 `READONLY`（响应可见 + 写入忽略）；页面 421，按钮 `system:field:add/edit/delete` |
+| OSS 上传 | `POST /system/oss-files/upload?fileName=&originalName=`（原始字节 ≤20MB，`sys.upload_too_large`）、`GET /system/oss-files/download/{id}`（租户校验 + `Content-Disposition: attachment`）、删除同步清理本地文件；`HEDE_ERP_OSS_DIR`（默认 `data/oss`）；页面 413 增加文件选择/上传/下载 |
+| 权限与词条 | `i18n.rs` 131→133（`sys.field_invalid`、`sys.upload_too_large`）；迁移 019：`sys_field_perm` 表、第 2 租户、3 页面（421/422/423）+ 5 按钮（821~825）+ 78 条词条（菜单 8/表 1/列 4 键 × 6）→ `sys_i18n_entry` 5,712 条 / 952 键零缺失；菜单 350（6 目录 + 81 页 + 263 按钮）；`DICT15` 35 键（1,109 键 × 6） |
+| 验收 | 后端 `phase14_test.py` 83/83（需 Redis 模式）；前端 `e2e_phase14.py` 20/20；干净库 28 套全绿共 1,250 项（后端 14 套 904 + 前端 14 套 346）；647+1=648 张表 / 5,712 词条 / 350 菜单 / 2 租户 / 6 角色 / 6 用户；截图 115 张 |
+| 踩坑记录 | ① Axum 处理函数中 `Extension`（FromRequestParts）必须位于 `Json` 等 body 提取器之前，`bill_api!` 宏的 create/update 顺序放错导致全量 Handler 不满足；② 通用数据接口写入需显式跳过伪造 `tenant_id` 并用当前租户覆盖，跨租户 update/delete 需 SQL 层带 tenant 条件而不能只查后改；③ 角色列表/创建/改删也需按租户过滤，否则旧测试「5 个角色」与隔离口径不一致；④ 测试 raw Redis GET 解析不要用响应中不存在的 `AUTH` 字符串定位；⑤ e2e_phase4 参数更新等待选择器 `:has-text("2")` 会命中日期 `2026/12/19` 导致读到旧行，改为等待「是」；⑥ `wm_batch` 唯一键含 `tenant_id`，同编码跨租户可共存，正好用于验证租户唯一性 |
+| 仍未做 | 通用 BPMN 引擎、MES IPQC/OQC / 点检 / OEE / SPC、标准成本与差异、APS 高级排程、IoT 告警规则、AI 文档解析与向量检索、IM 会话推送、支付对账/退款、报表设计器、MinIO 对象存储、字段级权限覆盖全部专用业务接口、在线用户分页大数据量、验证码图形混淆增强；生产部署仍需关闭 `HEDE_ERP_CAPTCHA_DEBUG`、替换演示账号/密钥、配置 `HEDE_ERP_CORS_ORIGINS`、仅可信内网开启 `HEDE_ERP_WEBHOOK_ALLOW_PRIVATE` |
+

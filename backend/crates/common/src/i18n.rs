@@ -312,6 +312,7 @@ fn lookup(key: &str) -> Option<[&'static str; 6]> {
         "material.concurrent" => ["物料已被其他操作修改，请刷新后重试", "Material was modified by another operation, please refresh and retry", "O material foi modificado por outra operação, atualize e tente novamente", "Le matériau a été modifié par une autre opération, veuillez actualiser et réessayer", "مواد کسی دوسرے عمل سے تبدیل ہو چکا ہے، ریفریش کر کے دوبارہ کوشش کریں", "অন্য একটি কাজে উপাদান পরিবর্তিত হয়েছে, রিফ্রেশ করে আবার চেষ্টা করুন"],
         "material.id_invalid" => ["物料ID格式不正确", "Invalid material ID format", "Formato de ID de material inválido", "Format d'ID de matériau invalide", "مواد آئی ڈی کا فارمیٹ غلط ہے", "উপাদান আইডির বিন্যাস অবৈধ"],
         "material.id_required" => ["物料ID不能为空", "Material ID is required", "O ID do material é obrigatório", "L'ID du matériau est obligatoire", "مواد آئی ڈی درکار ہے", "উপাদান আইডি আবশ্যক"],
+        "pay.refund_exceeds" => ["退款金额超过可退金额", "Refund amount exceeds the refundable amount", "O valor do reembolso excede o valor reembolsável", "Le montant du remboursement dépasse le montant remboursable", "رقم واپسی قابل واپسی رقم سے زیادہ ہے", "ফেরতের পরিমাণ ফেরতযোগ্য পরিমাণের চেয়ে বেশি"],
         _ => return None,
     };
     let _ = pick;

@@ -34,6 +34,7 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "127.0.0.1:8082".to_string())
         .parse()?;
 
+    tokio::spawn(hede_ERP_api::mqtt_broker::start_from_env());
     let app = hede_ERP_api::build_router(hede_ERP_api::AppState {
         pool,
         cache: hede_ERP_api::cache::CacheStore::from_env(),

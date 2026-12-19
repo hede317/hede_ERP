@@ -8,13 +8,15 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
+use axum::body::{to_bytes, Body};
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use hede_ERP_common::i18n::t;
 use hede_ERP_common::ApiEnvelope;
+use serde_json::Value;
 use sqlx::{PgPool, Row};
 
 use crate::auth;
@@ -446,6 +448,24 @@ fn requirement(method: &Method, path: &str) -> Requirement {
     if path.starts_with("/api/v1/erp/so/") {
         return Requirement::Prefixes(&["so:"]);
     }
+    if path.starts_with("/api/v1/erp/iot/") {
+        return Requirement::Prefixes(&["iot:"]);
+    }
+    if path.starts_with("/api/v1/erp/ai/") {
+        return Requirement::Prefixes(&["ai:"]);
+    }
+    if path.starts_with("/api/v1/erp/im/") {
+        return Requirement::Prefixes(&["im:"]);
+    }
+    if path.starts_with("/api/v1/erp/pay/") {
+        return Requirement::Prefixes(&["pay:"]);
+    }
+    if path.starts_with("/api/v1/erp/base/") {
+        return Requirement::Prefixes(&["system:campus:"]);
+    }
+    if path.starts_with("/api/v1/erp/events/") {
+        return Requirement::Prefixes(&["system:event:"]);
+    }
     if path == "/api/v1/erp/common/options" {
         return Requirement::Any;
     }
@@ -498,6 +518,83 @@ fn header_str(headers: &HeaderMap, name: &str) -> Option<String> {
         .get(name)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string)
+}
+
+
+// ---------------------------------------------------------------------------
+// Day 11：字段级权限全局中间件（覆盖全部专用业务接口的响应脱敏与写请求字段剔除）
+// ---------------------------------------------------------------------------
+
+fn perm_camel(col: &str) -> String {
+    col.split('_')
+        .enumerate()
+        .map(|(idx, part)| {
+            if idx == 0 {
+                part.to_string()
+            } else {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect()
+}
+
+async fn load_global_field_perms(
+    pool: &PgPool,
+    tenant: &str,
+    role_keys: &[String],
+) -> (HashSet<String>, HashSet<String>) {
+    let mut hidden: HashSet<String> = HashSet::new();
+    let mut write_blocked: HashSet<String> = HashSet::new();
+    if role_keys.is_empty() {
+        return (hidden, write_blocked);
+    }
+    let roles: HashSet<&str> = role_keys.iter().map(String::as_str).collect();
+    let rows = sqlx::query(
+        "SELECT role_key, field_name, perm_type FROM sys_field_perm WHERE tenant_id = $1",
+    )
+    .bind(tenant)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    for row in rows {
+        let role: String = row.try_get("role_key").unwrap_or_default();
+        if !roles.contains(role.as_str()) {
+            continue;
+        }
+        let field: String = row.try_get("field_name").unwrap_or_default();
+        let perm_type: String = row.try_get::<String, _>("perm_type").unwrap_or_default().to_uppercase();
+        for variant in [field.clone(), perm_camel(&field)] {
+            if perm_type == "HIDDEN" {
+                hidden.insert(variant.clone());
+            }
+            write_blocked.insert(variant);
+        }
+    }
+    (hidden, write_blocked)
+}
+
+fn strip_json_keys(value: &mut Value, keys: &HashSet<String>) {
+    if keys.is_empty() {
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| !keys.contains(key));
+            for (_, child) in map.iter_mut() {
+                strip_json_keys(child, keys);
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                strip_json_keys(item, keys);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn request_ip(headers: &HeaderMap) -> String {
@@ -579,9 +676,64 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     let tenant_id = ctx.tenant_id.clone();
     let user_name = ctx.user_name.clone();
     let method_text = method.as_str().to_string();
+    // Day 11：非 admin 用户按角色加载字段级权限（全局键名，覆盖所有专用接口）
+    let (hidden_keys, write_blocked_keys) = if ctx.is_admin {
+        (HashSet::new(), HashSet::new())
+    } else {
+        load_global_field_perms(&state.pool, &ctx.tenant_id, &ctx.role_keys).await
+    };
     let mut request = request;
     request.extensions_mut().insert(ctx);
+    // 写请求 JSON 体剔除 HIDDEN / READONLY 字段
+    if is_write && !write_blocked_keys.is_empty() {
+        let content_type = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        if content_type.contains("application/json") {
+            let (mut parts, body) = request.into_parts();
+            if let Ok(bytes) = to_bytes(body, 10 * 1024 * 1024).await {
+                let mut out = bytes.to_vec();
+                if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) {
+                    strip_json_keys(&mut value, &write_blocked_keys);
+                    out = serde_json::to_vec(&value).unwrap_or_else(|_| bytes.to_vec());
+                }
+                parts.headers.remove(header::CONTENT_LENGTH);
+                parts.headers.remove(header::TRANSFER_ENCODING);
+                request = Request::from_parts(parts, Body::from(out));
+            } else {
+                request = Request::from_parts(parts, Body::empty());
+            }
+        }
+    }
     let response = next.run(request).await;
+    // 响应 JSON 递归剔除 HIDDEN 字段
+    let response = if !hidden_keys.is_empty() {
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        if content_type.contains("application/json") {
+            let (parts, body) = response.into_parts();
+            match to_bytes(body, 20 * 1024 * 1024).await {
+                Ok(bytes) => {
+                    if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) {
+                        strip_json_keys(&mut value, &hidden_keys);
+                        let out = serde_json::to_vec(&value).unwrap_or_else(|_| bytes.to_vec());
+                        Response::from_parts(parts, Body::from(out))
+                    } else {
+                        Response::from_parts(parts, Body::from(bytes))
+                    }
+                }
+                Err(_) => error_response(StatusCode::INTERNAL_SERVER_ERROR, t(locale, "auth.forbidden")),
+            }
+        } else {
+            response
+        }
+    } else {
+        response
+    };
     if is_write && !path.starts_with("/auth/") {
         let status_code = response.status();
         let cost_ms = started.elapsed().as_millis() as i64;

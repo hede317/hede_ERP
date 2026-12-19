@@ -61,6 +61,7 @@ pub fn router() -> Router<AppState> {
                 .delete(crate::erp::system_extra::notice_remove),
         )
         .route("/oss-files", get(crate::erp::system_extra::oss_list).post(crate::erp::system_extra::oss_create))
+        .route("/oss-files/storage", get(crate::erp::system_extra::oss_storage_info))
         .route("/oss-files/upload", axum::routing::post(crate::erp::system_extra::oss_upload))
         .route("/oss-files/download/{oss_id}", get(crate::erp::system_extra::oss_download))
         .route("/oss-files/{oss_id}", axum::routing::delete(crate::erp::system_extra::oss_remove))
@@ -73,6 +74,7 @@ pub fn router() -> Router<AppState> {
         .route("/online-users/{jti}", axum::routing::delete(crate::system_day9::online_kick))
         .route("/cache", get(crate::system_day9::cache_stats))
         .route("/cache/clear", axum::routing::post(crate::system_day9::cache_clear))
+        .route("/security/posture", get(crate::erp::more_ext::security_posture))
         .route("/configs", get(list_configs).post(create_config))
         .route(
             "/configs/{config_id}",

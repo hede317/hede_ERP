@@ -409,3 +409,24 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 踩坑记录 | ① 物料响应为 camelCase 而字段权限按数据库列名配置，需同时剥离 snake_case 与 camelCase 键；② `bd_material` 迁移数据主键为雪花 ID，创建前需 `setval(pg_get_serial_sequence(...), MAX(material_id))` 否则 nextval=1 直接主键冲突（被误判成编码重复）；③ 物料 handler 仅从 Header 解析语言会忽略 `?lang=`，需补 `Query<ListQuery>`；④ `renderDocPage` 行内动作需新增 `rowActions` 回调并确保在 try/catch 内；⑤ e2e 支付行定位不能用 `order_content`（列表列未展示），应使用 `order_number`；⑥ e2e 创建字段权限规则前要清理历史残留，避免唯一约束 400 |
 | 仍未做 | 通用 BPMN 引擎、MES IPQC/OQC/点检/OEE/SPC/安灯/追溯、标准成本与差异、APS 高级排程（甘特/能力日历）、IoT 物模型/告警规则/固件/视频、AI 文档解析/分段/向量检索、IM 会话群聊与推送、支付多渠道网关/对账深化、Station/Campus、报表设计器/打印模板、BOM 替代料自动带入 MRP/领料、字段级权限覆盖全部其余专用接口、MinIO 对象存储、生产部署开关（关闭验证码 DEBUG、替换演示账号/JWT 密钥、CORS 白名单、Webhook 私网开关） |
 
+## 23. Day 11：剩余审计清单逐项补齐（轻量可运行闭环）（2026-12-20）
+
+| 审计项 | 落地内容 |
+| --- | --- |
+| 通用 BPMN 引擎 | `wf_bpmn_definition/instance/task` 三表 + 9 个接口 + 页面 424：start/userTask/exclusiveGateway/parallelGateway/end，顺序多节点、条件分支表达式、会签（全部完成才流转）、驳回终止并取消待办、挂起/激活、实例终止 |
+| MES 扩展 | 复用 `qc_ipqc/qc_oqc` + 新增 `ext_eq_inspection`/`ext_mes_andon`：IPQC/OQC 检验单（通过/不通过）、设备点检完成、安灯上报/关闭、OEE 车间汇总、SPC（均值/σ/UCL/LCL/Cp/Cpk）、追溯（序列号/批次/物料→库存流水/报工）；页面 754~758 |
+| 标准成本与差异 | `/cost/standard-variance`：标准成本 vs 采购发票行均价 → 单位差异/差异率/汇总；成本页弹窗 |
+| APS 排程 | `/prd/schedule-plans/{id}/gantt` 泳道分组 + `/capacity?days=7` 能力日历；排程页行内弹窗 |
+| IoT 平台 | 物模型/告警规则/告警记录/固件（发布）/视频通道 CRUD + 规则评估写告警记录；IoT 页 5 个管理弹窗 |
+| AI 平台 | 文档 120 字/20 重叠分段 + 32 维词袋向量余弦检索 + Agent CRUD/轻量运行；AI 页分段与 Agent 弹窗 |
+| IM 群聊与实时推送 | 群组/成员/消息/未读数 + `poll` 长轮询实时推送 + 页面 425（建群、发消息、自动刷新） |
+| 支付渠道/退款/对账 | 渠道列表、网关模拟支付、部分/全额退款（超额校验、累计满额置 REFUNDED）、退款记录、渠道/状态对账聚合；支付页部分退款/退款记录/渠道对账 |
+| Station/Campus | `ext_campus`/`ext_station` CRUD + 页面 426 |
+| 报表设计器/打印模板 | `ext_rpt_template` CRUD、渲染可打印 HTML（表格+条形图）、设计器预览；报表页打印模板弹窗/iframe 预览 |
+| 外部中间件等价 | Flowable→BPMN；RocketMQ→`ext_event_message` 发布/消费/ack/retry/stats；MinIO→`minio.rs` 手写 SigV4（PUT/GET/DELETE，单测向量）；MQTT Broker→`mqtt_broker.rs` 内嵌 Broker（CONNECT/SUBSCRIBE 通配/PUBLISH QoS0/PING，单测） |
+| 部署开关 | `/system/security/posture` 6 项自检+评分；`HEDE_ERP_ENV=production` 自动关闭验证码调试码；`/system/oss-files/storage` 返回存储模式 |
+| 业务深化残留 | MRP 展开按替代料优先级/有效期/可用库存冲减缺口并落替代字段+备注；触发器：报工审核 RELEASED→IN_PROGRESS→COMPLETED、领料确认 RELEASED→IN_PROGRESS；生产退料多行录入；字段级权限全局中间件对全部 JSON 响应脱敏/写请求剔除受限字段 |
+| 验收 | phase16 99/99、e2e_phase16 25/25；干净库 32 套全绿 1,434 项（后端 16 套 1,052 + 前端 16 套 382）；`cargo test` 4+2 通过；最终干净库 668 表 / 361 菜单（6 目录+89 页+266 按钮）/ 5,952 词条 992 键零缺失 / 2 租户 6 角色 6 用户；截图 125 张；词典 1,246 键 × 6 对齐 |
+| 踩坑记录 | ① 单据引擎会写 create_by/update_by/create_dept，新建 ext_* 表必须带审计列；② `prd_schedule_plan` 无 `plan_date/end_date` 列，查询需按真实列；③ Axum `to_bytes` 读请求体后需移除 Content-Length 再重建 Request；④ 修改已应用的迁移会触发 sqlx checksum 校验失败，开发期改迁移需重建库；⑤ BPMN 会签驳回必须在 pending 判断前处理，否则会卡在等待其它会签；⑥ 物料/合同等中文关键词 URL 需 urllib.parse.quote；⑦ 单据引擎删除受 editable 状态约束，测试清理需保持草稿或接受残留（最终重建库清空）；⑧ MQTT 测试 SUBSCRIBE 报文 Remaining Length 需精确计算（含 QoS 字节） |
+| 仍为轻量/未达商业级 | BPMN 未实现并行多令牌分支、定时边界事件、动态审批人表达式；MES 未接设备采集（OPC-UA/Modbus）、无 IPQC 抽样标准与 AQL、OEE 以工单/停机近似；AI 为哈希词袋向量与伪 Agent 输出，未接真实 LLM/向量库；IM 为长轮询（非 WebSocket 集群/离线推送）；支付为模拟网关（未接支付宝/微信真实签名与回调验签）；报表为模板 HTML（非拖拽设计器）；MinIO/MQTT Broker 未进行真实集群联调；字段权限全局按下发键名匹配（跨表同名字段会同时生效）；销售/集成/legacy 错误文案仍有少量中文 |
+

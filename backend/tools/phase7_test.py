@@ -272,14 +272,14 @@ def main():
     st, ra = call("/getRouters", token=ADMIN_TOKEN, lang="en")
     data = ra.get("data") or []
     leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-    check("admin routers 7 groups / 81 pages", st == 200 and len(data) == 7 and leaf == 81, (len(data), leaf))
+    check("admin routers 7 groups / 89 pages", st == 200 and len(data) == 7 and leaf == 89, (len(data), leaf))
     atxt = json.dumps(data, ensure_ascii=False)
     check("routers localized (Sales Quotations / Credit Limits)", "Sales Quotations" in atxt and "Credit Limits" in atxt, atxt[:120])
     st, cov = call("/api/v1/system/i18n/coverage", token=ADMIN_TOKEN)
     d = cov.get("data") or {}
     ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
-    check("i18n coverage: 957 keys x 6 zero missing", st == 200 and d.get("keyCount") == 957 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
-    check("i18n coverage: menu 353 / status 163 / table 95 / column 293", ns.get("menu", {}).get("keys") == 353 and ns.get("status", {}).get("keys") == 163 and ns.get("table", {}).get("keys") == 95 and ns.get("column", {}).get("keys") == 293, {k: v.get("keys") for k, v in ns.items()})
+    check("i18n coverage: 992 keys x 6 zero missing", st == 200 and d.get("keyCount") == 992 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
+    check("i18n coverage: menu 361 / status 171 / table 114 / column 293", ns.get("menu", {}).get("keys") == 361 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") == 114 and ns.get("column", {}).get("keys") == 293, {k: v.get("keys") for k, v in ns.items()})
     st, entries = call("/api/v1/i18n/entries?namespace=status&locale=ur-PK")
     val = (entries.get("data") or {}).get("entries", {}).get("quotation.SENT")
     check("status dict quotation.SENT localized in ur", bool(val) and val != "quotation.SENT", val)

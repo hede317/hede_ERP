@@ -491,7 +491,22 @@ pub async fn mrp_explode(
     };
     let requirement_id = util::next_id(conn, "prd_material_requirement", "requirement_id").await?;
     // 明细列 numeric(18,4)：先四舍五入到 4 位小数再累加抬头总量，保证明细合计与抬头一致。
-    let mut line_items: Vec<(i64, String, String, String, String, i128, i128, i128)> = Vec::new();
+    struct MrpLineItem {
+        mid: i64,
+        code: String,
+        name: String,
+        spec: String,
+        unit: String,
+        req4: i128,
+        stock4: i128,
+        shortage: i128,
+        alt_id: Option<i64>,
+        alt_code: Option<String>,
+        alt_name: Option<String>,
+        alt_qty: i128,
+        remark: Option<String>,
+    }
+    let mut line_items: Vec<MrpLineItem> = Vec::new();
     let mut total_required_micro4: i128 = 0;
     for (mid, need_micro) in &totals {
         let material = util::one(
@@ -518,9 +533,67 @@ pub async fn mrp_explode(
         .unwrap_or_else(|| "0".to_string());
         let stock_micro = util::parse_scaled(&stock_text, 6).unwrap_or(0);
         let stock4 = round_div_i128(stock_micro, 100);
-        let shortage = (req4 - stock4).max(0);
+        let mut shortage = (req4 - stock4).max(0);
+        // Day 11：BOM 替代料自动参与 MRP —— 缺口时按优先级取有效期内替代料可用库存冲减缺口
+        let mut alt_id: Option<i64> = None;
+        let mut alt_code: Option<String> = None;
+        let mut alt_name: Option<String> = None;
+        let mut alt_qty: i128 = 0;
+        let mut remark: Option<String> = None;
+        if shortage > 0 {
+            let alt = util::one(
+                conn,
+                "SELECT row_to_json(t)::text FROM ( \
+                    SELECT a.alt_material_id, a.alt_material_code, a.alt_material_name, \
+                           COALESCE((SELECT SUM(GREATEST(s.stock_quantity - COALESCE(s.reserved_quantity, 0), 0)) \
+                                     FROM wm_material_stock s WHERE s.del_flag = '0' AND s.tenant_id = a.tenant_id \
+                                       AND s.material_id = a.alt_material_id), 0)::text AS avail \
+                    FROM bd_bom_alternative a \
+                    WHERE a.del_flag = '0' AND a.status = 1 AND a.tenant_id = '000000' \
+                      AND a.detail_id IN (SELECT d.detail_id FROM bd_bom_detail d WHERE d.child_material_id = CAST($1 AS bigint) AND d.del_flag = '0') \
+                      AND (a.effective_date IS NULL OR a.effective_date <= CURRENT_DATE) \
+                      AND (a.expiry_date IS NULL OR a.expiry_date >= CURRENT_DATE) \
+                    ORDER BY a.priority, a.alternative_id LIMIT 1) t",
+                &[util::opt(*mid)],
+            )
+            .await?;
+            if let Some(alt_row) = alt {
+                let aid = alt_row.get("alt_material_id").and_then(util::value_as_i64);
+                let avail_text = alt_row.get("avail").and_then(Value::as_str).unwrap_or("0");
+                let avail_micro = util::parse_scaled(avail_text, 6).unwrap_or(0);
+                let avail4 = round_div_i128(avail_micro, 100);
+                let suggested = shortage.min(avail4.max(0));
+                if suggested > 0 {
+                    alt_id = aid;
+                    alt_code = alt_row.get("alt_material_code").and_then(Value::as_str).map(|v| v.to_string());
+                    alt_name = alt_row.get("alt_material_name").and_then(Value::as_str).map(|v| v.to_string());
+                    alt_qty = suggested;
+                    shortage -= suggested;
+                    remark = Some(format!(
+                        "替代料 {} 可替代 {}（库存 {}）",
+                        alt_code.clone().unwrap_or_default(),
+                        util::format_scaled(suggested, 4),
+                        util::format_scaled(avail4, 4)
+                    ));
+                }
+            }
+        }
         total_required_micro4 += req4;
-        line_items.push((*mid, code, name, spec, unit, req4, stock4, shortage));
+        line_items.push(MrpLineItem {
+            mid: *mid,
+            code,
+            name,
+            spec,
+            unit,
+            req4,
+            stock4,
+            shortage,
+            alt_id,
+            alt_code,
+            alt_name,
+            alt_qty,
+            remark,
+        });
     }
     let prefix = format!("MRP{}", chrono::Utc::now().format("%Y%m%d"));
     let requirement_no = util::next_doc_no(conn, "prd_material_requirement", "requirement_no", &prefix).await?;
@@ -546,25 +619,32 @@ pub async fn mrp_explode(
     )
     .await?;
     let mut detail_id = util::next_id(conn, "prd_material_requirement_detail", "detail_id").await?;
-    for (mid, code, name, spec, unit, req4, stock_micro, shortage) in &line_items {
+    for line in &line_items {
+        let alt_id_text = line.alt_id.map(|v| v.to_string());
         util::exec(
             conn,
             "INSERT INTO prd_material_requirement_detail (detail_id, tenant_id, requirement_id, material_id, material_code, material_name, \
                  material_spec, unit, source_type, bom_quantity, loss_rate, required_quantity, issued_quantity, stock_quantity, shortage_quantity, \
-                 lead_time, create_by, create_time, del_flag) \
+                 lead_time, alt_material_id, alt_material_code, alt_material_name, alt_available_quantity, remark, create_by, create_time, del_flag) \
              VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS bigint), $4, $5, $6, $7, 'BOM_EXPLODE', \
-                 CAST($8 AS numeric), 0, CAST($8 AS numeric), 0, CAST($9 AS numeric), CAST($10 AS numeric), 0, 1, now(), '0')",
+                 CAST($8 AS numeric), 0, CAST($8 AS numeric), 0, CAST($9 AS numeric), CAST($10 AS numeric), 0, \
+                 CAST($11 AS bigint), $12, $13, CAST($14 AS numeric), $15, 1, now(), '0')",
             &[
                 util::opt(detail_id),
                 util::opt(requirement_id),
-                util::opt(*mid),
-                util::opt(code),
-                util::opt(name),
-                util::opt(spec),
-                util::opt(unit),
-                util::opt(util::format_scaled(*req4, 4)),
-                util::opt(util::format_scaled(*stock_micro, 4)),
-                util::opt(util::format_scaled(*shortage, 4)),
+                util::opt(line.mid),
+                util::opt(&line.code),
+                util::opt(&line.name),
+                util::opt(&line.spec),
+                util::opt(&line.unit),
+                util::opt(util::format_scaled(line.req4, 4)),
+                util::opt(util::format_scaled(line.stock4, 4)),
+                util::opt(util::format_scaled(line.shortage, 4)),
+                alt_id_text,
+                line.alt_code.clone(),
+                line.alt_name.clone(),
+                util::opt(util::format_scaled(line.alt_qty, 4)),
+                line.remark.clone(),
             ],
         )
         .await?;
@@ -585,7 +665,8 @@ pub async fn mrp_explode(
         conn,
         "SELECT row_to_json(t)::text FROM ( \
             SELECT detail_id, requirement_id, material_id, material_code, material_name, material_spec, unit, \
-                   required_quantity, stock_quantity, shortage_quantity, remark \
+                   required_quantity, stock_quantity, shortage_quantity, alt_material_id, alt_material_code, alt_material_name, \
+                   alt_available_quantity, remark \
             FROM prd_material_requirement_detail WHERE requirement_id = CAST($1 AS bigint) AND del_flag = '0' \
             ORDER BY detail_id) t",
         &[util::opt(requirement_id)],

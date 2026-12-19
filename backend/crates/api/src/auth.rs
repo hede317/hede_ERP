@@ -142,7 +142,7 @@ async fn captcha_code(
         .cache
         .set(&format!("{CAPTCHA_PREFIX}{uuid}"), &code, 300);
     let mut data = json!({"captchaEnabled": true, "uuid": uuid, "img": img, "locale": locale.code()});
-    if std::env::var("HEDE_ERP_CAPTCHA_DEBUG").map(|v| v == "true").unwrap_or(false) {
+    if std::env::var("HEDE_ERP_CAPTCHA_DEBUG").map(|v| v == "true").unwrap_or(false) && std::env::var("HEDE_ERP_ENV").map(|v| !v.eq_ignore_ascii_case("production")).unwrap_or(true) {
         data["debugCode"] = json!(code);
     }
     Json(json!({"code": 200, "msg": t(locale, "ok"), "data": data}))

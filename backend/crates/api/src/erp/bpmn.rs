@@ -1,0 +1,817 @@
+//! Day 11：通用 BPMN 轻量流程引擎
+//! - 流程定义部署（JSON：nodes/edges）、挂起/激活
+//! - 发起实例：顺序多节点、exclusiveGateway 条件分支、userTask（含 countersign 会签：按 assigneeRoles 生成多条任务，全部完成后流转）
+//! - 任务列表 / 完成任务（APPROVE / REJECT，可带变量）/ 终止实例 / 实例详情（含任务历史）
+
+use std::collections::HashMap;
+
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::HeaderMap;
+use axum::Json;
+use hede_ERP_common::ApiEnvelope;
+use serde_json::{json, Value};
+
+use crate::error::{ApiError, ApiResult};
+use crate::locale;
+use crate::rbac::AuthContext;
+use crate::routes::AppState;
+
+use super::bill::camel;
+use super::util::{self, ListQuery};
+
+fn text_of(body: &Value, key: &str) -> Option<String> {
+    let camel_key = camel(key);
+    match body.get(&camel_key).or_else(|| body.get(key)) {
+        Some(Value::String(text)) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Some(Value::Number(number)) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+fn node_of<'a>(def: &'a Value, id: &str) -> Option<&'a Value> {
+    def.get("nodes")?.as_array()?.iter().find(|node| {
+        node.get("id").and_then(Value::as_str) == Some(id)
+    })
+}
+
+fn edges_from<'a>(def: &'a Value, from: &str) -> Vec<&'a Value> {
+    def.get("edges")
+        .and_then(Value::as_array)
+        .map(|edges| {
+            edges
+                .iter()
+                .filter(|edge| edge.get("source").and_then(Value::as_str) == Some(from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn edge_target(edge: &Value) -> String {
+    edge.get("target")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn eval_condition(condition: &str, vars: &Value) -> bool {
+    let cond = condition.trim();
+    if cond.is_empty() || cond.eq_ignore_ascii_case("true") {
+        return true;
+    }
+    let parts: Vec<&str> = cond.split_whitespace().collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    let (name, op, rhs) = (parts[0], parts[1], parts[2]);
+    let Some(lhs_val) = vars.get(name) else {
+        return false;
+    };
+    let lhs = match lhs_val {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        other => other.to_string(),
+    };
+    let rhs_clean = rhs.trim_matches('"').trim_matches('\'');
+    if let (Ok(a), Ok(b)) = (lhs.parse::<f64>(), rhs_clean.parse::<f64>()) {
+        match op {
+            ">" => a > b,
+            ">=" => a >= b,
+            "<" => a < b,
+            "<=" => a <= b,
+            "==" => (a - b).abs() < 1e-9,
+            "!=" => (a - b).abs() >= 1e-9,
+            _ => false,
+        }
+    } else {
+        match op {
+            "==" => lhs == rhs_clean,
+            "!=" => lhs != rhs_clean,
+            ">" => lhs > rhs_clean.to_string(),
+            "<" => lhs < rhs_clean.to_string(),
+            _ => false,
+        }
+    }
+}
+
+fn pick_edge<'a>(edges: &[&'a Value], vars: &Value) -> Option<&'a Value> {
+    let mut default_edge: Option<&Value> = None;
+    for edge in edges {
+        let cond = edge.get("condition").and_then(Value::as_str).unwrap_or("").trim();
+        if cond.is_empty() || cond.eq_ignore_ascii_case("default") {
+            if default_edge.is_none() {
+                default_edge = Some(*edge);
+            }
+            continue;
+        }
+        if eval_condition(cond, vars) {
+            return Some(*edge);
+        }
+    }
+    default_edge
+}
+
+async fn finish_instance(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    status: &str,
+) -> Result<(), sqlx::Error> {
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_instance SET status = $2, end_time = now() WHERE instance_id = CAST($1 AS bigint)",
+        &[util::opt(instance_id), util::opt(status)],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn create_user_task(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    node_id: &str,
+    node: &Value,
+    tenant: &str,
+) -> Result<i64, ApiError> {
+    let task_name = node
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(node_id)
+        .to_string();
+    let countersign = node.get("countersign").and_then(Value::as_bool).unwrap_or(false);
+    let roles: Vec<String> = node
+        .get("assigneeRoles")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut next_task_id = util::next_id(conn, "wf_bpmn_task", "task_id").await?;
+    let mut created = 0i64;
+    if countersign && !roles.is_empty() {
+        for role in roles {
+            util::exec(
+                conn,
+                "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, task_name, assignee_role, assignee_name, status, create_time) \
+                 VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, $7, 'PENDING', now())",
+                &[
+                    util::opt(next_task_id),
+                    util::opt(tenant),
+                    util::opt(instance_id),
+                    util::opt(node_id),
+                    util::opt(&task_name),
+                    util::opt(&role),
+                    util::opt(&format!("role:{role}")),
+                ],
+            )
+            .await?;
+            next_task_id += 1;
+            created += 1;
+        }
+    } else {
+        let role = node.get("assigneeRole").and_then(Value::as_str).map(|s| s.to_string());
+        let assignee_id = node.get("assigneeId").and_then(util::value_as_i64);
+        let assignee_name = node
+            .get("assigneeName")
+            .and_then(Value::as_str)
+            .map(|s| s.to_string())
+            .or_else(|| role.as_ref().map(|r| format!("role:{r}")));
+        util::exec(
+            conn,
+            "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, task_name, assignee_id, assignee_role, assignee_name, status, create_time) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, CAST($6 AS bigint), $7, $8, 'PENDING', now())",
+            &[
+                util::opt(next_task_id),
+                util::opt(tenant),
+                util::opt(instance_id),
+                util::opt(node_id),
+                util::opt(&task_name),
+                assignee_id.map(|v| v.to_string()),
+                role.clone(),
+                assignee_name.clone(),
+            ],
+        )
+        .await?;
+        created += 1;
+    }
+    Ok(created)
+}
+
+/// 推进实例：从 start_node 开始自动经过 start / gateway，直到 userTask 等待或 end 完成。
+pub async fn advance_instance(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    def: &Value,
+    start_node: &str,
+    vars: &Value,
+    tenant: &str,
+) -> Result<Value, ApiError> {
+    let mut node_id = start_node.to_string();
+    for _ in 0..64 {
+        let Some(node) = node_of(def, &node_id) else {
+            return Err(util::bad(hede_ERP_common::i18n::Locale::Zh, "bill.required"));
+        };
+        let node_type = node.get("type").and_then(Value::as_str).unwrap_or("");
+        let edges = edges_from(def, &node_id);
+        match node_type {
+            "start" | "parallelGateway" => {
+                if let Some(edge) = edges.first() {
+                    node_id = edge_target(edge);
+                    continue;
+                }
+                finish_instance(conn, instance_id, "COMPLETED").await?;
+                return Ok(json!({"status": "COMPLETED", "nodeId": node_id}));
+            }
+            "exclusiveGateway" => {
+                let Some(edge) = pick_edge(&edges, vars) else {
+                    return Err(util::bad(
+                        hede_ERP_common::i18n::Locale::Zh,
+                        "bill.invalid_status",
+                    ));
+                };
+                node_id = edge_target(edge);
+                continue;
+            }
+            "userTask" => {
+                let existing = util::scalar(
+                    conn,
+                    "SELECT 1::text FROM wf_bpmn_task WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 AND tenant_id = $3 LIMIT 1",
+                    &[util::opt(instance_id), util::opt(&node_id), util::opt(tenant)],
+                )
+                .await?;
+                if existing.is_none() {
+                    create_user_task(conn, instance_id, &node_id, node, tenant).await?;
+                }
+                util::exec(
+                    conn,
+                    "UPDATE wf_bpmn_instance SET current_node_id = $2 WHERE instance_id = CAST($1 AS bigint)",
+                    &[util::opt(instance_id), util::opt(&node_id)],
+                )
+                .await?;
+                return Ok(json!({"status": "WAITING", "nodeId": node_id}));
+            }
+            _ => {
+                // end 或未知类型：有出边则继续，无出边视为结束
+                if let Some(edge) = edges.first() {
+                    node_id = edge_target(edge);
+                    continue;
+                }
+                util::exec(
+                    conn,
+                    "UPDATE wf_bpmn_instance SET current_node_id = $2, status = 'COMPLETED', end_time = now() WHERE instance_id = CAST($1 AS bigint)",
+                    &[util::opt(instance_id), util::opt(&node_id)],
+                )
+                .await?;
+                return Ok(json!({"status": "COMPLETED", "nodeId": node_id}));
+            }
+        }
+    }
+    Err(util::bad(
+        hede_ERP_common::i18n::Locale::Zh,
+        "bill.invalid_status",
+    ))
+}
+
+const INSTANCE_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
+    SELECT i.instance_id, i.def_id, i.def_key, i.business_key, i.current_node_id, i.status, i.variables::text AS variables, \
+           i.starter_id, i.starter_name, i.create_time, i.end_time, \
+           (SELECT COUNT(*) FROM wf_bpmn_task t WHERE t.instance_id = i.instance_id AND t.status = 'PENDING') AS pending_tasks, \
+           COALESCE((SELECT json_agg(json_build_object('task_id', t.task_id, 'node_id', t.node_id, 'task_name', t.task_name, \
+               'assignee_role', t.assignee_role, 'assignee_name', t.assignee_name, 'status', t.status, 'decision', t.decision, \
+               'comment', t.comment, 'create_time', t.create_time, 'complete_time', t.complete_time) ORDER BY t.task_id) \
+             FROM wf_bpmn_task t WHERE t.instance_id = i.instance_id), '[]'::json) AS tasks \
+    FROM wf_bpmn_instance i WHERE i.instance_id = CAST($1 AS bigint) AND i.tenant_id = $2) t";
+
+async fn instance_detail(
+    conn: &mut sqlx::PgConnection,
+    locale: hede_ERP_common::i18n::Locale,
+    instance_id: i64,
+    tenant: &str,
+) -> Result<Value, ApiError> {
+    util::one(conn, INSTANCE_SELECT, &[util::opt(instance_id), util::opt(tenant)])
+        .await?
+        .ok_or_else(|| util::not_found(locale, "bill.not_found"))
+}
+
+fn parse_definition_row(row: &Value) -> Value {
+    let mut out = row.clone();
+    if let Some(text) = out.get("bpmn_json").and_then(Value::as_str) {
+        if let Ok(parsed) = serde_json::from_str::<Value>(text) {
+            out["bpmn"] = parsed;
+        }
+    }
+    out
+}
+
+pub async fn def_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    let total = util::scalar(
+        &mut conn,
+        "SELECT COUNT(*)::text FROM wf_bpmn_definition WHERE tenant_id = $1 AND del_flag = '0' \
+         AND (CAST($2 AS text) IS NULL OR def_key ILIKE '%' || $2 || '%' OR name ILIKE '%' || $2 || '%')",
+        &[util::opt(&auth.tenant_id), kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT def_id, def_key, name, version, status, create_time, bpmn_json \
+         FROM wf_bpmn_definition WHERE tenant_id = $1 AND del_flag = '0' \
+           AND (CAST($2 AS text) IS NULL OR def_key ILIKE '%' || $2 || '%' OR name ILIKE '%' || $2 || '%') \
+         ORDER BY def_id DESC LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t",
+        &[util::opt(&auth.tenant_id), kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+    )
+    .await?;
+    let items: Vec<Value> = items.iter().map(parse_definition_row).collect();
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "page": page, "page_size": page_size}))))
+}
+
+pub async fn def_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let (Some(def_key), Some(name), Some(bpmn_json)) = (
+        text_of(&body, "def_key"),
+        text_of(&body, "name"),
+        text_of(&body, "bpmn_json"),
+    ) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let parsed: Value = serde_json::from_str(&bpmn_json).map_err(|_| util::bad(locale, "bill.required"))?;
+    let nodes = parsed.get("nodes").and_then(Value::as_array).cloned().unwrap_or_default();
+    if nodes.is_empty() {
+        return Err(util::bad(locale, "bill.required"));
+    }
+    let mut node_ids: HashMap<&str, ()> = HashMap::new();
+    let mut start_id: Option<String> = None;
+    for node in &nodes {
+        let Some(id) = node.get("id").and_then(Value::as_str) else {
+            return Err(util::bad(locale, "bill.required"));
+        };
+        if node_ids.insert(id, ()).is_some() {
+            return Err(util::bad(locale, "bill.duplicate"));
+        }
+        if node.get("type").and_then(Value::as_str) == Some("start") && start_id.is_none() {
+            start_id = Some(id.to_string());
+        }
+    }
+    let Some(start_id) = start_id else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    if let Some(edges) = parsed.get("edges").and_then(Value::as_array) {
+        for edge in edges {
+            let source = edge.get("source").and_then(Value::as_str).unwrap_or("");
+            let target = edge.get("target").and_then(Value::as_str).unwrap_or("");
+            if !node_ids.contains_key(source) || !node_ids.contains_key(target) {
+                return Err(util::bad(locale, "bill.required"));
+            }
+        }
+    }
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let def_id = util::next_id(conn, "wf_bpmn_definition", "def_id").await?;
+    let version_text = util::scalar(
+        conn,
+        "SELECT (COALESCE(MAX(version), 0) + 1)::text FROM wf_bpmn_definition WHERE tenant_id = $1 AND def_key = $2 AND del_flag = '0'",
+        &[util::opt(&auth.tenant_id), util::opt(&def_key)],
+    )
+    .await?
+    .unwrap_or_else(|| "1".into());
+    let version: i64 = version_text.parse().unwrap_or(1);
+    util::exec(
+        conn,
+        "INSERT INTO wf_bpmn_definition (def_id, tenant_id, def_key, name, version, bpmn_json, status, create_by, create_time, update_time, del_flag) \
+         VALUES (CAST($1 AS bigint), $2, $3, $4, CAST($5 AS bigint), $6, 'ACTIVE', CAST($7 AS bigint), now(), now(), '0')",
+        &[
+            util::opt(def_id),
+            util::opt(&auth.tenant_id),
+            util::opt(&def_key),
+            util::opt(&name),
+            util::opt(version),
+            util::opt(&bpmn_json),
+            util::opt(auth.user_id),
+        ],
+    )
+    .await?;
+    let row = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT def_id, def_key, name, version, status, create_time, bpmn_json \
+         FROM wf_bpmn_definition WHERE def_id = CAST($1 AS bigint)) t",
+        &[util::opt(def_id)],
+    )
+    .await?
+    .map(|row| parse_definition_row(&row))
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    let mut row = row;
+    if let Some(obj) = row.as_object_mut() {
+        obj.insert("startNodeId".to_string(), json!(start_id));
+    }
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn def_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path((def_id, action)): Path<(i64, String)>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let target = match action.as_str() {
+        "suspend" => "SUSPENDED",
+        "activate" => "ACTIVE",
+        _ => return Err(util::bad(locale, "bill.invalid_status")),
+    };
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "UPDATE wf_bpmn_definition SET status = $2, update_time = now() WHERE def_id = CAST($1 AS bigint) AND tenant_id = $3 AND del_flag = '0'",
+        &[util::opt(def_id), util::opt(target), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if affected == 0 {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    let row = util::one(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT def_id, def_key, name, version, status, create_time, bpmn_json \
+         FROM wf_bpmn_definition WHERE def_id = CAST($1 AS bigint)) t",
+        &[util::opt(def_id)],
+    )
+    .await?
+    .map(|row| parse_definition_row(&row))
+    .unwrap_or(Value::Null);
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn instance_start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let def_id_input = text_of(&body, "def_id").and_then(|v| v.parse::<i64>().ok());
+    let def_key_input = text_of(&body, "def_key");
+    if def_id_input.is_none() && def_key_input.is_none() {
+        return Err(util::bad(locale, "bill.required"));
+    }
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let def_sql = if def_id_input.is_some() {
+        "SELECT row_to_json(t)::text FROM (SELECT def_id, def_key, name, version, bpmn_json FROM wf_bpmn_definition \
+         WHERE def_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0' AND status = 'ACTIVE') t"
+    } else {
+        "SELECT row_to_json(t)::text FROM (SELECT def_id, def_key, name, version, bpmn_json FROM wf_bpmn_definition \
+         WHERE def_key = $1 AND tenant_id = $2 AND del_flag = '0' AND status = 'ACTIVE' ORDER BY version DESC LIMIT 1) t"
+    };
+    let def_key_value = def_id_input
+        .map(|v| v.to_string())
+        .or(def_key_input.clone())
+        .unwrap_or_default();
+    let Some(def_row) = util::one(
+        conn,
+        def_sql,
+        &[util::opt(&def_key_value), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    let def_id = def_row.get("def_id").and_then(util::value_as_i64).unwrap_or(0);
+    let def_key = def_row.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
+    let bpmn_text = def_row.get("bpmn_json").and_then(Value::as_str).unwrap_or("{}").to_string();
+    let def: Value = serde_json::from_str(&bpmn_text).unwrap_or_else(|_| json!({"nodes": [], "edges": []}));
+    let Some(start_node) = def.get("nodes").and_then(Value::as_array).and_then(|nodes| {
+        nodes
+            .iter()
+            .find(|node| node.get("type").and_then(Value::as_str) == Some("start"))
+            .and_then(|node| node.get("id").and_then(Value::as_str))
+            .map(|id| id.to_string())
+    }) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let variables = body
+        .get("variables")
+        .cloned()
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| json!({}));
+    let variables_text = variables.to_string();
+    let business_key = text_of(&body, "business_key");
+    let instance_id = util::next_id(conn, "wf_bpmn_instance", "instance_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO wf_bpmn_instance (instance_id, tenant_id, def_id, def_key, business_key, current_node_id, status, variables, starter_id, starter_name, create_time) \
+         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, 'RUNNING', CAST($7 AS jsonb), CAST($8 AS bigint), $9, now())",
+        &[
+            util::opt(instance_id),
+            util::opt(&auth.tenant_id),
+            util::opt(def_id),
+            util::opt(&def_key),
+            business_key.clone(),
+            util::opt(&start_node),
+            util::opt(&variables_text),
+            util::opt(auth.user_id),
+            util::opt(&auth.user_name),
+        ],
+    )
+    .await?;
+    let _ = advance_instance(conn, instance_id, &def, &start_node, &variables, &auth.tenant_id).await?;
+    let row = instance_detail(conn, locale, instance_id, &auth.tenant_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn instance_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let status = query.status();
+    let mut conn = state.pool.acquire().await?;
+    let total = util::scalar(
+        &mut conn,
+        "SELECT COUNT(*)::text FROM wf_bpmn_instance WHERE tenant_id = $1 \
+         AND (CAST($2 AS text) IS NULL OR business_key ILIKE '%' || $2 || '%' OR def_key ILIKE '%' || $2 || '%') \
+         AND (CAST($3 AS text) IS NULL OR status = $3)",
+        &[util::opt(&auth.tenant_id), kw.clone(), status.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT instance_id, def_id, def_key, business_key, current_node_id, status, \
+               variables::text AS variables, starter_name, create_time, end_time, \
+               (SELECT COUNT(*) FROM wf_bpmn_task t WHERE t.instance_id = wf_bpmn_instance.instance_id AND t.status = 'PENDING') AS pending_tasks \
+         FROM wf_bpmn_instance WHERE tenant_id = $1 \
+           AND (CAST($2 AS text) IS NULL OR business_key ILIKE '%' || $2 || '%' OR def_key ILIKE '%' || $2 || '%') \
+           AND (CAST($3 AS text) IS NULL OR status = $3) \
+         ORDER BY instance_id DESC LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t",
+        &[
+            util::opt(&auth.tenant_id),
+            kw,
+            status,
+            util::opt(page_size),
+            util::opt((page - 1) * page_size),
+        ],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "page": page, "page_size": page_size}))))
+}
+
+pub async fn instance_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(instance_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let row = instance_detail(&mut conn, locale, instance_id, &auth.tenant_id).await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn instance_terminate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(instance_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let exists = util::scalar(
+        conn,
+        "SELECT 1::text FROM wf_bpmn_instance WHERE instance_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(instance_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if exists.is_none() {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    finish_instance(conn, instance_id, "TERMINATED").await?;
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_task SET status = 'CANCELLED', complete_time = now() \
+         WHERE instance_id = CAST($1 AS bigint) AND status = 'PENDING' AND tenant_id = $2",
+        &[util::opt(instance_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let row = instance_detail(conn, locale, instance_id, &auth.tenant_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn task_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let status = query.status();
+    let mut conn = state.pool.acquire().await?;
+    let total = util::scalar(
+        &mut conn,
+        "SELECT COUNT(*)::text FROM wf_bpmn_task t WHERE t.tenant_id = $1 \
+         AND (CAST($2 AS text) IS NULL OR COALESCE(t.task_name, '') ILIKE '%' || $2 || '%' OR COALESCE(t.assignee_role, '') ILIKE '%' || $2 || '%' OR COALESCE(t.assignee_name, '') ILIKE '%' || $2 || '%') \
+         AND (CAST($3 AS text) IS NULL OR t.status = $3)",
+        &[util::opt(&auth.tenant_id), kw.clone(), status.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT t.task_id, t.instance_id, i.business_key, i.def_key, t.node_id, t.task_name, \
+               t.assignee_id, t.assignee_role, t.assignee_name, t.status, t.decision, t.comment, t.create_time, t.complete_time \
+         FROM wf_bpmn_task t JOIN wf_bpmn_instance i ON i.instance_id = t.instance_id \
+         WHERE t.tenant_id = $1 \
+           AND (CAST($2 AS text) IS NULL OR COALESCE(t.task_name, '') ILIKE '%' || $2 || '%' OR COALESCE(t.assignee_role, '') ILIKE '%' || $2 || '%' OR COALESCE(t.assignee_name, '') ILIKE '%' || $2 || '%') \
+           AND (CAST($3 AS text) IS NULL OR t.status = $3) \
+         ORDER BY t.task_id DESC LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t",
+        &[
+            util::opt(&auth.tenant_id),
+            kw,
+            status,
+            util::opt(page_size),
+            util::opt((page - 1) * page_size),
+        ],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "page": page, "page_size": page_size}))))
+}
+
+pub async fn task_complete(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(task_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let decision = text_of(&body, "decision")
+        .unwrap_or_else(|| "APPROVE".to_string())
+        .to_uppercase();
+    if decision != "APPROVE" && decision != "REJECT" {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    let comment = text_of(&body, "comment");
+    let extra_vars = body.get("variables").cloned().filter(|v| v.is_object());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(task_row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT t.task_id, t.instance_id, t.node_id, t.status, i.def_id, i.status AS instance_status, \
+             i.current_node_id, i.variables::text AS variables \
+         FROM wf_bpmn_task t JOIN wf_bpmn_instance i ON i.instance_id = t.instance_id \
+         WHERE t.task_id = CAST($1 AS bigint) AND t.tenant_id = $2) t",
+        &[util::opt(task_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    if task_row.get("status").and_then(Value::as_str) != Some("PENDING") {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    if task_row.get("instance_status").and_then(Value::as_str) != Some("RUNNING") {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    let instance_id = task_row.get("instance_id").and_then(util::value_as_i64).unwrap_or(0);
+    let node_id = task_row.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let def_id = task_row.get("def_id").and_then(util::value_as_i64).unwrap_or(0);
+    let mut vars: Value = task_row
+        .get("variables")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_else(|| json!({}));
+    if let Some(extra) = &extra_vars {
+        if let (Some(base), Some(add)) = (vars.as_object_mut(), extra.as_object()) {
+            for (key, value) in add {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    if let Some(obj) = vars.as_object_mut() {
+        obj.insert("decision".to_string(), json!(decision));
+    }
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_task SET status = 'COMPLETED', decision = $2, comment = $3, complete_time = now(), complete_by = CAST($4 AS bigint) \
+         WHERE task_id = CAST($1 AS bigint)",
+        &[util::opt(task_id), util::opt(&decision), comment.clone(), util::opt(auth.user_id)],
+    )
+    .await?;
+    let vars_text = vars.to_string();
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_instance SET variables = CAST($2 AS jsonb) WHERE instance_id = CAST($1 AS bigint)",
+        &[util::opt(instance_id), util::opt(&vars_text)],
+    )
+    .await?;
+    let some_def = util::scalar(
+        conn,
+        "SELECT bpmn_json::text FROM wf_bpmn_definition WHERE def_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(def_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let def: Value = some_def
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
+    let edges = edges_from(&def, &node_id);
+    if decision == "REJECT" {
+        // 驳回：优先走带 decision 条件的驳回边；否则立即终止实例并取消同实例所有待办（含会签未完成任务）
+        let mut reject_next: Option<String> = None;
+        for edge in &edges {
+            let cond = edge.get("condition").and_then(Value::as_str).unwrap_or("").trim();
+            if cond.to_lowercase().contains("decision") && eval_condition(cond, &vars) {
+                reject_next = Some(edge_target(edge));
+                break;
+            }
+        }
+        match reject_next {
+            Some(next) if !next.is_empty() => {
+                util::exec(
+                    conn,
+                    "UPDATE wf_bpmn_task SET status = 'CANCELLED', complete_time = now() \
+                     WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 AND status = 'PENDING' AND tenant_id = $3",
+                    &[util::opt(instance_id), util::opt(&node_id), util::opt(&auth.tenant_id)],
+                )
+                .await?;
+                let _ = advance_instance(conn, instance_id, &def, &next, &vars, &auth.tenant_id).await?;
+            }
+            _ => {
+                finish_instance(conn, instance_id, "TERMINATED").await?;
+                util::exec(
+                    conn,
+                    "UPDATE wf_bpmn_task SET status = 'CANCELLED', complete_time = now() \
+                     WHERE instance_id = CAST($1 AS bigint) AND status = 'PENDING' AND tenant_id = $2",
+                    &[util::opt(instance_id), util::opt(&auth.tenant_id)],
+                )
+                .await?;
+            }
+        }
+        let row = instance_detail(conn, locale, instance_id, &auth.tenant_id).await?;
+        tx.commit().await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"status": row.get("status"), "instance": row}))));
+    }
+    let pending = util::scalar(
+        conn,
+        "SELECT COUNT(*)::text FROM wf_bpmn_task WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 AND status = 'PENDING' AND tenant_id = $3",
+        &[util::opt(instance_id), util::opt(&node_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    .and_then(|text| text.parse::<i64>().ok())
+    .unwrap_or(0);
+    if pending > 0 {
+        let row = instance_detail(conn, locale, instance_id, &auth.tenant_id).await?;
+        tx.commit().await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"status": "WAITING", "countersignPending": pending, "instance": row}))));
+    }
+    match pick_edge(&edges, &vars).map(edge_target) {
+        Some(next) if !next.is_empty() => {
+            let _ = advance_instance(conn, instance_id, &def, &next, &vars, &auth.tenant_id).await?;
+        }
+        _ => finish_instance(conn, instance_id, "COMPLETED").await?,
+    }
+    let row = instance_detail(conn, locale, instance_id, &auth.tenant_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({"status": row.get("status"), "instance": row}))))
+}

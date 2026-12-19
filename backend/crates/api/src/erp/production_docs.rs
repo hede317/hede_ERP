@@ -93,7 +93,7 @@ static MRP: BillSpec = BillSpec {
         table: "prd_material_requirement_detail",
         pk: "detail_id",
         fk: "requirement_id",
-        select: "detail_id, requirement_id, material_id, material_code, material_name, material_spec, unit, required_quantity, stock_quantity, shortage_quantity, remark",
+        select: "detail_id, requirement_id, material_id, material_code, material_name, material_spec, unit, required_quantity, stock_quantity, shortage_quantity, alt_material_id, alt_material_code, alt_material_name, alt_available_quantity, remark",
         fields: MRP_LINE_FIELDS,
         material: true,
         material_cols: UNIT_COLS,

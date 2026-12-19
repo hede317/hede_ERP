@@ -3630,18 +3630,29 @@
 
   async function openPrdReturnEditor(onDone) {
     var options = await fetchOptions(true);
+    var materialOptions = docOptions(options, "material");
+    function lineRowHtml(first) {
+      return (
+        '<div class="prt-line-row" style="display:grid;grid-template-columns:1.6fr 0.7fr 1.4fr auto;gap:8px;margin-bottom:8px;align-items:center">' +
+        selectHtml(first ? "prt-material" : "", materialOptions, "") +
+        '<input class="input input--num prt-line-qty" ' + (first ? 'id="prt-qty" ' : "") + 'inputmode="decimal" value="1">' +
+        '<input class="input prt-line-remark" placeholder="' + esc(t("colRemark")) + '">' +
+        '<button type="button" class="btn-link btn-link--danger prt-line-del">' + esc(t("delete")) + "</button></div>"
+      );
+    }
     var bodyHtml =
       '<div class="form-grid">' +
       fieldHtml(t("colWarehouse"), selectHtml("prt-wh", docOptions(options, "warehouse"), ""), { required: true }) +
       fieldHtml(t("colSourceDoc"), '<input class="input" id="prt-source" placeholder="WO...">') +
       fieldHtml(t("colReturnDate"), '<input class="input" type="date" id="prt-date" value="' + todayStr() + '">', { required: true }) +
-      fieldHtml(t("colMaterialName"), selectHtml("prt-material", docOptions(options, "material"), ""), { required: true }) +
-      fieldHtml(t("colQuantity"), '<input class="input input--num" id="prt-qty" inputmode="decimal" value="1">', { required: true }) +
       fieldHtml(t("colRemark"), '<input class="input" id="prt-remark">', { full: true }) +
       "</div>" +
+      '<div class="modal-subhead"><h4 class="panel-title">' + esc(t("colLines")) + ' <button type="button" class="btn-link" id="prt-add-line">+</button></h4></div>' +
+      '<div id="prt-lines">' + lineRowHtml(true) + "</div>" +
       '<p class="modal-error" id="prt-error"></p>';
-    root.openModal({
+    var modal = root.openModal({
       title: t("newPrdreturn"),
+      size: "xl",
       body: bodyHtml,
       footer: [
         { label: t("cancel"), onClick: function (h) { h.close(); } },
@@ -3653,9 +3664,19 @@
             var errEl = h.body.querySelector("#prt-error");
             errEl.textContent = "";
             var wh = h.body.querySelector("#prt-wh").value;
-            var material = h.body.querySelector("#prt-material").value;
-            var qty = h.body.querySelector("#prt-qty").value.trim();
-            if (!wh || !material || !qty || !isNumber(qty) || Number(qty) <= 0) { errEl.textContent = t("billRequired"); return; }
+            var rows = Array.prototype.slice.call(h.body.querySelectorAll("#prt-lines .prt-line-row"));
+            var lines = [];
+            var valid = true;
+            rows.forEach(function (row) {
+              var matEl = row.querySelector(".prt-line-material") || row.querySelector("select");
+              var qtyEl = row.querySelector(".prt-line-qty");
+              var remarkEl = row.querySelector(".prt-line-remark");
+              var material = matEl ? matEl.value : "";
+              var qty = qtyEl ? qtyEl.value.trim() : "";
+              if (!material || !qty || !isNumber(qty) || Number(qty) <= 0) { valid = false; return; }
+              lines.push({ materialId: material, quantity: qty, remark: remarkEl ? remarkEl.value.trim() : "" });
+            });
+            if (!wh || !lines.length || !valid) { errEl.textContent = t("billRequired"); return; }
             btn.disabled = true;
             try {
               await api("POST", "/api/v1/erp/wm/prd-returns", {
@@ -3663,7 +3684,7 @@
                 sourceDoc: h.body.querySelector("#prt-source").value.trim(),
                 returnDate: h.body.querySelector("#prt-date").value,
                 remark: h.body.querySelector("#prt-remark").value.trim(),
-                lines: [{ materialId: material, quantity: qty }],
+                lines: lines,
               });
               root.toast(t("savedOk"), "success");
               h.close();
@@ -3672,6 +3693,24 @@
           },
         },
       ],
+    });
+    function bindLineDeletes() {
+      Array.prototype.forEach.call(modal.body.querySelectorAll(".prt-line-del"), function (btn) {
+        btn.onclick = function () {
+          var row = btn.closest(".prt-line-row");
+          if (row) row.remove();
+        };
+      });
+    }
+    bindLineDeletes();
+    var addBtn = modal.body.querySelector("#prt-add-line");
+    if (addBtn) addBtn.addEventListener("click", function () {
+      var wrap = modal.body.querySelector("#prt-lines");
+      var temp = document.createElement("div");
+      temp.innerHTML = lineRowHtml(false);
+      var row = temp.firstElementChild;
+      wrap.appendChild(row);
+      bindLineDeletes();
     });
   }
 
@@ -4134,6 +4173,10 @@
     titleKey: "scheduleTitle", descKey: "scheduleDesc", newKey: "newSchedule", editKey: "editSchedule",
     statusPrefix: "schedule", statuses: ["DRAFT", "CONFIRMED", "RELEASED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
     tag: { DRAFT: "tag--muted", CONFIRMED: "tag--info", RELEASED: "tag--ok", CANCELLED: "tag--muted" },
+    rowActions: [
+      { name: "gantt", labelKey: "apsGantt", onClick: function (row) { return openApsGantt(row); } },
+      { name: "capacity", labelKey: "apsCapacity", onClick: function (row) { return openApsCapacity(row); } },
+    ],
     labels: { plan_no: "colPlanNo", plan_name: "colPlanName", workshop_name: "colWorkshopName", start_date: "colStartDate", horizon_days: "colHorizonDays", strategy: "colStrategy", wo_count: "colWoCount", task_count: "colTaskCount", total_hours: "colTotalHours", remark: "colRemark" },
     columns: [
       { col: "plan_no", mono: true, label: "colPlanNo" },
@@ -4210,11 +4253,12 @@
       if (can("rpt:def:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
       return "<tr><td class=\"mono\">" + esc(r.code) + "</td><td>" + esc(r.name) + "</td><td>" + esc(r.kind || "SQL") + "</td><td>" + esc(root.formatDateTime(r.create_time)) + '</td><td class="actions-cell">' + actions + "</td></tr>";
     }).join("");
-    container.innerHTML = pageHead(t("rptTitle"), t("rptDesc"), can("rpt:def:add") ? '<button type="button" class="btn btn--primary" id="rpt-new-btn">' + esc(t("newRpt")) + "</button>" : "") +
+    container.innerHTML = pageHead(t("rptTitle"), t("rptDesc"), '<button type="button" class="btn" id="rpt-templates-btn">' + esc(t("rptTemplates")) + "</button>" + (can("rpt:def:add") ? '<button type="button" class="btn btn--primary" id="rpt-new-btn">' + esc(t("newRpt")) + "</button>" : "")) +
       '<section class="panel"><div class="toolbar"><div class="toolbar-group"><input class="input input--search" id="rpt-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(rptState.keyword) + '"><button type="button" class="btn" id="rpt-search-btn">' + esc(t("search")) + "</button></div><span class=\"panel-note\">" + esc(t("totalRecords", { n: total })) + "</span></div>" +
       '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colRptCode")) + "</th><th>" + esc(t("colRptName")) + "</th><th>" + esc(t("colRptKind")) + "</th><th>" + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
       (rows || '<tr><td colspan="5" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" + pagerHtml("rpt", rptState.page, pages, total) + "</section>";
     var newBtn = container.querySelector("#rpt-new-btn"); if (newBtn) newBtn.addEventListener("click", function () { openRptEditor(null, reload); });
+    var tplBtn = container.querySelector("#rpt-templates-btn"); if (tplBtn) tplBtn.addEventListener("click", function () { openRptTemplates(); });
     var input = container.querySelector("#rpt-search");
     var go = function () { rptState.keyword = input.value.trim(); rptState.page = 1; reload(); };
     container.querySelector("#rpt-search-btn").addEventListener("click", go);
@@ -4341,6 +4385,120 @@
   });
 
   registerDoc({
+    route: "erp/ipqc/index", api: "/api/v1/erp/qc/ipqc", perm: "qc:ipqc", pk: "ipqc_id", noCol: "ipqc_no",
+    titleKey: "ipqcTitle", descKey: "ipqcDesc", newKey: "newQc", editKey: "editQc",
+    statusPrefix: "iqc", statuses: ["PENDING", "PASS", "FAIL"], editable: ["PENDING"], filterable: true,
+    tag: { PENDING: "tag--muted", PASS: "tag--ok", FAIL: "tag--danger" },
+    labels: { ipqc_no: "colIqcNo", material_name: "colMaterialName", material_code: "colMaterialCode", wo_no: "ipqcWoNo", process_name: "ipqcProcess", inspection_qty: "ipqcInspectQty", sample_qty: "ipqcSample", defect_qty: "ipqcDefect", inspector_name: "ipqcInspector", remark: "colRemark" },
+    columns: [
+      { col: "ipqc_no", mono: true, label: "colIqcNo" },
+      { col: "wo_no", label: "ipqcWoNo" },
+      { col: "material_name", label: "colMaterialName" },
+      { col: "process_name", label: "ipqcProcess" },
+      { col: "inspection_qty", kind: "qty", label: "ipqcInspectQty" },
+      { col: "sample_qty", kind: "qty", label: "ipqcSample" },
+      { col: "defect_qty", kind: "qty", label: "ipqcDefect" },
+      { col: "inspector_name", label: "ipqcInspector" },
+    ],
+    fields: [
+      { col: "mes_wo_id", kind: "number", required: true, def: "1" },
+      { col: "wo_no", kind: "text" },
+      { col: "material_id", kind: "material", required: true },
+      { col: "process_name", kind: "text" },
+      { col: "inspection_qty", kind: "number", def: "1" },
+      { col: "sample_qty", kind: "number", def: "1" },
+      { col: "defect_qty", kind: "number", def: "0" },
+      { col: "inspector_name", kind: "text" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    actions: [
+      { name: "pass", from: ["PENDING"], label: "actPass", kind: "ok" },
+      { name: "fail", from: ["PENDING"], label: "actFail", kind: "danger" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/oqc/index", api: "/api/v1/erp/qc/oqc", perm: "qc:oqc", pk: "oqc_id", noCol: "oqc_no",
+    titleKey: "oqcTitle", descKey: "oqcDesc", newKey: "newQc", editKey: "editQc",
+    statusPrefix: "oqc", statuses: ["PENDING", "PASS", "FAIL"], editable: ["PENDING"], filterable: true,
+    tag: { PENDING: "tag--muted", PASS: "tag--ok", FAIL: "tag--danger" },
+    labels: { oqc_no: "colIqcNo", material_name: "colMaterialName", material_code: "colMaterialCode", quantity: "oqcQty", sample_qty: "ipqcSample", inspector_name: "ipqcInspector", remark: "colRemark" },
+    columns: [
+      { col: "oqc_no", mono: true, label: "colIqcNo" },
+      { col: "material_name", label: "colMaterialName" },
+      { col: "quantity", kind: "qty", label: "oqcQty" },
+      { col: "sample_qty", kind: "qty", label: "ipqcSample" },
+      { col: "inspector_name", label: "ipqcInspector" },
+    ],
+    fields: [
+      { col: "material_id", kind: "material", required: true },
+      { col: "quantity", kind: "number", required: true, def: "1" },
+      { col: "sample_qty", kind: "number", def: "1" },
+      { col: "inspector_name", kind: "text" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    actions: [
+      { name: "pass", from: ["PENDING"], label: "actPass", kind: "ok" },
+      { name: "fail", from: ["PENDING"], label: "actFail", kind: "danger" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/eq_inspection/index", api: "/api/v1/erp/eq/inspections", perm: "eq:inspection", pk: "inspection_id", noCol: "inspection_no",
+    titleKey: "eqInspectionTitle", descKey: "eqInspectionDesc", newKey: "newEq", editKey: "editEq",
+    statusPrefix: "inspection", statuses: ["PLANNED", "DONE", "OVERDUE"], editable: ["PLANNED"], filterable: true,
+    tag: { PLANNED: "tag--muted", DONE: "tag--ok", OVERDUE: "tag--danger" },
+    labels: { inspection_no: "colEqCode", equipment_code: "colEqCode", equipment_name: "colEqName", inspection_type: "ipqcType", plan_date: "ipqcPlanDate", inspector_name: "ipqcInspector", remark: "colRemark" },
+    columns: [
+      { col: "inspection_no", mono: true, label: "colEqCode" },
+      { col: "equipment_code", label: "colEqCode" },
+      { col: "equipment_name", label: "colEqName" },
+      { col: "inspection_type", label: "ipqcType" },
+      { col: "plan_date", kind: "date", label: "ipqcPlanDate" },
+      { col: "inspector_name", label: "ipqcInspector" },
+    ],
+    fields: [
+      { col: "equipment_code", kind: "text", required: true },
+      { col: "equipment_name", kind: "text" },
+      { col: "inspection_type", kind: "text", required: true, def: "CHECK" },
+      { col: "plan_date", kind: "date", def: todayStr() },
+      { col: "inspector_name", kind: "text" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    actions: [
+      { name: "complete", from: ["PLANNED"], label: "actComplete", kind: "ok" },
+    ],
+  });
+
+  registerDoc({
+    route: "erp/andon/index", api: "/api/v1/erp/mes/andon", perm: "mes:andon", pk: "andon_id", noCol: "andon_no",
+    titleKey: "andonTitle", descKey: "andonDesc", newKey: "newFieldPerm", editKey: "editFieldPerm",
+    statusPrefix: "andon", statuses: ["OPEN", "CLOSED"], editable: ["OPEN"], filterable: true,
+    tag: { OPEN: "tag--danger", CLOSED: "tag--ok" },
+    labels: { andon_no: "colIqcNo", workshop_name: "andonWorkshop", equipment_name: "andonEquipment", andon_type: "andonType", priority: "andonPriority", description: "andonDescCol", reported_by: "andonReporter", start_time: "andonStart", end_time: "andonEnd" },
+    columns: [
+      { col: "andon_no", mono: true, label: "colIqcNo" },
+      { col: "workshop_name", label: "andonWorkshop" },
+      { col: "equipment_name", label: "andonEquipment" },
+      { col: "andon_type", label: "andonType" },
+      { col: "priority", label: "andonPriority" },
+      { col: "description", label: "andonDescCol" },
+      { col: "status", label: "colStatus" },
+    ],
+    fields: [
+      { col: "workshop_name", kind: "text" },
+      { col: "equipment_name", kind: "text" },
+      { col: "andon_type", kind: "text", required: true, def: "EQUIPMENT" },
+      { col: "priority", kind: "text", def: "NORMAL" },
+      { col: "description", kind: "text", full: true },
+      { col: "reported_by", kind: "text" },
+    ],
+    actions: [
+      { name: "close", from: ["OPEN"], label: "actClose", kind: "ok" },
+    ],
+  });
+
+  registerDoc({
     route: "erp/equipment/index", api: "/api/v1/erp/eq/equipments", perm: "eq:equipment", pk: "equipment_id",
     titleKey: "eqTitle", descKey: "eqDesc", newKey: "newEq", editKey: "editEq",
     statusPrefix: "eqstatus", statuses: ["ACTIVE", "IDLE"], editable: [], filterable: false,
@@ -4371,6 +4529,13 @@
   registerDoc({
     route: "erp/iot_device/index", api: "/api/v1/erp/iot/devices", perm: "iot:device", pk: "device_id",
     titleKey: "iotTitle", descKey: "iotDesc", newKey: "newIot", editKey: "editIot",
+    extraButtons: [
+      { id: "iot-alerts-btn", labelKey: "iotAlerts", onClick: function () { openIotCrud("alerts"); } },
+      { id: "iot-records-btn", labelKey: "iotAlertRecords", onClick: function () { return openIotRecords(); } },
+      { id: "iot-firmwares-btn", labelKey: "iotFirmwares", onClick: function () { openIotCrud("firmwares"); } },
+      { id: "iot-models-btn", labelKey: "iotModels", onClick: function () { openIotCrud("models"); } },
+      { id: "iot-videos-btn", labelKey: "iotVideos", onClick: function () { openIotCrud("videos"); } },
+    ],
     labels: { device_code: "colDeviceCode", device_name: "colDeviceName", product_id: "colProductId", product_name: "colProductName", protocol_type: "colProtocolType", connection_status: "colConnStatus", ip_address: "colIp", firmware_version: "colFirmware", location: "colLocation", remark: "colRemark" },
     columns: [
       { col: "device_code", mono: true, label: "colDeviceCode" },
@@ -4397,6 +4562,8 @@
   registerDoc({
     route: "erp/ai_doc/index", api: "/api/v1/erp/ai/knowledge-docs", perm: "ai:doc", pk: "id",
     titleKey: "aiTitle", descKey: "aiDesc", newKey: "newAi", editKey: "editAi",
+    extraButtons: [{ id: "ai-agents-btn", labelKey: "aiAgents", onClick: function () { openAiAgents(); } }],
+    rowActions: [{ name: "chunks", labelKey: "aiChunks", onClick: function (row) { return openAiChunkModal(row); } }],
     labels: { knowledge_id: "colKnowledgeId", file_name: "colFileName", file_path: "colFilePath", file_size: "colFileSize", chunk_count: "colChunkCount", status: "colStatus", error_message: "colErrorMsg" },
     columns: [
       { col: "knowledge_id", kind: "qty", label: "colKnowledgeId" },
@@ -4439,7 +4606,14 @@
     route: "erp/pay_order/index", api: "/api/v1/erp/pay/orders", perm: "pay:order", pk: "order_id", noCol: "order_number",
     titleKey: "payTitle", descKey: "payDesc", newKey: "newPay", editKey: "editPay",
     statusCol: "order_status", statusPrefix: "pay", statuses: ["UNPAID", "PAID", "REFUNDED", "CANCELLED"], editable: ["UNPAID"], filterable: true,
-    extraButtons: [{ id: "pay-summary-btn", labelKey: "paySummary", perm: "pay:order:list", onClick: function () { openPaySummary(); } }],
+    extraButtons: [
+      { id: "pay-summary-btn", labelKey: "paySummary", perm: "pay:order:list", onClick: function () { openPaySummary(); } },
+      { id: "pay-reconcile-btn", labelKey: "payReconcile", perm: "pay:order:list", onClick: function () { openPayReconcile(); } },
+      { id: "pay-refunds-btn", labelKey: "payRefunds", perm: "pay:order:list", onClick: function () { openPayRefunds(); } },
+    ],
+    rowActions: [
+      { name: "partial-refund", labelKey: "payPartialRefund", perm: "pay:order:refund", when: function (r) { return String(r.order_status) === "PAID"; }, onClick: function (row, reload) { return openPartialRefund(row, reload); } },
+    ],
     tag: { UNPAID: "tag--warn", PAID: "tag--ok", REFUNDED: "tag--warn", CANCELLED: "tag--muted" },
     labels: { order_number: "colOrderNumber", third_number: "colThirdNumber", order_status: "colOrderStatus", biz_type: "colBizType", biz_id: "colBizId", client_id: "colClientName", total_amount: "colTotalAmount", actual_amount: "colActualAmount", order_content: "colOrderContent", pay_type: "colPayType", pay_time: "colPayTime" },
     columns: [
@@ -4577,13 +4751,15 @@
       return "<tr><td class=\"mono\">" + esc(r.material_code || "—") + "</td><td>" + esc(r.material_name || "—") + '</td><td class="num">' + esc(formatQty(r.quantity)) + '</td><td class="num">' + esc(root.formatMoney(r.amount)) + '</td><td class="num">' + esc(r.avg_cost || "—") + "</td></tr>";
     }).join("");
     container.innerHTML =
-      pageHead(t("costTitle"), t("costDesc"), "") +
+      pageHead(t("costTitle"), t("costDesc"), '<button type="button" class="btn" id="cost-variance-btn">' + esc(t("costVariance")) + "</button>") +
       '<section class="panel"><div class="detail-grid">' +
       '<div class="detail-item"><span class="detail-label">' + esc(t("costTotalQty")) + '</span><span class="detail-value num" id="cost-total-qty">' + esc(formatQty(data.totalQuantity || 0)) + "</span></div>" +
       '<div class="detail-item"><span class="detail-label">' + esc(t("costTotalAmount")) + '</span><span class="detail-value num" id="cost-total-amount">' + esc(root.formatMoney(data.totalAmount || 0)) + "</span></div>" +
       '<div class="detail-item"><span class="detail-label">' + esc(t("costProdCost")) + '</span><span class="detail-value num" id="cost-prod-cost">' + esc(root.formatMoney(data.productionIssueCost || 0)) + "</span></div>" +
       '</div><div class="table-wrap"><table><thead><tr><th>' + esc(t("colMaterialCode")) + "</th><th>" + esc(t("colMaterialName")) + '</th><th class="num">' + esc(t("colQuantity")) + '</th><th class="num">' + esc(t("costAmount")) + '</th><th class="num">' + esc(t("costAvgCost")) + "</th></tr></thead><tbody>" +
       (rows || '<tr><td colspan="5" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+    var varBtn = container.querySelector("#cost-variance-btn");
+    if (varBtn) varBtn.addEventListener("click", function () { openCostVariance(); });
   }
   root.registerPage("erp/cost/index", renderCost);
 
@@ -5323,6 +5499,568 @@
       footer: [{ label: t("close"), onClick: function (h) { h.close(); } }],
     });
   }
+
+  // ==================== Day 11：扩展中心（BPMN / 群聊 / 园区站点 / MES 分析 / 模板 / 弹窗助手） ====================
+  function unwrapItems(res) {
+    var d = res && res.data;
+    if (!d) return [];
+    if (Array.isArray(d)) return d;
+    if (Array.isArray(d.items)) return d.items;
+    return [];
+  }
+
+  function openTableModal(titleKey, columns, rows, size) {
+    var head = columns.map(function (c) { return "<th" + (c.num ? ' class="num"' : "") + ">" + esc(t(c.labelKey)) + "</th>"; }).join("");
+    var body = rows.map(function (r) {
+      return "<tr>" + columns.map(function (c) {
+        var v = typeof c.render === "function" ? c.render(r) : (r[c.key] === undefined || r[c.key] === null ? "—" : r[c.key]);
+        return "<td" + (c.num ? ' class="num"' : "") + ">" + esc(v) + "</td>";
+      }).join("") + "</tr>";
+    }).join("");
+    root.openModal({
+      title: t(titleKey), size: size || "xl",
+      body: '<div class="table-wrap"><table><thead><tr>' + head + "</tr></thead><tbody>" + (body || '<tr><td colspan="' + columns.length + '" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>",
+      footer: [{ label: t("close"), onClick: function (h) { h.close(); } }],
+    });
+  }
+
+  async function openSimpleCrudModal(cfg) {
+    async function open() {
+      var res = await api("GET", cfg.listPath);
+      var items = unwrapItems(res);
+      var headCols = cfg.columns.map(function (c) { return "<th>" + esc(t(c.labelKey)) + "</th>"; }).join("") + "<th>" + esc(t("actions")) + "</th>";
+      var rows = items.map(function (r) {
+        var cells = cfg.columns.map(function (c) { return "<td>" + esc(r[c.key] === undefined || r[c.key] === null ? "—" : r[c.key]) + "</td>"; }).join("");
+        return "<tr>" + cells + '<td class="actions-cell"><button type="button" class="btn-link btn-link--danger" data-del="' + esc(r[cfg.idKey]) + '">' + esc(t("delete")) + "</button></td></tr>";
+      }).join("");
+      var form = cfg.fields.map(function (f) {
+        var input = f.kind === "select"
+          ? selectHtml("sc-" + f.key, f.options || [], f.def || "")
+          : '<input class="input" id="sc-' + f.key + '" value="' + esc(f.def || "") + '"' + (f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : "") + ">";
+        return fieldHtml(t(f.labelKey), input, { required: !!f.required });
+      }).join("");
+      var body = '<div class="table-wrap"><table><thead><tr>' + headCols + "</tr></thead><tbody>" + (rows || '<tr><td colspan="' + (cfg.columns.length + 1) + '" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" +
+        '<div class="modal-subhead"><h4 class="panel-title">' + esc(t(cfg.titleKey)) + '</h4></div><div class="form-grid">' + form + '</div><p class="modal-error" id="sc-error"></p>';
+      var modal = root.openModal({
+        title: t(cfg.titleKey), size: "xl", body: body,
+        footer: [
+          { label: t("save"), kind: "primary", id: "sc-add", onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#sc-error"); errEl.textContent = "";
+            var payload = {};
+            cfg.fields.forEach(function (f) { var el = h.body.querySelector("#sc-" + f.key); payload[f.key] = el ? el.value.trim() : ""; });
+            var missing = cfg.fields.filter(function (f) { return f.required && !payload[f.key]; });
+            if (missing.length) { errEl.textContent = t("billRequired"); return; }
+            btn.disabled = true;
+            try {
+              await api("POST", cfg.createPath, cfg.transform ? cfg.transform(payload) : payload);
+              root.toast(t("savedOk"), "success"); h.close(); await open();
+            } catch (e) { errEl.textContent = e.message; } finally { btn.disabled = false; }
+          } },
+          { label: t("close"), onClick: function (h) { h.close(); } },
+        ],
+      });
+      Array.prototype.forEach.call(modal.body.querySelectorAll("[data-del]"), function (btn) {
+        btn.addEventListener("click", async function () {
+          try {
+            if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", cfg.deletePath + "/" + btn.getAttribute("data-del"));
+            root.toast(t("deletedOk"), "success"); modal.close(); await open();
+          } catch (e) { root.toast(t("opFailed", { msg: e.message }), "error"); }
+        });
+      });
+    }
+    await open();
+  }
+
+  function openIotCrud(kind) {
+    var map = {
+      alerts: {
+        titleKey: "iotAlerts", listPath: "/api/v1/erp/iot/alert-rules?page=1&pageSize=50", createPath: "/api/v1/erp/iot/alert-rules", deletePath: "/api/v1/erp/iot/alert-rules", idKey: "rule_id",
+        columns: [{ key: "rule_name", labelKey: "bpmnName" }, { key: "metric", labelKey: "colName" }, { key: "operator", labelKey: "colType" }, { key: "threshold", labelKey: "colQuantity" }, { key: "level", labelKey: "colStatus" }],
+        fields: [
+          { key: "rule_name", labelKey: "bpmnName", required: true }, { key: "product_key", labelKey: "colCode" }, { key: "metric", labelKey: "colName", required: true },
+          { key: "operator", labelKey: "colType", kind: "select", def: ">", options: [{ value: ">", label: ">" }, { value: ">=", label: ">=" }, { value: "<", label: "<" }, { value: "<=", label: "<=" }, { value: "==", label: "==" }] },
+          { key: "threshold", labelKey: "colQuantity", required: true, def: "0" },
+          { key: "level", labelKey: "colStatus", kind: "select", def: "WARN", options: [{ value: "INFO", label: "INFO" }, { value: "WARN", label: "WARN" }, { value: "CRITICAL", label: "CRITICAL" }] },
+        ],
+      },
+      firmwares: {
+        titleKey: "iotFirmwares", listPath: "/api/v1/erp/iot/firmwares?page=1&pageSize=50", createPath: "/api/v1/erp/iot/firmwares", deletePath: "/api/v1/erp/iot/firmwares", idKey: "firmware_id",
+        columns: [{ key: "firmware_name", labelKey: "colName" }, { key: "version", labelKey: "colType" }, { key: "product_key", labelKey: "colCode" }, { key: "status", labelKey: "colStatus" }],
+        fields: [{ key: "firmware_name", labelKey: "colName", required: true }, { key: "version", labelKey: "colType", required: true, def: "1.0.0" }, { key: "product_key", labelKey: "colCode" }, { key: "file_url", labelKey: "colRemark" }],
+      },
+      models: {
+        titleKey: "iotModels", listPath: "/api/v1/erp/iot/product-models?page=1&pageSize=50", createPath: "/api/v1/erp/iot/product-models", deletePath: "/api/v1/erp/iot/product-models", idKey: "model_id",
+        columns: [{ key: "product_key", labelKey: "colCode" }, { key: "model_name", labelKey: "colName" }, { key: "model_version", labelKey: "colType" }, { key: "status", labelKey: "colStatus" }],
+        fields: [{ key: "product_key", labelKey: "colCode", required: true }, { key: "model_name", labelKey: "colName", required: true }, { key: "model_version", labelKey: "colType", def: "1.0" }, { key: "properties_json", labelKey: "colRemark" }],
+      },
+      videos: {
+        titleKey: "iotVideos", listPath: "/api/v1/erp/iot/video-channels?page=1&pageSize=50", createPath: "/api/v1/erp/iot/video-channels", deletePath: "/api/v1/erp/iot/video-channels", idKey: "channel_id",
+        columns: [{ key: "channel_name", labelKey: "colName" }, { key: "device_code", labelKey: "colCode" }, { key: "protocol", labelKey: "colType" }, { key: "status", labelKey: "colStatus" }],
+        fields: [{ key: "channel_name", labelKey: "colName", required: true }, { key: "device_code", labelKey: "colCode" }, { key: "stream_url", labelKey: "colRemark" }, { key: "protocol", labelKey: "colType", kind: "select", def: "RTSP", options: [{ value: "RTSP", label: "RTSP" }, { value: "RTMP", label: "RTMP" }, { value: "GB28181", label: "GB28181" }] }],
+      },
+    };
+    return openSimpleCrudModal(map[kind]);
+  }
+  async function openIotRecords() {
+    var res = await api("GET", "/api/v1/erp/iot/alert-records?page=1&pageSize=50");
+    openTableModal("iotAlertRecords", [
+      { key: "rule_name", labelKey: "bpmnName" }, { key: "metric", labelKey: "colName" }, { key: "metric_value", labelKey: "colQuantity" },
+      { key: "level", labelKey: "colStatus" }, { key: "message", labelKey: "colRemark" }, { key: "create_time", labelKey: "colCreatedAt" },
+    ], unwrapItems(res));
+  }
+
+  function openAiAgents() {
+    return openSimpleCrudModal({
+      titleKey: "aiAgents", listPath: "/api/v1/erp/ai/agents?page=1&pageSize=50", createPath: "/api/v1/erp/ai/agents", deletePath: "/api/v1/erp/ai/agents", idKey: "agent_id",
+      columns: [{ key: "agent_name", labelKey: "colName" }, { key: "model", labelKey: "colType" }, { key: "status", labelKey: "colStatus" }],
+      fields: [{ key: "agent_name", labelKey: "colName", required: true }, { key: "model", labelKey: "colType", def: "default" }, { key: "system_prompt", labelKey: "colRemark" }, { key: "tools_json", labelKey: "colRemark" }],
+    });
+  }
+  async function openAiChunkModal(row) {
+    var modal = root.openModal({
+      title: t("aiChunks"), size: "lg",
+      body: '<div class="form-grid">' + fieldHtml(t("aiChunkContent"), '<textarea class="input" id="ai-chunk-content" rows="6"></textarea>', { full: true, required: true }) + '</div><p class="modal-error" id="ai-chunk-error"></p>',
+      footer: [
+        { label: t("save"), kind: "primary", id: "ai-chunk-save", onClick: async function (h, btn) {
+          var errEl = h.body.querySelector("#ai-chunk-error"); errEl.textContent = "";
+          var content = h.body.querySelector("#ai-chunk-content").value.trim();
+          if (!content) { errEl.textContent = t("billRequired"); return; }
+          btn.disabled = true;
+          try {
+            await api("POST", "/api/v1/erp/ai/knowledge-docs/" + row.id + "/chunks", { content: content });
+            root.toast(t("savedOk"), "success"); h.close();
+          } catch (e) { errEl.textContent = e.message; } finally { btn.disabled = false; }
+        } },
+        { label: t("close"), onClick: function (h) { h.close(); } },
+      ],
+    });
+    return modal;
+  }
+
+  async function openApsGantt(row) {
+    var res = await api("GET", "/api/v1/erp/prd/schedule-plans/" + row.plan_id + "/gantt");
+    var tasks = (res.data && res.data.tasks) || [];
+    var modal = root.openModal({
+      title: t("apsGantt"), size: "xl",
+      body: '<div id="aps-gantt-panel"><div class="table-wrap"><table><thead><tr><th>' + esc(t("apsResource")) + "</th><th>" + esc(t("apsTask")) + "</th><th>" + esc(t("colDate")) + "</th><th>" + esc(t("colStartDate")) + "</th></tr></thead><tbody>" +
+        (tasks.map(function (t0) { return "<tr><td>" + esc(t0.resource_name || "DEFAULT") + "</td><td>" + esc((t0.wo_no || "") + " " + (t0.process_name || "")) + "</td><td>" + esc(root.formatDateTime(t0.start_time)) + "</td><td>" + esc(root.formatDateTime(t0.end_time)) + "</td></tr>"; }).join("") || '<tr><td colspan="4" class="empty">' + esc(t("noData")) + "</td></tr>") +
+        "</tbody></table></div></div>",
+      footer: [{ label: t("close"), onClick: function (h) { h.close(); } }],
+    });
+    return modal;
+  }
+  async function openApsCapacity(row) {
+    var res = await api("GET", "/api/v1/erp/prd/schedule-plans/" + row.plan_id + "/capacity?days=7");
+    var items = (res.data && res.data.items) || [];
+    var modal = root.openModal({
+      title: t("apsCapacity"), size: "xl",
+      body: '<div id="aps-capacity-panel"><div class="table-wrap"><table><thead><tr><th>' + esc(t("colDate")) + '</th><th class="num">' + esc(t("apsResource")) + '</th><th class="num">' + esc(t("apsLoadHours")) + '</th><th class="num">' + esc(t("apsCapacityHours")) + '</th><th class="num">' + esc(t("apsUtilization")) + "</th></tr></thead><tbody>" +
+        (items.map(function (it) { return "<tr><td>" + esc(it.date) + '</td><td class="num">' + esc(it.resources) + '</td><td class="num">' + esc(it.load_hours) + '</td><td class="num">' + esc(it.capacity_hours) + '</td><td class="num">' + esc(it.utilization) + "</td></tr>"; }).join("") || '<tr><td colspan="5" class="empty">' + esc(t("noData")) + "</td></tr>") +
+        "</tbody></table></div></div>",
+      footer: [{ label: t("close"), onClick: function (h) { h.close(); } }],
+    });
+    return modal;
+  }
+
+  async function openCostVariance() {
+    var res = await api("GET", "/api/v1/erp/cost/standard-variance");
+    openTableModal("costVariance", [
+      { key: "material_code", labelKey: "colMaterialCode" }, { key: "material_name", labelKey: "colMaterialName" },
+      { key: "standard_cost", labelKey: "costStandardCost", num: true }, { key: "actual_cost", labelKey: "costActualCost", num: true },
+      { key: "variance_unit", labelKey: "costVariance", num: true }, { key: "variance_rate", labelKey: "costVarianceRate", num: true },
+    ], (res.data && res.data.items) || []);
+  }
+
+  async function openPayRefunds() {
+    var res = await api("GET", "/api/v1/erp/pay/refunds?page=1&pageSize=50");
+    openTableModal("payRefunds", [
+      { key: "refund_no", labelKey: "colOrderNumber" }, { key: "order_number", labelKey: "colOrderNumber" },
+      { key: "channel", labelKey: "payChannel" }, { key: "amount", labelKey: "payRefundAmount", num: true },
+      { key: "reason", labelKey: "payRefundReason" }, { key: "status", labelKey: "colStatus" },
+    ], unwrapItems(res));
+  }
+  async function openPayReconcile() {
+    var res = await api("GET", "/api/v1/erp/pay/reconcile");
+    var d = res.data || {};
+    var channels = d.channels || [], statuses = d.statuses || [], refunds = d.refunds || {};
+    var chRows = channels.map(function (r) { return "<tr><td>" + esc(r.channel) + '</td><td class="num">' + esc(r.order_count) + '</td><td class="num">' + esc(root.formatMoney(r.total_amount)) + '</td><td class="num">' + esc(root.formatMoney(r.actual_amount)) + "</td></tr>"; }).join("");
+    var stRows = statuses.map(function (r) { return "<tr><td>" + esc(tEnum("pay", r.status)) + '</td><td class="num">' + esc(r.order_count) + '</td><td class="num">' + esc(root.formatMoney(r.amount)) + "</td></tr>"; }).join("");
+    root.openModal({
+      title: t("payReconcile"), size: "xl",
+      body: '<div id="pay-reconcile-panel"><div class="table-wrap"><table><thead><tr><th>' + esc(t("payChannel")) + '</th><th class="num">' + esc(t("paySummaryCount")) + '</th><th class="num">' + esc(t("paySummaryTotal")) + '</th><th class="num">' + esc(t("paySummaryActual")) + "</th></tr></thead><tbody>" + (chRows || '<tr><td colspan="4" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" +
+        '<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>' + esc(t("paySummaryStatus")) + '</th><th class="num">' + esc(t("paySummaryCount")) + '</th><th class="num">' + esc(t("paySummaryActual")) + "</th></tr></thead><tbody>" + (stRows || '<tr><td colspan="3" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" +
+        '<p class="panel-note">' + esc(t("payRefunds")) + ": " + esc(refunds.refund_count || 0) + " · " + esc(root.formatMoney(refunds.refund_amount || 0)) + "</p></div>",
+      footer: [{ label: t("close"), onClick: function (h) { h.close(); } }],
+    });
+  }
+  async function openPartialRefund(row, reload) {
+    var modal = root.openModal({
+      title: t("payPartialRefund") + " · " + (row.order_number || ""), size: "lg",
+      body: '<div class="form-grid">' +
+        fieldHtml(t("payRefundAmount"), '<input class="input input--num" id="prf-amount" value="">', { required: true }) +
+        fieldHtml(t("payChannel"), selectHtml("prf-channel", [{ value: "MOCK", label: "MOCK" }, { value: "ALIPAY", label: "ALIPAY" }, { value: "WECHAT", label: "WECHAT" }, { value: "UNIONPAY", label: "UNIONPAY" }, { value: "BANK", label: "BANK" }], "MOCK")) +
+        fieldHtml(t("payRefundReason"), '<input class="input" id="prf-reason">', { full: true }) +
+        '</div><p class="modal-error" id="prf-error"></p>',
+      footer: [
+        { label: t("save"), kind: "primary", id: "prf-save", onClick: async function (h, btn) {
+          var errEl = h.body.querySelector("#prf-error"); errEl.textContent = "";
+          var amount = h.body.querySelector("#prf-amount").value.trim();
+          if (!amount) { errEl.textContent = t("billRequired"); return; }
+          btn.disabled = true;
+          try {
+            await api("POST", "/api/v1/erp/pay/orders/" + row.order_id + "/refunds", { amount: amount, channel: h.body.querySelector("#prf-channel").value, reason: h.body.querySelector("#prf-reason").value.trim() });
+            root.toast(t("savedOk"), "success"); h.close(); if (reload) await reload();
+          } catch (e) { errEl.textContent = e.message; } finally { btn.disabled = false; }
+        } },
+        { label: t("close"), onClick: function (h) { h.close(); } },
+      ],
+    });
+    return modal;
+  }
+
+  async function openRptTemplates() {
+    async function show() {
+      var res = await api("GET", "/api/v1/erp/rpt/templates?page=1&pageSize=50");
+      var items = unwrapItems(res);
+      var rows = items.map(function (r) {
+        return "<tr><td>" + esc(r.template_name) + "</td><td>" + esc(r.scene || "—") + "</td><td>" + esc(r.report_id || "—") + '</td><td class="actions-cell"><button type="button" class="btn-link" data-tpl-preview="' + esc(r.template_id) + '">' + esc(t("rptPreview")) + '</button><button type="button" class="btn-link btn-link--danger" data-tpl-del="' + esc(r.template_id) + '">' + esc(t("delete")) + "</button></td></tr>";
+      }).join("");
+      var body = '<div id="rpt-tpl-panel"><div class="table-wrap"><table><thead><tr><th>' + esc(t("rptTemplateName")) + "</th><th>" + esc(t("colRptKind")) + "</th><th>Report ID</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" + (rows || '<tr><td colspan="4" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" +
+        '<div class="modal-subhead"><h4 class="panel-title">' + esc(t("rptTemplateNew")) + '</h4></div><div class="form-grid">' +
+        fieldHtml(t("rptTemplateName"), '<input class="input" id="tpl-name">', { required: true }) +
+        fieldHtml("Report ID", '<input class="input input--num" id="tpl-report" value="">') +
+        fieldHtml(t("rptTemplateConfig"), '<textarea class="input" id="tpl-config" rows="4">{"title":"Report","columns":[],"chartType":"bar"}</textarea>', { full: true, required: true }) +
+        '</div><p class="modal-error" id="tpl-error"></p></div>';
+      var modal = root.openModal({
+        title: t("rptTemplates"), size: "xl", body: body,
+        footer: [
+          { label: t("save"), kind: "primary", id: "tpl-save", onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#tpl-error"); errEl.textContent = "";
+            var name = h.body.querySelector("#tpl-name").value.trim();
+            var config = h.body.querySelector("#tpl-config").value.trim();
+            if (!name || !config) { errEl.textContent = t("billRequired"); return; }
+            try { JSON.parse(config); } catch (e) { errEl.textContent = "Invalid JSON"; return; }
+            btn.disabled = true;
+            try {
+              await api("POST", "/api/v1/erp/rpt/templates", { templateName: name, reportId: h.body.querySelector("#tpl-report").value.trim(), scene: "PRINT", configJson: config });
+              root.toast(t("savedOk"), "success"); h.close(); await show();
+            } catch (e) { errEl.textContent = e.message; } finally { btn.disabled = false; }
+          } },
+          { label: t("close"), onClick: function (h) { h.close(); } },
+        ],
+      });
+      Array.prototype.forEach.call(modal.body.querySelectorAll("[data-tpl-del]"), function (btn) {
+        btn.addEventListener("click", async function () {
+          try {
+            if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", "/api/v1/erp/rpt/templates/" + btn.getAttribute("data-tpl-del"));
+            root.toast(t("deletedOk"), "success"); modal.close(); await show();
+          } catch (e) { root.toast(t("opFailed", { msg: e.message }), "error"); }
+        });
+      });
+      Array.prototype.forEach.call(modal.body.querySelectorAll("[data-tpl-preview]"), function (btn) {
+        btn.addEventListener("click", async function () {
+          try {
+            var preview = await api("GET", "/api/v1/erp/rpt/templates/" + btn.getAttribute("data-tpl-preview") + "/render");
+            var html = (preview.data && preview.data.html) || "";
+            var pmodal = root.openModal({
+              title: t("rptPreview"), size: "xl",
+              body: '<iframe id="rpt-preview-frame" style="width:100%;height:480px;border:1px solid #d1d5db"></iframe>',
+              footer: [{ label: t("close"), onClick: function (h) { h.close(); } }],
+            });
+            var frame = pmodal.body.querySelector("#rpt-preview-frame");
+            if (frame) frame.srcdoc = html;
+          } catch (e) { root.toast(t("opFailed", { msg: e.message }), "error"); }
+        });
+      });
+    }
+    await show();
+  }
+
+  // ---------- BPMN 页面 ----------
+  async function renderBpmn(container) {
+    async function load() {
+      var defs = unwrapItems(await api("GET", "/api/v1/erp/wf/bpmn/definitions?page=1&pageSize=50"));
+      var insts = unwrapItems(await api("GET", "/api/v1/erp/wf/bpmn/instances?page=1&pageSize=50"));
+      var tasks = unwrapItems(await api("GET", "/api/v1/erp/wf/bpmn/tasks?page=1&pageSize=50&status=PENDING"));
+      var defRows = defs.map(function (d) {
+        return "<tr><td>" + esc(d.def_key) + "</td><td>" + esc(d.name) + '</td><td class="num">v' + esc(d.version) + '</td><td><span class="tag ' + (d.status === "ACTIVE" ? "tag--ok" : "tag--muted") + '">' + esc(d.status) + "</span></td></tr>";
+      }).join("");
+      var taskRows = tasks.map(function (tk) {
+        return "<tr><td>" + esc(tk.task_name || "") + '</td><td class="mono">' + esc(tk.def_key || "") + '</td><td class="mono">' + esc(tk.business_key || "—") + "</td><td>" + esc(tk.assignee_role || tk.assignee_name || "—") + '</td><td class="actions-cell"><button type="button" class="btn-link btn-link--ok" data-task-approve="' + esc(tk.task_id) + '">' + esc(t("bpmnApprove")) + '</button><button type="button" class="btn-link btn-link--danger" data-task-reject="' + esc(tk.task_id) + '">' + esc(t("bpmnReject")) + "</button></td></tr>";
+      }).join("");
+      var instRows = insts.map(function (it) {
+        return "<tr><td>" + esc(it.instance_id) + '</td><td class="mono">' + esc(it.def_key || "") + '</td><td class="mono">' + esc(it.business_key || "—") + "</td><td>" + esc(it.current_node_id || "—") + '</td><td><span class="tag ' + (it.status === "RUNNING" ? "tag--warn" : it.status === "COMPLETED" ? "tag--ok" : "tag--muted") + '">' + esc(it.status) + '</span></td><td class="num">' + esc(it.pending_tasks || 0) + '</td><td class="actions-cell">' + (it.status === "RUNNING" ? '<button type="button" class="btn-link btn-link--danger" data-inst-terminate="' + esc(it.instance_id) + '">' + esc(t("bpmnTerminate")) + "</button>" : "—") + "</td></tr>";
+      }).join("");
+      container.innerHTML = pageHead(t("bpmnTitle"), t("bpmnDesc"), '<button type="button" class="btn" id="bpmn-deploy-btn">' + esc(t("bpmnDeploy")) + '</button><button type="button" class="btn btn--primary" id="bpmn-start-btn">' + esc(t("bpmnStart")) + "</button>") +
+        '<section class="panel"><h3 class="panel-title">' + esc(t("bpmnInstances")) + '</h3><div class="table-wrap"><table><thead><tr><th>#</th><th>' + esc(t("bpmnDefKey")) + '</th><th class="mono">' + esc(t("bpmnBusinessKey")) + '</th><th>' + esc(t("bpmnCurrentNode")) + "</th><th>" + esc(t("colStatus")) + '</th><th class="num">' + esc(t("bpmnTasks")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" + (instRows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>" +
+        '<section class="panel"><h3 class="panel-title">' + esc(t("bpmnTasks")) + '</h3><div class="table-wrap"><table><thead><tr><th>' + esc(t("bpmnTaskName")) + "</th><th>" + esc(t("bpmnDefKey")) + '</th><th class="mono">' + esc(t("bpmnBusinessKey")) + "</th><th>" + esc(t("bpmnAssigneeRole")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" + (taskRows || '<tr><td colspan="5" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>" +
+        '<section class="panel"><h3 class="panel-title">' + esc(t("bpmnDefKey")) + '</h3><div class="table-wrap"><table><thead><tr><th>' + esc(t("bpmnDefKey")) + "</th><th>" + esc(t("bpmnName")) + '</th><th class="num">Version</th><th>' + esc(t("colStatus")) + "</th></tr></thead><tbody>" + (defRows || '<tr><td colspan="4" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+      var sample = JSON.stringify({ nodes: [{ id: "start", type: "start", name: "Start" }, { id: "approve", type: "userTask", name: "Approve", assigneeRole: "admin" }, { id: "end", type: "end", name: "End" }], edges: [{ source: "start", target: "approve" }, { source: "approve", target: "end" }] }, null, 1);
+      container.querySelector("#bpmn-deploy-btn").addEventListener("click", function () {
+        root.openModal({
+          title: t("bpmnDeploy"), size: "lg",
+          body: '<div class="form-grid">' +
+            fieldHtml(t("bpmnDefKey"), '<input class="input" id="bpmn-def-key" value="demo_flow_' + String(Date.now()).slice(-5) + '">', { required: true }) +
+            fieldHtml(t("bpmnName"), '<input class="input" id="bpmn-name" value="Demo Flow">', { required: true }) +
+            fieldHtml(t("bpmnGraph"), '<textarea class="input" id="bpmn-json" rows="8">' + esc(sample) + "</textarea>", { full: true, required: true }) +
+            '</div><p class="modal-error" id="bpmn-def-error">' + esc(t("bpmnExampleHint")) + "</p>",
+          footer: [
+            { label: t("save"), kind: "primary", id: "bpmn-def-save", onClick: async function (h, btn) {
+              var errEl = h.body.querySelector("#bpmn-def-error"); errEl.textContent = "";
+              try {
+                await api("POST", "/api/v1/erp/wf/bpmn/definitions", { defKey: h.body.querySelector("#bpmn-def-key").value.trim(), name: h.body.querySelector("#bpmn-name").value.trim(), bpmnJson: h.body.querySelector("#bpmn-json").value.trim() });
+                root.toast(t("savedOk"), "success"); h.close(); await load();
+              } catch (e) { errEl.textContent = e.message; } finally { btn.disabled = false; }
+            } },
+            { label: t("close"), onClick: function (h) { h.close(); } },
+          ],
+        });
+      });
+      container.querySelector("#bpmn-start-btn").addEventListener("click", function () {
+        var options = defs.filter(function (d) { return d.status === "ACTIVE"; }).map(function (d) { return { value: String(d.def_id), label: d.name + " v" + d.version }; });
+        root.openModal({
+          title: t("bpmnStart"), size: "lg",
+          body: '<div class="form-grid">' +
+            fieldHtml(t("bpmnDefKey"), selectHtml("bpmn-start-def", options, options.length ? options[0].value : ""), { required: true }) +
+            fieldHtml(t("bpmnBusinessKey"), '<input class="input" id="bpmn-business-key" value="BIZ-' + String(Date.now()).slice(-6) + '">') +
+            fieldHtml(t("bpmnVariables"), '<textarea class="input" id="bpmn-vars" rows="4">{"amount": 1200}</textarea>', { full: true }) +
+            '</div><p class="modal-error" id="bpmn-start-error"></p>',
+          footer: [
+            { label: t("save"), kind: "primary", id: "bpmn-start-save", onClick: async function (h, btn) {
+              var errEl = h.body.querySelector("#bpmn-start-error"); errEl.textContent = "";
+              var varsText = h.body.querySelector("#bpmn-vars").value.trim() || "{}";
+              var vars;
+              try { vars = JSON.parse(varsText); } catch (e) { errEl.textContent = "Invalid JSON"; return; }
+              try {
+                await api("POST", "/api/v1/erp/wf/bpmn/instances", { defId: h.body.querySelector("#bpmn-start-def").value, businessKey: h.body.querySelector("#bpmn-business-key").value.trim(), variables: vars });
+                root.toast(t("savedOk"), "success"); h.close(); await load();
+              } catch (e) { errEl.textContent = e.message; } finally { btn.disabled = false; }
+            } },
+            { label: t("close"), onClick: function (h) { h.close(); } },
+          ],
+        });
+      });
+      Array.prototype.forEach.call(container.querySelectorAll("[data-task-approve],[data-task-reject]"), function (btn) {
+        btn.addEventListener("click", async function () {
+          try {
+            var decision = btn.hasAttribute("data-task-approve") ? "APPROVE" : "REJECT";
+            var tid = btn.getAttribute(decision === "APPROVE" ? "data-task-approve" : "data-task-reject");
+            if (!(await root.confirm(t("docActionConfirm", { action: t(decision === "APPROVE" ? "bpmnApprove" : "bpmnReject") }), t(decision === "APPROVE" ? "bpmnApprove" : "bpmnReject"), decision === "REJECT"))) return;
+            await api("POST", "/api/v1/erp/wf/bpmn/tasks/" + tid + "/actions/complete", { decision: decision, comment: "" });
+            root.toast(t("docActionDone"), "success"); await load();
+          } catch (e) { root.toast(t("opFailed", { msg: e.message }), "error"); }
+        });
+      });
+      Array.prototype.forEach.call(container.querySelectorAll("[data-inst-terminate]"), function (btn) {
+        btn.addEventListener("click", async function () {
+          try {
+            if (!(await root.confirm(t("docActionConfirm", { action: t("bpmnTerminate") }), t("bpmnTerminate"), true))) return;
+            await api("POST", "/api/v1/erp/wf/bpmn/instances/" + btn.getAttribute("data-inst-terminate") + "/terminate");
+            root.toast(t("docActionDone"), "success"); await load();
+          } catch (e) { root.toast(t("opFailed", { msg: e.message }), "error"); }
+        });
+      });
+    }
+    await load();
+  }
+  root.registerPage("system/bpmn", renderBpmn);
+
+  // ---------- IM 群聊页面 ----------
+  var chatTimer = null;
+  async function renderChat(container) {
+    if (chatTimer) { clearInterval(chatTimer); chatTimer = null; }
+    var state = { groups: [], groupId: 0, messages: [] };
+    async function renderMessages() {
+      var box = container.querySelector("#chat-messages");
+      var titleEl = container.querySelector("#chat-title");
+      if (!box) return;
+      var group = state.groups.filter(function (g) { return String(g.group_id) === String(state.groupId); })[0];
+      if (titleEl) titleEl.textContent = group ? group.group_name : t("chatSelectGroup");
+      box.innerHTML = state.messages.map(function (m) {
+        return '<div class="chat-msg"><b>' + esc(m.sender_name || "") + '</b> <span class="mono">' + esc(root.formatDateTime(m.create_time)) + '</span><div>' + esc(m.content) + "</div></div>";
+      }).join("") || '<p class="empty">' + esc(t("chatSelectGroup")) + "</p>";
+      box.scrollTop = box.scrollHeight;
+    }
+    async function selectGroup(gid, scroll) {
+      state.groupId = gid;
+      var res = await api("GET", "/api/v1/erp/im/chat/groups/" + gid + "/messages?limit=100");
+      state.messages = unwrapItems(res);
+      await renderMessages();
+    }
+    async function loadGroups() {
+      var res = await api("GET", "/api/v1/erp/im/chat/groups");
+      state.groups = unwrapItems(res);
+      var listEl = container.querySelector("#chat-groups");
+      if (listEl) {
+        listEl.innerHTML = state.groups.map(function (g) { return '<button type="button" class="nav-item" data-chat-group="' + esc(g.group_id) + '">' + esc(g.group_name) + " (" + esc(g.member_count || 0) + ")</button>"; }).join("") || '<p class="empty">' + esc(t("chatNoGroup")) + "</p>";
+        Array.prototype.forEach.call(listEl.querySelectorAll("[data-chat-group]"), function (btn) {
+          btn.addEventListener("click", function () { selectGroup(btn.getAttribute("data-chat-group")); });
+        });
+      }
+      if (!state.groupId && state.groups.length) await selectGroup(state.groups[0].group_id);
+      else await renderMessages();
+    }
+    container.innerHTML = pageHead(t("chatTitle"), t("chatDesc"), '<button type="button" class="btn" id="chat-new-btn">' + esc(t("chatNewGroup")) + "</button>") +
+      '<section class="panel"><div style="display:grid;grid-template-columns:240px 1fr;gap:12px">' +
+      '<div id="chat-groups" class="chat-groups"></div>' +
+      '<div><h3 class="panel-title" id="chat-title"></h3><div id="chat-messages" class="chat-messages" style="min-height:220px;max-height:360px;overflow:auto;border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin:8px 0"></div>' +
+      '<div style="display:flex;gap:8px"><input class="input" id="chat-msg-input" placeholder="' + esc(t("chatInputPlaceholder")) + '" style="flex:1"><button type="button" class="btn btn--primary" id="chat-send-btn">' + esc(t("chatSend")) + "</button></div></div>" +
+      "</div></section>";
+    container.querySelector("#chat-new-btn").addEventListener("click", function () {
+      root.openModal({
+        title: t("chatNewGroup"), size: "lg",
+        body: '<div class="form-grid">' + fieldHtml(t("chatGroupName"), '<input class="input" id="chat-group-name">', { required: true }) + fieldHtml(t("chatMemberIds"), '<input class="input" id="chat-members" value="">') + '</div><p class="modal-error" id="chat-group-error"></p>',
+        footer: [
+          { label: t("save"), kind: "primary", id: "chat-group-save", onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#chat-group-error"); errEl.textContent = "";
+            var name = h.body.querySelector("#chat-group-name").value.trim();
+            if (!name) { errEl.textContent = t("billRequired"); return; }
+            var ids = h.body.querySelector("#chat-members").value.split(",").map(function (x) { return Number(x.trim()); }).filter(function (n) { return n > 0; });
+            btn.disabled = true;
+            try {
+              var created = await api("POST", "/api/v1/erp/im/chat/groups", { groupName: name, memberIds: ids });
+              root.toast(t("savedOk"), "success"); h.close();
+              await loadGroups();
+              if (created.data && created.data.group_id) await selectGroup(created.data.group_id);
+            } catch (e) { errEl.textContent = e.message; } finally { btn.disabled = false; }
+          } },
+          { label: t("close"), onClick: function (h) { h.close(); } },
+        ],
+      });
+    });
+    container.querySelector("#chat-send-btn").addEventListener("click", async function () {
+      var input = container.querySelector("#chat-msg-input");
+      var content = input.value.trim();
+      if (!content) return;
+      if (!state.groupId) { root.toast(t("chatSelectGroup"), "error"); return; }
+      try {
+        await api("POST", "/api/v1/erp/im/chat/groups/" + state.groupId + "/messages", { content: content, msgType: "TEXT" });
+        input.value = "";
+        await selectGroup(state.groupId);
+      } catch (e) { root.toast(t("opFailed", { msg: e.message }), "error"); }
+    });
+    document.querySelectorAll("#chat-msg-input").forEach(function (el) {
+      el.addEventListener("keydown", function (e) { if (e.key === "Enter") { var btn = container.querySelector("#chat-send-btn"); if (btn) btn.click(); } });
+    });
+    await loadGroups();
+    chatTimer = setInterval(async function () {
+      if (!document.body.contains(container)) { clearInterval(chatTimer); chatTimer = null; return; }
+      if (!state.groupId) return;
+      try {
+        var lastId = state.messages.length ? state.messages[state.messages.length - 1].message_id : 0;
+        var res = await api("GET", "/api/v1/erp/im/chat/groups/" + state.groupId + "/messages?afterId=" + lastId);
+        var items = unwrapItems(res);
+        if (items.length) { state.messages = state.messages.concat(items); await renderMessages(); }
+      } catch (e) {}
+    }, 1500);
+  }
+  root.registerPage("system/chat", renderChat);
+
+  // ---------- 园区与站点页面 ----------
+  async function renderCampus(container) {
+    async function load() {
+      var campuses = unwrapItems(await api("GET", "/api/v1/erp/base/campus"));
+      var stations = unwrapItems(await api("GET", "/api/v1/erp/base/stations"));
+      var cRows = campuses.map(function (c) {
+        return '<tr><td class="mono">' + esc(c.campus_code) + "</td><td>" + esc(c.campus_name) + "</td><td>" + esc(c.address || "—") + "</td><td>" + esc(c.manager_name || "—") + '</td><td class="num">' + esc(c.station_count || 0) + '</td><td class="actions-cell"><button type="button" class="btn-link btn-link--danger" data-campus-del="' + esc(c.campus_id) + '">' + esc(t("delete")) + "</button></td></tr>";
+      }).join("");
+      var sRows = stations.map(function (st) {
+        return '<tr><td class="mono">' + esc(st.station_code) + "</td><td>" + esc(st.station_name) + "</td><td>" + esc(st.campus_name || "—") + "</td><td>" + esc(st.station_type || "—") + "</td><td>" + esc(st.location || "—") + '</td><td class="actions-cell"><button type="button" class="btn-link btn-link--danger" data-station-del="' + esc(st.station_id) + '">' + esc(t("delete")) + "</button></td></tr>";
+      }).join("");
+      container.innerHTML = pageHead(t("campusTitle"), t("campusDesc"), "") +
+        '<section class="panel"><div class="toolbar"><h3 class="panel-title">' + esc(t("campusTitle")) + '</h3><div class="toolbar-group"><button type="button" class="btn btn--primary" id="campus-new-btn">' + esc(t("campusNew")) + "</button></div></div>" +
+        '<div class="table-wrap"><table><thead><tr><th>' + esc(t("campusCode")) + "</th><th>" + esc(t("campusName")) + "</th><th>" + esc(t("campusAddress")) + "</th><th>" + esc(t("campusManager")) + '</th><th class="num">' + esc(t("stationList")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" + (cRows || '<tr><td colspan="6" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>" +
+        '<section class="panel"><div class="toolbar"><h3 class="panel-title">' + esc(t("stationList")) + '</h3><div class="toolbar-group"><button type="button" class="btn btn--primary" id="station-new-btn">' + esc(t("stationNew")) + "</button></div></div>" +
+        '<div class="table-wrap"><table><thead><tr><th>' + esc(t("stationCode")) + "</th><th>" + esc(t("stationName")) + "</th><th>" + esc(t("stationCampus")) + "</th><th>" + esc(t("stationType")) + "</th><th>" + esc(t("stationLocation")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" + (sRows || '<tr><td colspan="6" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+      container.querySelector("#campus-new-btn").addEventListener("click", function () {
+        root.openModal({
+          title: t("campusNew"), size: "lg",
+          body: '<div class="form-grid">' + fieldHtml(t("campusCode"), '<input class="input" id="campus-code" value="CP' + String(Date.now()).slice(-5) + '">', { required: true }) + fieldHtml(t("campusName"), '<input class="input" id="campus-name">', { required: true }) + fieldHtml(t("campusAddress"), '<input class="input" id="campus-address">') + fieldHtml(t("campusManager"), '<input class="input" id="campus-manager">') + '</div><p class="modal-error" id="campus-error"></p>',
+          footer: [
+            { label: t("save"), kind: "primary", id: "campus-save", onClick: async function (h, btn) {
+              var errEl = h.body.querySelector("#campus-error"); errEl.textContent = "";
+              btn.disabled = true;
+              try {
+                await api("POST", "/api/v1/erp/base/campus", { campusCode: h.body.querySelector("#campus-code").value.trim(), campusName: h.body.querySelector("#campus-name").value.trim(), address: h.body.querySelector("#campus-address").value.trim(), managerName: h.body.querySelector("#campus-manager").value.trim() });
+                root.toast(t("savedOk"), "success"); h.close(); await load();
+              } catch (e) { errEl.textContent = e.message; } finally { btn.disabled = false; }
+            } },
+            { label: t("close"), onClick: function (h) { h.close(); } },
+          ],
+        });
+      });
+      container.querySelector("#station-new-btn").addEventListener("click", function () {
+        var options = campuses.map(function (c) { return { value: String(c.campus_id), label: c.campus_name }; });
+        root.openModal({
+          title: t("stationNew"), size: "lg",
+          body: '<div class="form-grid">' + fieldHtml(t("stationCode"), '<input class="input" id="station-code" value="ST' + String(Date.now()).slice(-5) + '">', { required: true }) + fieldHtml(t("stationName"), '<input class="input" id="station-name">', { required: true }) + fieldHtml(t("stationCampus"), selectHtml("station-campus", options, options.length ? options[0].value : "")) + fieldHtml(t("stationType"), '<input class="input" id="station-type" value="WORKSTATION">') + fieldHtml(t("stationLocation"), '<input class="input" id="station-location">', { full: true }) + '</div><p class="modal-error" id="station-error"></p>',
+          footer: [
+            { label: t("save"), kind: "primary", id: "station-save", onClick: async function (h, btn) {
+              var errEl = h.body.querySelector("#station-error"); errEl.textContent = "";
+              btn.disabled = true;
+              try {
+                await api("POST", "/api/v1/erp/base/stations", { stationCode: h.body.querySelector("#station-code").value.trim(), stationName: h.body.querySelector("#station-name").value.trim(), campusId: h.body.querySelector("#station-campus").value, stationType: h.body.querySelector("#station-type").value.trim(), location: h.body.querySelector("#station-location").value.trim() });
+                root.toast(t("savedOk"), "success"); h.close(); await load();
+              } catch (e) { errEl.textContent = e.message; } finally { btn.disabled = false; }
+            } },
+            { label: t("close"), onClick: function (h) { h.close(); } },
+          ],
+        });
+      });
+      Array.prototype.forEach.call(container.querySelectorAll("[data-campus-del]"), function (btn) {
+        btn.addEventListener("click", async function () {
+          try { if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return; await api("DELETE", "/api/v1/erp/base/campus/" + btn.getAttribute("data-campus-del")); root.toast(t("deletedOk"), "success"); await load(); } catch (e) { root.toast(t("opFailed", { msg: e.message }), "error"); }
+        });
+      });
+      Array.prototype.forEach.call(container.querySelectorAll("[data-station-del]"), function (btn) {
+        btn.addEventListener("click", async function () {
+          try { if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return; await api("DELETE", "/api/v1/erp/base/stations/" + btn.getAttribute("data-station-del")); root.toast(t("deletedOk"), "success"); await load(); } catch (e) { root.toast(t("opFailed", { msg: e.message }), "error"); }
+        });
+      });
+    }
+    await load();
+  }
+  root.registerPage("system/campus", renderCampus);
+
+  // ---------- MES 分析页面 ----------
+  async function renderMesAnalysis(container) {
+    async function load() {
+      var oee = (await api("GET", "/api/v1/erp/mes/analysis/oee")).data || {};
+      var spc = (await api("GET", "/api/v1/erp/mes/analysis/spc?limit=20")).data || {};
+      var ov = oee.overall || {};
+      container.innerHTML = pageHead(t("mesAnalysisTitle"), t("mesAnalysisDesc"), "") +
+        '<section class="panel"><h3 class="panel-title">' + esc(t("oeeOverall")) + '</h3><div class="detail-grid" id="mes-oee-cards">' +
+        '<div class="detail-item"><span class="detail-label">' + esc(t("oeeOverall")) + '</span><span class="detail-value num" id="oee-value">' + esc(ov.oee || 0) + "</span></div>" +
+        '<div class="detail-item"><span class="detail-label">' + esc(t("oeeAvailability")) + '</span><span class="detail-value num">' + esc(ov.availability || 0) + "</span></div>" +
+        '<div class="detail-item"><span class="detail-label">' + esc(t("oeePerformance")) + '</span><span class="detail-value num">' + esc(ov.performance || 0) + "</span></div>" +
+        '<div class="detail-item"><span class="detail-label">' + esc(t("oeeQuality")) + '</span><span class="detail-value num">' + esc(ov.quality || 0) + "</span></div>" +
+        '<div class="detail-item"><span class="detail-label">' + esc(t("oeeWorkOrders")) + '</span><span class="detail-value num">' + esc(ov.workOrders || 0) + "</span></div></div></section>" +
+        '<section class="panel"><h3 class="panel-title">' + esc(t("spcTitle")) + '</h3><div class="detail-grid" id="mes-spc-cards">' +
+        '<div class="detail-item"><span class="detail-label">' + esc(t("spcSamples")) + '</span><span class="detail-value num">' + esc(spc.sampleCount || 0) + "</span></div>" +
+        '<div class="detail-item"><span class="detail-label">' + esc(t("spcMean")) + '</span><span class="detail-value num">' + esc(spc.mean || 0) + "</span></div>" +
+        '<div class="detail-item"><span class="detail-label">' + esc(t("spcSigma")) + '</span><span class="detail-value num">' + esc(spc.sigma || 0) + "</span></div>" +
+        '<div class="detail-item"><span class="detail-label">' + esc(t("spcCp")) + '</span><span class="detail-value num">' + esc(spc.cp || 0) + "</span></div>" +
+        '<div class="detail-item"><span class="detail-label">' + esc(t("spcCpk")) + '</span><span class="detail-value num">' + esc(spc.cpk || 0) + "</span></div></div></section>" +
+        '<section class="panel"><h3 class="panel-title">' + esc(t("traceTitle")) + '</h3><div class="toolbar"><div class="toolbar-group">' +
+        '<input class="input" id="trace-material" placeholder="' + esc(t("traceMaterial")) + '"><input class="input" id="trace-sn" placeholder="' + esc(t("traceSn")) + '"><input class="input" id="trace-batch" placeholder="' + esc(t("traceBatch")) + '">' +
+        '<button type="button" class="btn btn--primary" id="trace-btn">' + esc(t("traceSearch")) + '</button></div></div><div id="trace-result"></div></section>';
+      container.querySelector("#trace-btn").addEventListener("click", async function () {
+        try {
+          var q = "materialCode=" + encodeURIComponent(container.querySelector("#trace-material").value.trim()) + "&snCode=" + encodeURIComponent(container.querySelector("#trace-sn").value.trim()) + "&batchCode=" + encodeURIComponent(container.querySelector("#trace-batch").value.trim());
+          var res = await api("GET", "/api/v1/erp/mes/analysis/trace?" + q);
+          var d = res.data || {};
+          var serials = d.serials || [], batches = d.batches || [], tx = d.stockTx || [], reports = d.workReports || [];
+          var total = serials.length + batches.length + tx.length + reports.length;
+          container.querySelector("#trace-result").innerHTML = total === 0 ? '<p class="empty">' + esc(t("traceNoResult")) + "</p>" :
+            '<div class="detail-grid"><div class="detail-item"><span class="detail-label">' + esc(t("traceSerials")) + '</span><span class="detail-value num">' + serials.length + '</span></div><div class="detail-item"><span class="detail-label">' + esc(t("traceBatches")) + '</span><span class="detail-value num">' + batches.length + '</span></div><div class="detail-item"><span class="detail-label">' + esc(t("traceTx")) + '</span><span class="detail-value num">' + tx.length + '</span></div><div class="detail-item"><span class="detail-label">' + esc(t("traceReports")) + '</span><span class="detail-value num">' + reports.length + "</span></div></div>";
+        } catch (e) { root.toast(t("opFailed", { msg: e.message }), "error"); }
+      });
+    }
+    await load();
+  }
+  root.registerPage("erp/mes_analysis/index", renderMesAnalysis);
 
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);

@@ -373,19 +373,26 @@ pub async fn oss_upload(
     let conn = &mut *tx;
     let oss_id = util::next_id(conn, "sys_oss", "oss_id").await?;
     let stored_name = format!("{}_{}", oss_id, sanitize_name(&original));
-    let dir = oss_dir();
-    tokio::fs::create_dir_all(&dir)
-        .await
-        .map_err(|err| ApiError::from(hede_ERP_common::AppError::Internal(err.to_string())))?;
-    let file_path = dir.join(&stored_name);
-    tokio::fs::write(&file_path, &body)
-        .await
-        .map_err(|err| ApiError::from(hede_ERP_common::AppError::Internal(err.to_string())))?;
+    let storage = crate::minio::storage_mode();
+    if storage == "minio" {
+        crate::minio::put_object(&stored_name, &body)
+            .await
+            .map_err(|err| ApiError::from(hede_ERP_common::AppError::Internal(err)))?;
+    } else {
+        let dir = oss_dir();
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|err| ApiError::from(hede_ERP_common::AppError::Internal(err.to_string())))?;
+        let file_path = dir.join(&stored_name);
+        tokio::fs::write(&file_path, &body)
+            .await
+            .map_err(|err| ApiError::from(hede_ERP_common::AppError::Internal(err.to_string())))?;
+    }
     let url = format!("/api/v1/system/oss-files/download/{oss_id}");
     util::exec(
         conn,
         "INSERT INTO sys_oss (oss_id, tenant_id, file_name, original_name, file_suffix, url, service, ext1, create_dept, create_by, create_time) \
-         VALUES (CAST($1 AS bigint), $2, $3, $4, $5, $6, 'local', $7, 103, CAST($8 AS bigint), now())",
+         VALUES (CAST($1 AS bigint), $2, $3, $4, $5, $6, $9, $7, 103, CAST($8 AS bigint), now())",
         &[
             util::opt(oss_id),
             util::opt(&auth.tenant_id),
@@ -395,6 +402,7 @@ pub async fn oss_upload(
             util::opt(&url),
             util::opt(&stored_name),
             util::opt(auth.user_id),
+            util::opt(storage),
         ],
     )
     .await?;
@@ -438,12 +446,19 @@ pub async fn oss_download(
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .unwrap_or("");
-    if service != "local" || stored.is_empty() || stored.contains('/') || stored.contains('\\') || stored.contains("..") {
+    if (service != "local" && service != "minio") || stored.is_empty() || stored.contains('/') || stored.contains('\\') || stored.contains("..") {
         return Err(util::not_found(locale, "bill.not_found"));
     }
-    let path = oss_dir().join(stored);
-    let Ok(bytes) = tokio::fs::read(&path).await else {
-        return Err(util::not_found(locale, "bill.not_found"));
+    let bytes = if service == "minio" {
+        crate::minio::get_object(stored)
+            .await
+            .map_err(|_| util::not_found(locale, "bill.not_found"))?
+    } else {
+        let path = oss_dir().join(stored);
+        match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(_) => return Err(util::not_found(locale, "bill.not_found")),
+        }
     };
     let original = row
         .get("original_name")
@@ -490,12 +505,35 @@ pub async fn oss_remove(
     if affected == 0 {
         return Err(util::not_found(locale, "bill.not_found"));
     }
-    if row.get("service").and_then(Value::as_str) == Some("local") {
-        if let Some(stored) = row.get("ext1").and_then(Value::as_str).filter(|value| !value.is_empty()) {
-            if !stored.contains('/') && !stored.contains('\\') && !stored.contains("..") {
+    let service = row.get("service").and_then(Value::as_str).unwrap_or("");
+    if let Some(stored) = row.get("ext1").and_then(Value::as_str).filter(|value| !value.is_empty()) {
+        if !stored.contains('/') && !stored.contains('\\') && !stored.contains("..") {
+            if service == "local" {
                 let _ = tokio::fs::remove_file(oss_dir().join(stored)).await;
+            } else if service == "minio" {
+                let _ = crate::minio::delete_object(stored).await;
             }
         }
     }
     Ok(Json(ApiEnvelope::ok(json!({ "deleted": 1 }))))
+}
+
+
+pub async fn oss_storage_info(
+    State(_state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let mode = crate::minio::storage_mode();
+    let (bucket, endpoint) = match crate::minio::MinioConfig::from_env() {
+        Some(config) => (config.bucket, config.endpoint),
+        None => (String::new(), String::new()),
+    };
+    Ok(Json(ApiEnvelope::ok(json!({
+        "storage": mode,
+        "bucket": bucket,
+        "endpoint": endpoint,
+        "ossDir": oss_dir().display().to_string(),
+    }))))
 }

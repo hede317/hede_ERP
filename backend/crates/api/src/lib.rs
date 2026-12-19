@@ -4,6 +4,8 @@
 pub mod auth;
 pub mod cache;
 pub mod erp;
+pub mod minio;
+pub mod mqtt_broker;
 pub mod error;
 pub mod generic;
 pub mod i18n_admin;

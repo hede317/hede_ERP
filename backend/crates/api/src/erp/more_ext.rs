@@ -1,0 +1,1665 @@
+//! Day 11：IoT 平台 / AI 分段与向量检索与 Agent / IM 群聊与长轮询实时推送 /
+//! 支付渠道与退款对账 / 园区站点 / 报表模板与设计器 / 事件队列（RocketMQ 轻量替代）/ 安全部署自检。
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use hede_ERP_common::ApiEnvelope;
+use serde_json::{json, Value};
+
+use crate::bill_api;
+use crate::error::ApiResult;
+use crate::locale;
+use crate::rbac::AuthContext;
+use crate::routes::AppState;
+
+use super::bill::{Action, BillSpec, Effect, Field, Kind};
+use super::util::{self, ListQuery};
+
+fn text_of(body: &Value, key: &str) -> Option<String> {
+    let camel_key = super::bill::camel(key);
+    match body.get(&camel_key).or_else(|| body.get(key)) {
+        Some(Value::String(text)) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Some(Value::Number(number)) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+fn i64_of(body: &Value, key: &str) -> Option<i64> {
+    text_of(body, key).and_then(|v| v.parse::<i64>().ok())
+}
+
+fn f64_of(body: &Value, key: &str) -> Option<f64> {
+    text_of(body, key).and_then(|v| v.parse::<f64>().ok())
+}
+
+fn params_text(params: &HashMap<String, String>, key: &str) -> Option<String> {
+    params.get(key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+fn fnum(value: Option<&Value>) -> f64 {
+    match value {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+        Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+// ==================== IoT：物模型 / 告警规则 / 告警记录 / 固件 / 视频通道 ====================
+
+static IOT_MODEL_FIELDS: &[Field] = &[
+    Field { col: "product_key", kind: Kind::Text, required: true },
+    Field { col: "model_name", kind: Kind::Text, required: false },
+    Field { col: "model_version", kind: Kind::Text, required: false },
+    Field { col: "properties_json", kind: Kind::Text, required: false },
+    Field { col: "services_json", kind: Kind::Text, required: false },
+    Field { col: "events_json", kind: Kind::Text, required: false },
+];
+static IOT_MODEL: BillSpec = BillSpec {
+    table: "ext_iot_product_model",
+    pk: "model_id",
+    no_col: "",
+    no_letter: "IOTM",
+    status_col: "status",
+    initial_status: "ACTIVE",
+    editable: &["ACTIVE"],
+    select: "model_id, product_key, model_name, model_version, properties_json, services_json, events_json, status, create_time",
+    extra_select: "",
+    search: "(CAST($1 AS text) IS NULL OR product_key ILIKE '%' || $1 || '%' OR COALESCE(model_name, '') ILIKE '%' || $1 || '%')",
+    lookups: &[],
+    fields: IOT_MODEL_FIELDS,
+    lines: None,
+    sums: &[],
+    actions: &[],
+};
+
+static IOT_RULE_FIELDS: &[Field] = &[
+    Field { col: "rule_name", kind: Kind::Text, required: true },
+    Field { col: "product_key", kind: Kind::Text, required: false },
+    Field { col: "metric", kind: Kind::Text, required: true },
+    Field { col: "operator", kind: Kind::Text, required: true },
+    Field { col: "threshold", kind: Kind::Num, required: true },
+    Field { col: "level", kind: Kind::Text, required: false },
+    Field { col: "notify_channel", kind: Kind::Text, required: false },
+    Field { col: "enabled", kind: Kind::Int, required: false },
+    Field { col: "remark", kind: Kind::Text, required: false },
+];
+static IOT_RULE: BillSpec = BillSpec {
+    table: "ext_iot_alert_rule",
+    pk: "rule_id",
+    no_col: "",
+    no_letter: "IOTR",
+    status_col: "status",
+    initial_status: "ACTIVE",
+    editable: &["ACTIVE"],
+    select: "rule_id, rule_name, product_key, metric, operator, threshold, level, notify_channel, enabled, status, remark, create_time",
+    extra_select: "",
+    search: "(CAST($1 AS text) IS NULL OR rule_name ILIKE '%' || $1 || '%' OR COALESCE(product_key, '') ILIKE '%' || $1 || '%' OR metric ILIKE '%' || $1 || '%')",
+    lookups: &[],
+    fields: IOT_RULE_FIELDS,
+    lines: None,
+    sums: &[],
+    actions: &[],
+};
+
+static IOT_FIRMWARE_FIELDS: &[Field] = &[
+    Field { col: "firmware_name", kind: Kind::Text, required: true },
+    Field { col: "version", kind: Kind::Text, required: true },
+    Field { col: "product_key", kind: Kind::Text, required: false },
+    Field { col: "file_url", kind: Kind::Text, required: false },
+    Field { col: "file_size", kind: Kind::Int, required: false },
+    Field { col: "checksum", kind: Kind::Text, required: false },
+    Field { col: "remark", kind: Kind::Text, required: false },
+];
+static IOT_FIRMWARE_ACTIONS: &[Action] = &[Action { name: "release", from: &["DRAFT"], to: "RELEASED", effect: Effect::None, stamp_now: &["released_at"] }];
+static IOT_FIRMWARE: BillSpec = BillSpec {
+    table: "ext_iot_firmware",
+    pk: "firmware_id",
+    no_col: "",
+    no_letter: "IOTF",
+    status_col: "status",
+    initial_status: "DRAFT",
+    editable: &["DRAFT"],
+    select: "firmware_id, firmware_name, version, product_key, file_url, file_size, checksum, status, released_at, remark, create_time",
+    extra_select: "",
+    search: "(CAST($1 AS text) IS NULL OR firmware_name ILIKE '%' || $1 || '%' OR version ILIKE '%' || $1 || '%' OR COALESCE(product_key, '') ILIKE '%' || $1 || '%')",
+    lookups: &[],
+    fields: IOT_FIRMWARE_FIELDS,
+    lines: None,
+    sums: &[],
+    actions: IOT_FIRMWARE_ACTIONS,
+};
+
+static IOT_VIDEO_FIELDS: &[Field] = &[
+    Field { col: "channel_name", kind: Kind::Text, required: true },
+    Field { col: "device_code", kind: Kind::Text, required: false },
+    Field { col: "stream_url", kind: Kind::Text, required: false },
+    Field { col: "protocol", kind: Kind::Text, required: false },
+    Field { col: "remark", kind: Kind::Text, required: false },
+];
+static IOT_VIDEO: BillSpec = BillSpec {
+    table: "ext_iot_video_channel",
+    pk: "channel_id",
+    no_col: "",
+    no_letter: "IOTV",
+    status_col: "status",
+    initial_status: "OFFLINE",
+    editable: &["OFFLINE", "ONLINE"],
+    select: "channel_id, channel_name, device_code, stream_url, protocol, status, remark, create_time",
+    extra_select: "",
+    search: "(CAST($1 AS text) IS NULL OR channel_name ILIKE '%' || $1 || '%' OR COALESCE(device_code, '') ILIKE '%' || $1 || '%')",
+    lookups: &[],
+    fields: IOT_VIDEO_FIELDS,
+    lines: None,
+    sums: &[],
+    actions: &[],
+};
+
+bill_api!(IOT_MODEL, iot_model_list, iot_model_get, iot_model_create, iot_model_update, iot_model_remove, iot_model_action);
+bill_api!(IOT_RULE, iot_rule_list, iot_rule_get, iot_rule_create, iot_rule_update, iot_rule_remove, iot_rule_action);
+bill_api!(IOT_FIRMWARE, iot_fw_list, iot_fw_get, iot_fw_create, iot_fw_update, iot_fw_remove, iot_fw_action);
+bill_api!(IOT_VIDEO, iot_video_list, iot_video_get, iot_video_create, iot_video_update, iot_video_remove, iot_video_action);
+
+pub async fn iot_rule_evaluate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(rule_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let value = f64_of(&body, "metric_value").ok_or_else(|| util::bad(locale, "bill.required"))?;
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(rule) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT rule_id, rule_name, metric, operator, threshold, level, enabled, status \
+         FROM ext_iot_alert_rule WHERE rule_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0') t",
+        &[util::opt(rule_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    let operator = rule.get("operator").and_then(Value::as_str).unwrap_or(">");
+    let threshold = fnum(rule.get("threshold"));
+    let triggered = match operator {
+        ">" => value > threshold,
+        ">=" => value >= threshold,
+        "<" => value < threshold,
+        "<=" => value <= threshold,
+        "==" => (value - threshold).abs() < 1e-9,
+        "!=" => (value - threshold).abs() >= 1e-9,
+        _ => false,
+    };
+    let enabled = rule.get("enabled").and_then(util::value_as_i64).unwrap_or(1) != 0;
+    if !(triggered && enabled) {
+        tx.commit().await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"triggered": false, "metricValue": value}))));
+    }
+    let record_id = util::next_id(conn, "ext_iot_alert_record", "record_id").await?;
+    let metric = rule.get("metric").and_then(Value::as_str).unwrap_or("").to_string();
+    let rule_name = rule.get("rule_name").and_then(Value::as_str).unwrap_or("").to_string();
+    let level = rule.get("level").and_then(Value::as_str).unwrap_or("WARN").to_string();
+    let message = format!("{metric}={value} {operator} {threshold} ({rule_name})");
+    util::exec(
+        conn,
+        "INSERT INTO ext_iot_alert_record (record_id, tenant_id, rule_id, rule_name, metric, metric_value, level, message, create_time) \
+         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, CAST($6 AS numeric), $7, $8, now())",
+        &[
+            util::opt(record_id),
+            util::opt(&auth.tenant_id),
+            util::opt(rule_id),
+            util::opt(&rule_name),
+            util::opt(&metric),
+            util::opt(format!("{value:.4}")),
+            util::opt(&level),
+            util::opt(&message),
+        ],
+    )
+    .await?;
+    let record = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT record_id, rule_id, rule_name, metric, metric_value, level, message, create_time \
+         FROM ext_iot_alert_record WHERE record_id = CAST($1 AS bigint)) t",
+        &[util::opt(record_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({"triggered": true, "record": record}))))
+}
+
+pub async fn iot_record_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    let total = util::scalar(
+        &mut conn,
+        "SELECT COUNT(*)::text FROM ext_iot_alert_record WHERE tenant_id = $1 \
+         AND (CAST($2 AS text) IS NULL OR COALESCE(rule_name, '') ILIKE '%' || $2 || '%' OR COALESCE(message, '') ILIKE '%' || $2 || '%')",
+        &[util::opt(&auth.tenant_id), kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT record_id, rule_id, rule_name, metric, metric_value, level, message, create_time \
+         FROM ext_iot_alert_record WHERE tenant_id = $1 \
+           AND (CAST($2 AS text) IS NULL OR COALESCE(rule_name, '') ILIKE '%' || $2 || '%' OR COALESCE(message, '') ILIKE '%' || $2 || '%') \
+         ORDER BY record_id DESC LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t",
+        &[util::opt(&auth.tenant_id), kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "page": page, "page_size": page_size}))))
+}
+
+// ==================== AI：文档分段 / 向量检索 / Agent ====================
+
+fn embed_text(text: &str) -> Vec<f32> {
+    const DIM: usize = 32;
+    let mut vec = vec![0.0f32; DIM];
+    let chars: Vec<char> = text.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    if chars.is_empty() {
+        return vec;
+    }
+    for idx in 0..chars.len() {
+        let ch = chars[idx];
+        let next = chars.get(idx + 1).copied().unwrap_or('_');
+        let h = ((ch as u32).wrapping_mul(131) ^ (next as u32).wrapping_mul(31)) as usize % DIM;
+        vec[h] += 1.0;
+        let h2 = (ch as u32) as usize % DIM;
+        vec[h2] += 0.5;
+    }
+    let norm = vec.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if norm > 0.0 {
+        for value in &mut vec {
+            *value /= norm;
+        }
+    }
+    vec
+}
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+}
+
+fn chunk_text(content: &str, chunk_size: usize, overlap: usize) -> Vec<String> {
+    let chars: Vec<char> = content.chars().collect();
+    if chars.is_empty() {
+        return Vec::new();
+    }
+    let step = chunk_size.saturating_sub(overlap).max(1);
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        let end = (start + chunk_size).min(chars.len());
+        let piece: String = chars[start..end].iter().collect();
+        let trimmed = piece.trim();
+        if !trimmed.is_empty() {
+            chunks.push(trimmed.to_string());
+        }
+        if end >= chars.len() {
+            break;
+        }
+        start += step;
+    }
+    chunks
+}
+
+pub async fn ai_doc_chunks_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(doc_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut content = text_of(&body, "content").unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    if content.is_empty() {
+        if let Some(text) = util::scalar(
+            conn,
+            "SELECT content FROM int_knowledge_document WHERE id = CAST($1 AS bigint) AND tenant_id = $2",
+            &[util::opt(doc_id), util::opt(&auth.tenant_id)],
+        )
+        .await?
+        {
+            content = text;
+        }
+    }
+    if content.trim().is_empty() {
+        return Err(util::bad(locale, "bill.required"));
+    }
+    let chunks = chunk_text(&content, 120, 20);
+    util::exec(
+        conn,
+        "DELETE FROM ext_ai_chunk WHERE doc_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(doc_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let mut next_chunk_id = util::next_id(conn, "ext_ai_chunk", "chunk_id").await?;
+    let mut items = Vec::new();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let embedding = json!(embed_text(chunk)).to_string();
+        let tokens = chunk.chars().count() as i64;
+        util::exec(
+            conn,
+            "INSERT INTO ext_ai_chunk (chunk_id, tenant_id, doc_id, chunk_no, content, embedding, tokens, create_time) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS int), $5, $6, CAST($7 AS int), now())",
+            &[
+                util::opt(next_chunk_id),
+                util::opt(&auth.tenant_id),
+                util::opt(doc_id),
+                util::opt(idx as i64),
+                util::opt(chunk),
+                util::opt(&embedding),
+                util::opt(tokens),
+            ],
+        )
+        .await?;
+        items.push(json!({"chunk_id": next_chunk_id, "chunk_no": idx, "content": chunk, "tokens": tokens}));
+        next_chunk_id += 1;
+    }
+    let exists = util::scalar(
+        conn,
+        "SELECT 1::text FROM ai_knowledge_document WHERE id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(doc_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if exists.is_some() {
+        let _ = util::exec(
+            conn,
+            "UPDATE ai_knowledge_document SET chunk_count = CAST($2 AS int) WHERE id = CAST($1 AS bigint) AND tenant_id = $3",
+            &[util::opt(doc_id), util::opt(chunks.len() as i64), util::opt(&auth.tenant_id)],
+        )
+        .await;
+    }
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({"docId": doc_id, "chunkCount": chunks.len(), "items": items}))))
+}
+
+pub async fn ai_doc_chunks_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(doc_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT chunk_id, doc_id, chunk_no, content, tokens, create_time \
+         FROM ext_ai_chunk WHERE doc_id = CAST($1 AS bigint) AND tenant_id = $2 ORDER BY chunk_no) t",
+        &[util::opt(doc_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"docId": doc_id, "items": items, "total": items.len()}))))
+}
+
+pub async fn ai_vector_search(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let Some(q) = params_text(&params, "q").or_else(|| params_text(&params, "query")) else {
+        return Ok(Json(ApiEnvelope::ok(json!({"query": "", "items": []}))));
+    };
+    let top_k = params_text(&params, "topK").and_then(|v| v.parse::<usize>().ok()).unwrap_or(5);
+    let query_vec = embed_text(&q);
+    let mut conn = state.pool.acquire().await?;
+    let rows = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT chunk_id, doc_id, chunk_no, content, embedding, tokens FROM ext_ai_chunk WHERE tenant_id = $1) t",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let mut scored: Vec<(f32, Value)> = Vec::new();
+    for row in &rows {
+        let embedding: Vec<f32> = row
+            .get("embedding")
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default();
+        if embedding.len() != query_vec.len() {
+            continue;
+        }
+        let score = cosine(&query_vec, &embedding);
+        scored.push((
+            score,
+            json!({
+                "chunk_id": row.get("chunk_id"),
+                "doc_id": row.get("doc_id"),
+                "chunk_no": row.get("chunk_no"),
+                "content": row.get("content"),
+                "tokens": row.get("tokens"),
+            }),
+        ));
+    }
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let items: Vec<Value> = scored
+        .into_iter()
+        .take(top_k)
+        .map(|(score, mut item)| {
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("score".to_string(), json!((score * 10000.0).round() / 10000.0));
+            }
+            item
+        })
+        .collect();
+    Ok(Json(ApiEnvelope::ok(json!({"query": q, "items": items, "total": items.len()}))))
+}
+
+static AI_AGENT_FIELDS: &[Field] = &[
+    Field { col: "agent_name", kind: Kind::Text, required: true },
+    Field { col: "model", kind: Kind::Text, required: false },
+    Field { col: "system_prompt", kind: Kind::Text, required: false },
+    Field { col: "tools_json", kind: Kind::Text, required: false },
+];
+static AI_AGENT: BillSpec = BillSpec {
+    table: "ext_ai_agent",
+    pk: "agent_id",
+    no_col: "",
+    no_letter: "AGENT",
+    status_col: "status",
+    initial_status: "ACTIVE",
+    editable: &["ACTIVE"],
+    select: "agent_id, agent_name, model, system_prompt, tools_json, status, create_time",
+    extra_select: "",
+    search: "(CAST($1 AS text) IS NULL OR agent_name ILIKE '%' || $1 || '%' OR COALESCE(model, '') ILIKE '%' || $1 || '%')",
+    lookups: &[],
+    fields: AI_AGENT_FIELDS,
+    lines: None,
+    sums: &[],
+    actions: &[],
+};
+bill_api!(AI_AGENT, ai_agent_list, ai_agent_get, ai_agent_create, ai_agent_update, ai_agent_remove, ai_agent_action);
+
+pub async fn ai_agent_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(agent_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let input = text_of(&body, "input").ok_or_else(|| util::bad(locale, "bill.required"))?;
+    let mut conn = state.pool.acquire().await?;
+    let Some(agent) = util::one(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT agent_id, agent_name, model, system_prompt, tools_json FROM ext_ai_agent \
+         WHERE agent_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0') t",
+        &[util::opt(agent_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    let agent_name = agent.get("agent_name").and_then(Value::as_str).unwrap_or("");
+    let model = agent.get("model").and_then(Value::as_str).unwrap_or("default");
+    let prompt = agent.get("system_prompt").and_then(Value::as_str).unwrap_or("");
+    let tools = agent
+        .get("tools_json")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .unwrap_or_else(|| json!([]));
+    let output = format!("[{agent_name}·{model}] {prompt} :: {input}");
+    Ok(Json(ApiEnvelope::ok(json!({
+        "agent_id": agent_id,
+        "agent_name": agent_name,
+        "model": model,
+        "tools": tools,
+        "input": input,
+        "output": output,
+        "mode": "lightweight",
+    }))))
+}
+
+// ==================== IM 群聊 + 长轮询实时推送 ====================
+
+pub async fn chat_group_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT g.group_id, g.group_name, g.owner_id, g.owner_name, \
+               (SELECT COUNT(*) FROM ext_chat_member m WHERE m.group_id = g.group_id) AS member_count, g.create_time, \
+               (SELECT MAX(message_id) FROM ext_chat_message msg WHERE msg.group_id = g.group_id AND msg.del_flag = '0') AS last_message_id \
+         FROM ext_chat_group g WHERE g.tenant_id = $1 AND g.del_flag = '0' \
+           AND (CAST($2 AS text) IS NULL OR g.group_name ILIKE '%' || $2 || '%') ORDER BY g.group_id DESC) t",
+        &[util::opt(&auth.tenant_id), kw],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": items.len()}))))
+}
+
+pub async fn chat_group_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let group_name = text_of(&body, "group_name").ok_or_else(|| util::bad(locale, "bill.required"))?;
+    let mut member_ids: Vec<i64> = body
+        .get("memberIds")
+        .or_else(|| body.get("member_ids"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| match item {
+                    Value::Number(n) => n.as_i64(),
+                    Value::String(s) => s.parse::<i64>().ok(),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if !member_ids.contains(&auth.user_id) {
+        member_ids.push(auth.user_id);
+    }
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let group_id = util::next_id(conn, "ext_chat_group", "group_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO ext_chat_group (group_id, tenant_id, group_name, owner_id, owner_name, member_count, create_time, update_time, del_flag) \
+         VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, 0, now(), now(), '0')",
+        &[
+            util::opt(group_id),
+            util::opt(&auth.tenant_id),
+            util::opt(&group_name),
+            util::opt(auth.user_id),
+            util::opt(&auth.user_name),
+        ],
+    )
+    .await?;
+    let mut member_id = util::next_id(conn, "ext_chat_member", "id").await?;
+    let mut count = 0i64;
+    for uid in member_ids {
+        let user_name = util::scalar(
+            conn,
+            "SELECT user_name FROM sys_user WHERE user_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'",
+            &[util::opt(uid), util::opt(&auth.tenant_id)],
+        )
+        .await?
+        .unwrap_or_else(|| format!("user-{uid}"));
+        util::exec(
+            conn,
+            "INSERT INTO ext_chat_member (id, tenant_id, group_id, user_id, user_name, join_time) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS bigint), $5, now()) ON CONFLICT (group_id, user_id) DO NOTHING",
+            &[
+                util::opt(member_id),
+                util::opt(&auth.tenant_id),
+                util::opt(group_id),
+                util::opt(uid),
+                util::opt(&user_name),
+            ],
+        )
+        .await?;
+        member_id += 1;
+        count += 1;
+    }
+    util::exec(
+        conn,
+        "UPDATE ext_chat_group SET member_count = CAST($2 AS int) WHERE group_id = CAST($1 AS bigint)",
+        &[util::opt(group_id), util::opt(count)],
+    )
+    .await?;
+    let group = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT group_id, group_name, owner_id, owner_name, member_count, create_time \
+         FROM ext_chat_group WHERE group_id = CAST($1 AS bigint)) t",
+        &[util::opt(group_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(group)))
+}
+
+async fn chat_group_exists(conn: &mut sqlx::PgConnection, group_id: i64, tenant: &str) -> Result<bool, sqlx::Error> {
+    Ok(util::scalar(
+        conn,
+        "SELECT 1::text FROM ext_chat_group WHERE group_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'",
+        &[util::opt(group_id), util::opt(tenant)],
+    )
+    .await?
+    .is_some())
+}
+
+pub async fn chat_message_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(group_id): Path<i64>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let after_id = params_text(&params, "afterId").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let limit = params_text(&params, "limit").and_then(|v| v.parse::<i64>().ok()).unwrap_or(100).clamp(1, 200);
+    let mut conn = state.pool.acquire().await?;
+    if !chat_group_exists(&mut conn, group_id, &auth.tenant_id).await? {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    let items = util::rows(
+        &mut conn,
+        &format!(
+            "SELECT row_to_json(t)::text FROM (SELECT message_id, group_id, sender_id, sender_name, content, msg_type, create_time \
+             FROM ext_chat_message WHERE group_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0' AND message_id > CAST($3 AS bigint) \
+             ORDER BY message_id ASC LIMIT {limit}) t"
+        ),
+        &[util::opt(group_id), util::opt(&auth.tenant_id), util::opt(after_id)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": items.len()}))))
+}
+
+pub async fn chat_message_send(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(group_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let content = text_of(&body, "content").ok_or_else(|| util::bad(locale, "bill.required"))?;
+    let msg_type = text_of(&body, "msg_type").unwrap_or_else(|| "TEXT".to_string());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    if !chat_group_exists(conn, group_id, &auth.tenant_id).await? {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    let message_id = util::next_id(conn, "ext_chat_message", "message_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO ext_chat_message (message_id, tenant_id, group_id, sender_id, sender_name, content, msg_type, create_time, del_flag) \
+         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS bigint), $5, $6, $7, now(), '0')",
+        &[
+            util::opt(message_id),
+            util::opt(&auth.tenant_id),
+            util::opt(group_id),
+            util::opt(auth.user_id),
+            util::opt(&auth.user_name),
+            util::opt(&content),
+            util::opt(&msg_type),
+        ],
+    )
+    .await?;
+    let row = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT message_id, group_id, sender_id, sender_name, content, msg_type, create_time \
+         FROM ext_chat_message WHERE message_id = CAST($1 AS bigint)) t",
+        &[util::opt(message_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+/// 长轮询实时推送：等待新消息直到 timeoutSecs 或出现 message_id > afterId 的消息。
+pub async fn chat_poll(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let after_id = params_text(&params, "afterId").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let group_id = params_text(&params, "groupId").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let timeout = params_text(&params, "timeoutSecs").and_then(|v| v.parse::<u64>().ok()).unwrap_or(10).clamp(1, 25);
+    let started = std::time::Instant::now();
+    loop {
+        let mut conn = state.pool.acquire().await?;
+        let filter = if group_id > 0 {
+            "AND group_id = CAST($3 AS bigint)"
+        } else {
+            ""
+        };
+        let binds = if group_id > 0 {
+            vec![util::opt(&auth.tenant_id), util::opt(after_id), util::opt(group_id)]
+        } else {
+            vec![util::opt(&auth.tenant_id), util::opt(after_id)]
+        };
+        let items = util::rows(
+            &mut conn,
+            &format!(
+                "SELECT row_to_json(t)::text FROM (SELECT message_id, group_id, sender_id, sender_name, content, msg_type, create_time \
+                 FROM ext_chat_message WHERE tenant_id = $1 AND del_flag = '0' AND message_id > CAST($2 AS bigint) {filter} \
+                 ORDER BY message_id ASC LIMIT 20) t"
+            ),
+            &binds,
+        )
+        .await?;
+        if !items.is_empty() || started.elapsed() >= Duration::from_secs(timeout) {
+            let latest = items
+                .last()
+                .and_then(|row| row.get("message_id"))
+                .and_then(util::value_as_i64)
+                .unwrap_or(after_id);
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "items": items,
+                "eventCount": items.len(),
+                "latestId": latest,
+                "timedOut": items.is_empty(),
+            }))));
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+pub async fn chat_unread(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let after_id = params_text(&params, "afterId").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let mut conn = state.pool.acquire().await?;
+    let count = util::scalar(
+        &mut conn,
+        "SELECT COUNT(*)::text FROM ext_chat_message WHERE tenant_id = $1 AND del_flag = '0' AND message_id > CAST($2 AS bigint)",
+        &[util::opt(&auth.tenant_id), util::opt(after_id)],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into());
+    Ok(Json(ApiEnvelope::ok(json!({"unread": count.parse::<i64>().unwrap_or(0)}))))
+}
+
+// ==================== 支付渠道 / 退款 / 对账 ====================
+
+const PAY_CHANNELS: &[(&str, &str)] = &[
+    ("MOCK", "模拟支付"),
+    ("ALIPAY", "支付宝"),
+    ("WECHAT", "微信支付"),
+    ("UNIONPAY", "银联"),
+    ("BANK", "银行转账"),
+];
+
+fn valid_channel(channel: &str) -> bool {
+    PAY_CHANNELS.iter().any(|(key, _)| *key == channel)
+}
+
+pub async fn pay_channels(
+    State(_state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let items: Vec<Value> = PAY_CHANNELS
+        .iter()
+        .map(|(code, name)| json!({"code": code, "name": name, "enabled": true}))
+        .collect();
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": items.len()}))))
+}
+
+pub async fn pay_gateway_pay(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(order_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let channel = text_of(&body, "channel").unwrap_or_else(|| "MOCK".to_string()).to_uppercase();
+    if !valid_channel(&channel) {
+        return Err(util::bad(locale, "bill.lookup_invalid"));
+    }
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(order) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT order_id, order_number, order_status, COALESCE(actual_amount, total_amount)::text AS pay_amount \
+         FROM pay_order WHERE order_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0' FOR UPDATE) t",
+        &[util::opt(order_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    if order.get("order_status").and_then(Value::as_str) != Some("UNPAID") {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    let gateway_no = format!("GW{}{}", channel, chrono::Utc::now().timestamp_millis());
+    util::exec(
+        conn,
+        "UPDATE pay_order SET order_status = 'PAID', pay_type = $2, pay_time = now(), third_number = $3, update_time = now() \
+         WHERE order_id = CAST($1 AS bigint) AND tenant_id = $4",
+        &[util::opt(order_id), util::opt(&channel), util::opt(&gateway_no), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "orderId": order_id,
+        "orderNumber": order.get("order_number"),
+        "channel": channel,
+        "gatewayNo": gateway_no,
+        "status": "PAID",
+        "paidAmount": order.get("pay_amount"),
+    }))))
+}
+
+pub async fn pay_refund_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(order_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let amount = f64_of(&body, "amount").filter(|v| *v > 0.0).ok_or_else(|| util::bad(locale, "bill.required"))?;
+    let channel = text_of(&body, "channel").unwrap_or_else(|| "MOCK".to_string()).to_uppercase();
+    if !valid_channel(&channel) {
+        return Err(util::bad(locale, "bill.lookup_invalid"));
+    }
+    let reason = text_of(&body, "reason").unwrap_or_default();
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(order) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT order_id, order_number, order_status, total_amount::text AS total_amount, COALESCE(actual_amount, total_amount)::text AS paid_amount \
+         FROM pay_order WHERE order_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0' FOR UPDATE) t",
+        &[util::opt(order_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    let status = order.get("order_status").and_then(Value::as_str).unwrap_or("");
+    if status != "PAID" {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    let paid = fnum(order.get("paid_amount")).max(fnum(order.get("total_amount")));
+    let refunded_text = util::scalar(
+        conn,
+        "SELECT COALESCE(SUM(amount), 0)::text FROM ext_pay_refund WHERE order_id = CAST($1 AS bigint) AND tenant_id = $2 AND status = 'SUCCESS'",
+        &[util::opt(order_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into());
+    let already: f64 = refunded_text.parse().unwrap_or(0.0);
+    if already + amount > paid + 0.005 {
+        return Err(util::bad(locale, "pay.refund_exceeds"));
+    }
+    let refund_id = util::next_id(conn, "ext_pay_refund", "refund_id").await?;
+    let refund_no = format!("RF{}{:06}", chrono::Utc::now().format("%Y%m%d"), refund_id % 1_000_000);
+    util::exec(
+        conn,
+        "INSERT INTO ext_pay_refund (refund_id, tenant_id, refund_no, order_id, order_number, channel, amount, reason, status, operator, create_time) \
+         VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, $6, CAST($7 AS numeric), $8, 'SUCCESS', $9, now())",
+        &[
+            util::opt(refund_id),
+            util::opt(&auth.tenant_id),
+            util::opt(&refund_no),
+            util::opt(order_id),
+            order.get("order_number").and_then(Value::as_str).map(|v| v.to_string()),
+            util::opt(&channel),
+            util::opt(format!("{amount:.2}")),
+            Some(reason.clone()),
+            util::opt(&auth.user_name),
+        ],
+    )
+    .await?;
+    let refunded_total = already + amount;
+    let order_status = if refunded_total + 0.005 >= paid { "REFUNDED" } else { "PAID" };
+    if order_status == "REFUNDED" {
+        util::exec(
+            conn,
+            "UPDATE pay_order SET order_status = 'REFUNDED', update_time = now() WHERE order_id = CAST($1 AS bigint) AND tenant_id = $2",
+            &[util::opt(order_id), util::opt(&auth.tenant_id)],
+        )
+        .await?;
+    }
+    let row = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT refund_id, refund_no, order_id, order_number, channel, amount, reason, status, operator, create_time \
+         FROM ext_pay_refund WHERE refund_id = CAST($1 AS bigint)) t",
+        &[util::opt(refund_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "refund": row,
+        "orderStatus": order_status,
+        "refundedTotal": (refunded_total * 100.0).round() / 100.0,
+    }))))
+}
+
+pub async fn pay_refund_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    let total = util::scalar(
+        &mut conn,
+        "SELECT COUNT(*)::text FROM ext_pay_refund WHERE tenant_id = $1 \
+         AND (CAST($2 AS text) IS NULL OR refund_no ILIKE '%' || $2 || '%' OR COALESCE(order_number, '') ILIKE '%' || $2 || '%' OR COALESCE(reason, '') ILIKE '%' || $2 || '%')",
+        &[util::opt(&auth.tenant_id), kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT refund_id, refund_no, order_id, order_number, channel, amount, reason, status, operator, create_time \
+         FROM ext_pay_refund WHERE tenant_id = $1 \
+           AND (CAST($2 AS text) IS NULL OR refund_no ILIKE '%' || $2 || '%' OR COALESCE(order_number, '') ILIKE '%' || $2 || '%' OR COALESCE(reason, '') ILIKE '%' || $2 || '%') \
+         ORDER BY refund_id DESC LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t",
+        &[util::opt(&auth.tenant_id), kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "page": page, "page_size": page_size}))))
+}
+
+pub async fn pay_reconcile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let channels = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT COALESCE(NULLIF(pay_type, ''), 'MOCK') AS channel, COUNT(*) AS order_count, \
+               COALESCE(SUM(COALESCE(total_amount, 0)), 0)::text AS total_amount, COALESCE(SUM(COALESCE(actual_amount, 0)), 0)::text AS actual_amount \
+         FROM pay_order WHERE del_flag = '0' AND tenant_id = $1 GROUP BY 1 ORDER BY 1) t",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let refund_total = util::one(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT COUNT(*) AS refund_count, COALESCE(SUM(amount), 0)::text AS refund_amount \
+         FROM ext_pay_refund WHERE tenant_id = $1 AND status = 'SUCCESS') t",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?
+    .unwrap_or_else(|| json!({"refund_count": 0, "refund_amount": "0"}));
+    let statuses = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT COALESCE(order_status, 'UNKNOWN') AS status, COUNT(*) AS order_count, \
+               COALESCE(SUM(COALESCE(actual_amount, total_amount, 0)), 0)::text AS amount \
+         FROM pay_order WHERE del_flag = '0' AND tenant_id = $1 GROUP BY 1 ORDER BY 1) t",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "channels": channels,
+        "statuses": statuses,
+        "refunds": refund_total,
+    }))))
+}
+
+// ==================== 园区 / 站点 ====================
+
+pub async fn campus_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let kw = params_text(&params, "keyword");
+    let mut conn = state.pool.acquire().await?;
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT c.campus_id, c.campus_code, c.campus_name, c.address, c.manager_name, c.status, c.remark, c.create_time, \
+               (SELECT COUNT(*) FROM ext_station s WHERE s.campus_id = c.campus_id AND s.del_flag = '0') AS station_count \
+         FROM ext_campus c WHERE c.tenant_id = $1 AND c.del_flag = '0' \
+           AND (CAST($2 AS text) IS NULL OR c.campus_code ILIKE '%' || $2 || '%' OR c.campus_name ILIKE '%' || $2 || '%') \
+         ORDER BY c.campus_id DESC) t",
+        &[util::opt(&auth.tenant_id), kw],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": items.len()}))))
+}
+
+pub async fn campus_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let (Some(code), Some(name)) = (text_of(&body, "campus_code"), text_of(&body, "campus_name")) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let dup = util::scalar(
+        conn,
+        "SELECT 1::text FROM ext_campus WHERE tenant_id = $1 AND campus_code = $2 AND del_flag = '0'",
+        &[util::opt(&auth.tenant_id), util::opt(&code)],
+    )
+    .await?;
+    if dup.is_some() {
+        return Err(util::bad(locale, "bill.duplicate"));
+    }
+    let campus_id = util::next_id(conn, "ext_campus", "campus_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO ext_campus (campus_id, tenant_id, campus_code, campus_name, address, manager_name, status, remark, create_time, update_time, del_flag) \
+         VALUES (CAST($1 AS bigint), $2, $3, $4, $5, $6, 'ACTIVE', $7, now(), now(), '0')",
+        &[
+            util::opt(campus_id),
+            util::opt(&auth.tenant_id),
+            util::opt(&code),
+            util::opt(&name),
+            text_of(&body, "address"),
+            text_of(&body, "manager_name"),
+            text_of(&body, "remark"),
+        ],
+    )
+    .await?;
+    let row = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT campus_id, campus_code, campus_name, address, manager_name, status, remark, create_time FROM ext_campus WHERE campus_id = CAST($1 AS bigint)) t",
+        &[util::opt(campus_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn campus_remove(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(campus_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "UPDATE ext_campus SET del_flag = '1', update_time = now() WHERE campus_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'",
+        &[util::opt(campus_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if affected == 0 {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    Ok(Json(ApiEnvelope::ok(json!({"deleted": 1}))))
+}
+
+pub async fn station_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let kw = params_text(&params, "keyword");
+    let campus_id = params_text(&params, "campusId").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let mut conn = state.pool.acquire().await?;
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT s.station_id, s.campus_id, c.campus_name, s.station_code, s.station_name, s.station_type, s.location, s.status, s.remark, s.create_time \
+         FROM ext_station s LEFT JOIN ext_campus c ON c.campus_id = s.campus_id \
+         WHERE s.tenant_id = $1 AND s.del_flag = '0' \
+           AND (CAST($2 AS text) IS NULL OR s.station_code ILIKE '%' || $2 || '%' OR s.station_name ILIKE '%' || $2 || '%' OR COALESCE(s.location, '') ILIKE '%' || $2 || '%') \
+           AND (CAST($3 AS bigint) = 0 OR s.campus_id = CAST($3 AS bigint)) \
+         ORDER BY s.station_id DESC) t",
+        &[util::opt(&auth.tenant_id), kw, util::opt(campus_id)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": items.len()}))))
+}
+
+pub async fn station_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let (Some(code), Some(name)) = (text_of(&body, "station_code"), text_of(&body, "station_name")) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let dup = util::scalar(
+        conn,
+        "SELECT 1::text FROM ext_station WHERE tenant_id = $1 AND station_code = $2 AND del_flag = '0'",
+        &[util::opt(&auth.tenant_id), util::opt(&code)],
+    )
+    .await?;
+    if dup.is_some() {
+        return Err(util::bad(locale, "bill.duplicate"));
+    }
+    let station_id = util::next_id(conn, "ext_station", "station_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO ext_station (station_id, tenant_id, campus_id, station_code, station_name, station_type, location, status, remark, create_time, update_time, del_flag) \
+         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, $7, 'ACTIVE', $8, now(), now(), '0')",
+        &[
+            util::opt(station_id),
+            util::opt(&auth.tenant_id),
+            i64_of(&body, "campus_id").map(|v| v.to_string()),
+            util::opt(&code),
+            util::opt(&name),
+            text_of(&body, "station_type").or_else(|| Some("WORKSTATION".to_string())),
+            text_of(&body, "location"),
+            text_of(&body, "remark"),
+        ],
+    )
+    .await?;
+    let row = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT station_id, campus_id, station_code, station_name, station_type, location, status, remark, create_time FROM ext_station WHERE station_id = CAST($1 AS bigint)) t",
+        &[util::opt(station_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn station_remove(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(station_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "UPDATE ext_station SET del_flag = '1', update_time = now() WHERE station_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'",
+        &[util::opt(station_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if affected == 0 {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    Ok(Json(ApiEnvelope::ok(json!({"deleted": 1}))))
+}
+
+// ==================== 报表模板 / 设计器预览与打印 ====================
+
+static RPT_TEMPLATE_FIELDS: &[Field] = &[
+    Field { col: "template_name", kind: Kind::Text, required: true },
+    Field { col: "report_id", kind: Kind::Int, required: false },
+    Field { col: "scene", kind: Kind::Text, required: false },
+    Field { col: "config_json", kind: Kind::Text, required: true },
+];
+static RPT_TEMPLATE: BillSpec = BillSpec {
+    table: "ext_rpt_template",
+    pk: "template_id",
+    no_col: "",
+    no_letter: "RTPL",
+    status_col: "",
+    initial_status: "",
+    editable: &[],
+    select: "template_id, template_name, report_id, scene, config_json, create_time",
+    extra_select: "",
+    search: "(CAST($1 AS text) IS NULL OR template_name ILIKE '%' || $1 || '%' OR COALESCE(scene, '') ILIKE '%' || $1 || '%')",
+    lookups: &[],
+    fields: RPT_TEMPLATE_FIELDS,
+    lines: None,
+    sums: &[],
+    actions: &[],
+};
+bill_api!(RPT_TEMPLATE, rpt_tpl_list, rpt_tpl_get, rpt_tpl_create, rpt_tpl_update, rpt_tpl_remove, rpt_tpl_action);
+
+fn normalize_columns(columns: &Value, rows: &[Value]) -> Vec<(String, String)> {
+    let mut result = Vec::new();
+    if let Some(arr) = columns.as_array() {
+        for item in arr {
+            match item {
+                Value::String(field) => result.push((field.clone(), field.clone())),
+                Value::Object(obj) => {
+                    let field = obj
+                        .get("field")
+                        .and_then(Value::as_str)
+                        .or_else(|| obj.get("col").and_then(Value::as_str))
+                        .unwrap_or("")
+                        .to_string();
+                    if field.is_empty() {
+                        continue;
+                    }
+                    let label = obj
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&field)
+                        .to_string();
+                    result.push((field, label));
+                }
+                _ => {}
+            }
+        }
+    }
+    if result.is_empty() {
+        if let Some(Value::Object(obj)) = rows.first() {
+            for key in obj.keys() {
+                result.push((key.clone(), key.clone()));
+            }
+        }
+    }
+    result
+}
+
+fn render_html(title: &str, cols: &[(String, String)], rows: &[Value], chart_type: &str) -> String {
+    let mut html = String::new();
+    html.push_str("<!doctype html><html><head><meta charset=\"utf-8\">");
+    html.push_str(&format!("<title>{}</title>", html_escape(title)));
+    html.push_str("<style>body{font-family:sans-serif;padding:24px;color:#1f2937}h1{font-size:20px}table{border-collapse:collapse;width:100%;margin-top:16px}th,td{border:1px solid #cbd5f5;padding:6px 10px;font-size:13px;text-align:left}th{background:#eef2ff}.bar{display:inline-block;height:12px;background:#4f46e5;border-radius:2px}</style></head><body>");
+    html.push_str(&format!("<h1>{}</h1>", html_escape(title)));
+    if chart_type == "bar" {
+        let max_value = rows
+            .iter()
+            .map(|row| {
+                cols.first()
+                    .and_then(|(field, _)| row.get(field))
+                    .map(|v| fnum(Some(v)))
+                    .unwrap_or(0.0)
+            })
+            .fold(0.0f64, f64::max)
+            .max(1.0);
+        html.push_str("<div class=\"chart\">");
+        for row in rows.iter().take(20) {
+            let label = cols.first().map(|(field, _)| row.get(field).map(|v| v.to_string()).unwrap_or_default()).unwrap_or_default();
+            let value = cols.get(1).and_then(|(field, _)| row.get(field)).map(|v| fnum(Some(v))).unwrap_or(0.0);
+            let width = ((value / max_value) * 240.0).round();
+            html.push_str(&format!(
+                "<div style=\"margin:4px 0;font-size:12px\">{} <span class=\"bar\" style=\"width:{:.0}px\"></span> {}</div>",
+                html_escape(&label),
+                width,
+                value
+            ));
+        }
+        html.push_str("</div>");
+    }
+    html.push_str("<table><thead><tr>");
+    for (_, label) in cols {
+        html.push_str(&format!("<th>{}</th>", html_escape(label)));
+    }
+    html.push_str("</tr></thead><tbody>");
+    for row in rows {
+        html.push_str("<tr>");
+        for (field, _) in cols {
+            let cell = match row.get(field) {
+                Some(Value::Null) | None => String::new(),
+                Some(Value::String(text)) => text.clone(),
+                Some(other) => other.to_string(),
+            };
+            html.push_str(&format!("<td>{}</td>", html_escape(&cell)));
+        }
+        html.push_str("</tr>");
+    }
+    html.push_str("</tbody></table></body></html>");
+    html
+}
+
+async fn report_rows(
+    conn: &mut sqlx::PgConnection,
+    report_id: i64,
+    tenant: &str,
+) -> Result<Vec<Value>, crate::error::ApiError> {
+    let Some(sql_text) = util::scalar(
+        conn,
+        "SELECT draft_json FROM rpt_definition WHERE report_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'",
+        &[util::opt(report_id), util::opt(tenant)],
+    )
+    .await?
+    else {
+        return Ok(Vec::new());
+    };
+    let trimmed = sql_text.trim().trim_end_matches(';').trim().to_string();
+    if !trimmed.to_lowercase().starts_with("select") {
+        return Ok(Vec::new());
+    }
+    let wrapped = format!(
+        "SELECT COALESCE(json_agg(row_to_json(t)), '[]'::json)::text FROM (SELECT * FROM ({trimmed}) _sub LIMIT 200) t"
+    );
+    let rows_text = util::scalar(conn, &wrapped, &[]).await?.unwrap_or_else(|| "[]".into());
+    Ok(serde_json::from_str::<Vec<Value>>(&rows_text).unwrap_or_default())
+}
+
+pub async fn rpt_template_render(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(template_id): Path<i64>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let mut conn = state.pool.acquire().await?;
+    let Some(template) = util::one(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT template_id, template_name, report_id, scene, config_json \
+         FROM ext_rpt_template WHERE template_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0') t",
+        &[util::opt(template_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    let config: Value = template
+        .get("config_json")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_else(|| json!({}));
+    let report_id = params_text(&params, "reportId")
+        .and_then(|v| v.parse::<i64>().ok())
+        .or_else(|| template.get("report_id").and_then(util::value_as_i64))
+        .or_else(|| config.get("reportId").and_then(util::value_as_i64));
+    let rows = if let Some(rid) = report_id {
+        report_rows(&mut conn, rid, &auth.tenant_id).await?
+    } else {
+        config
+            .get("rows")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let title = config
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| template.get("template_name").and_then(Value::as_str).unwrap_or("Report"));
+    let chart_type = config.get("chartType").and_then(Value::as_str).unwrap_or("none");
+    let cols = normalize_columns(config.get("columns").unwrap_or(&Value::Null), &rows);
+    let html = render_html(title, &cols, &rows, chart_type);
+    Ok(Json(ApiEnvelope::ok(json!({
+        "templateId": template_id,
+        "reportId": report_id,
+        "scene": template.get("scene"),
+        "rowCount": rows.len(),
+        "columns": cols.iter().map(|(field, label)| json!({"field": field, "label": label})).collect::<Vec<_>>(),
+        "html": html,
+    }))))
+}
+
+pub async fn rpt_designer_preview(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let report_id = i64_of(&body, "report_id");
+    let mut conn = state.pool.acquire().await?;
+    let rows = if let Some(rid) = report_id {
+        report_rows(&mut conn, rid, &auth.tenant_id).await?
+    } else {
+        body.get("rows").and_then(Value::as_array).cloned().unwrap_or_default()
+    };
+    let title = text_of(&body, "title").unwrap_or_else(|| "Report Preview".to_string());
+    let chart_type = text_of(&body, "chart_type").unwrap_or_else(|| "none".to_string());
+    let cols = normalize_columns(body.get("columns").unwrap_or(&Value::Null), &rows);
+    let html = render_html(&title, &cols, &rows, &chart_type);
+    Ok(Json(ApiEnvelope::ok(json!({
+        "rowCount": rows.len(),
+        "columns": cols.iter().map(|(field, label)| json!({"field": field, "label": label})).collect::<Vec<_>>(),
+        "html": html,
+    }))))
+}
+
+// ==================== 事件队列（RocketMQ 轻量替代） ====================
+
+pub async fn event_publish(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let topic = text_of(&body, "topic").ok_or_else(|| util::bad(locale, "bill.required"))?;
+    let payload_text = match body.get("payload") {
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+        None => return Err(util::bad(locale, "bill.required")),
+    };
+    let tag = text_of(&body, "tag");
+    let consumer_group = text_of(&body, "consumer_group");
+    let max_retry = i64_of(&body, "max_retry").unwrap_or(3).clamp(0, 20);
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let message_id = util::next_id(conn, "ext_event_message", "message_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO ext_event_message (message_id, tenant_id, topic, tag, payload, status, retry_count, max_retry, consumer_group, create_time, update_time) \
+         VALUES (CAST($1 AS bigint), $2, $3, $4, $5, 'PENDING', 0, CAST($6 AS int), $7, now(), now())",
+        &[
+            util::opt(message_id),
+            util::opt(&auth.tenant_id),
+            util::opt(&topic),
+            tag.clone(),
+            util::opt(&payload_text),
+            util::opt(max_retry),
+            consumer_group.clone(),
+        ],
+    )
+    .await?;
+    let row = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT message_id, topic, tag, payload, status, retry_count, max_retry, consumer_group, create_time \
+         FROM ext_event_message WHERE message_id = CAST($1 AS bigint)) t",
+        &[util::opt(message_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn event_consume(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let topic = text_of(&body, "topic");
+    let limit = i64_of(&body, "limit").unwrap_or(10).clamp(1, 100);
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT message_id, topic, tag, payload, status, retry_count, max_retry, consumer_group, create_time \
+         FROM ext_event_message WHERE tenant_id = $1 AND status = 'PENDING' \
+           AND (CAST($2 AS text) IS NULL OR topic = $2) ORDER BY message_id ASC LIMIT {limit}) t"
+    );
+    let items = util::rows(conn, &sql, &[util::opt(&auth.tenant_id), topic]).await?;
+    for item in &items {
+        if let Some(id) = item.get("message_id").and_then(util::value_as_i64) {
+            util::exec(
+                conn,
+                "UPDATE ext_event_message SET status = 'CONSUMED', consumed_at = now(), update_time = now() \
+                 WHERE message_id = CAST($1 AS bigint) AND tenant_id = $2",
+                &[util::opt(id), util::opt(&auth.tenant_id)],
+            )
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "consumed": items.len()}))))
+}
+
+pub async fn event_ack(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(message_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "UPDATE ext_event_message SET status = 'CONSUMED', consumed_at = now(), update_time = now() \
+         WHERE message_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(message_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if affected == 0 {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    Ok(Json(ApiEnvelope::ok(json!({"acked": 1}))))
+}
+
+pub async fn event_retry(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(message_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT message_id, retry_count, max_retry FROM ext_event_message \
+         WHERE message_id = CAST($1 AS bigint) AND tenant_id = $2) t",
+        &[util::opt(message_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    let retry_count = row.get("retry_count").and_then(util::value_as_i64).unwrap_or(0) + 1;
+    let max_retry = row.get("max_retry").and_then(util::value_as_i64).unwrap_or(3);
+    let status = if retry_count > max_retry { "DEAD" } else { "PENDING" };
+    util::exec(
+        conn,
+        "UPDATE ext_event_message SET retry_count = CAST($2 AS int), status = $3, update_time = now() WHERE message_id = CAST($1 AS bigint)",
+        &[util::opt(message_id), util::opt(retry_count), util::opt(status)],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({"messageId": message_id, "retryCount": retry_count, "status": status}))))
+}
+
+pub async fn event_stats(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT topic, status, COUNT(*) AS message_count FROM ext_event_message \
+         WHERE tenant_id = $1 GROUP BY topic, status ORDER BY topic, status) t",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let total = util::scalar(
+        &mut conn,
+        "SELECT COUNT(*)::text FROM ext_event_message WHERE tenant_id = $1",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total}))))
+}
+
+// ==================== 部署安全自检 ====================
+
+pub async fn security_posture(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let env_mode = std::env::var("HEDE_ERP_ENV").unwrap_or_else(|_| "development".to_string());
+    let production = env_mode.eq_ignore_ascii_case("production");
+    let captcha_debug = std::env::var("HEDE_ERP_CAPTCHA_DEBUG").map(|v| v == "true" || v == "1").unwrap_or(false);
+    let jwt_secret = std::env::var("HEDE_ERP_JWT_SECRET").unwrap_or_default();
+    let jwt_custom = !jwt_secret.is_empty() && !jwt_secret.contains("dev-secret") && jwt_secret.len() >= 24;
+    let cors_set = std::env::var("HEDE_ERP_CORS_ORIGINS").map(|v| !v.trim().is_empty()).unwrap_or(false);
+    let webhook_private = std::env::var("HEDE_ERP_WEBHOOK_ALLOW_PRIVATE").map(|v| v == "true").unwrap_or(false);
+    let redis_ok = state.cache.backend_name() == "redis";
+    let demo_disabled = std::env::var("HEDE_ERP_DISABLE_DEMO_ACCOUNTS").map(|v| v == "true" || v == "1").unwrap_or(false);
+    let checks = json!([
+        {"key": "captchaDebug", "ok": !captcha_debug, "title": "关闭验证码调试模式"},
+        {"key": "jwtSecret", "ok": jwt_custom, "title": "替换默认 JWT 密钥（≥24 字符）"},
+        {"key": "corsOrigins", "ok": cors_set, "title": "配置 HEDE_ERP_CORS_ORIGINS 白名单"},
+        {"key": "webhookPrivate", "ok": !webhook_private, "title": "关闭 Webhook 私网放行"},
+        {"key": "redis", "ok": redis_ok, "title": "启用 Redis 缓存会话"},
+        {"key": "demoAccounts", "ok": demo_disabled || !production, "title": "生产环境禁用演示账号"},
+    ]);
+    let arr = checks.as_array().cloned().unwrap_or_default();
+    let passed = arr
+        .iter()
+        .filter(|item| item.get("ok").and_then(Value::as_bool).unwrap_or(false))
+        .count();
+    let score = if arr.is_empty() { 0 } else { (passed * 100 / arr.len()) as i64 };
+    Ok(Json(ApiEnvelope::ok(json!({
+        "env": env_mode,
+        "production": production,
+        "score": score,
+        "passed": passed,
+        "total": arr.len(),
+        "checks": checks,
+        "deployNotes": [
+            "生产部署请设置 HEDE_ERP_ENV=production 并关闭 HEDE_ERP_CAPTCHA_DEBUG",
+            "设置 HEDE_ERP_JWT_SECRET 为自定义强密钥、设置 HEDE_ERP_CORS_ORIGINS 白名单",
+            "仅可信内网开启 HEDE_ERP_WEBHOOK_ALLOW_PRIVATE，生产启用 Redis 与 HEDE_ERP_DISABLE_DEMO_ACCOUNTS"
+        ],
+    }))))
+}
+
+#[allow(dead_code)]
+fn _keep_status(_: StatusCode) {}

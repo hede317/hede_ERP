@@ -157,21 +157,33 @@ pub async fn aging(
     let raw_kind = query.kind.as_deref().unwrap_or("ar").to_lowercase();
     let kind = if raw_kind == "ap" { "ap" } else { "ar" };
     let as_of = util::resolve_date(locale, query.as_of.as_deref())?;
+    // 未核销余额 = 发票价税合计 - 已核销金额（fin_settlement 按方向汇总），仅保留仍有余额的发票。
     let base_sql = if kind == "ap" {
-        "SELECT invoice_no AS doc_no, COALESCE(vendor_name, '') AS partner, invoice_date AS doc_date, COALESCE(total_amount, 0) AS amount \
-         FROM pu_invoice WHERE del_flag = '0' AND status <> 'CANCELLED' AND COALESCE(total_amount, 0) > 0 AND invoice_date IS NOT NULL"
+        "SELECT i.invoice_id, i.invoice_no AS doc_no, COALESCE(i.vendor_name, '') AS partner, i.invoice_date AS doc_date, \
+                COALESCE(i.total_amount, 0) AS original_amount, COALESCE(s.settled, 0) AS settled_amount, \
+                (COALESCE(i.total_amount, 0) - COALESCE(s.settled, 0)) AS amount \
+         FROM pu_invoice i \
+         LEFT JOIN (SELECT invoice_id, SUM(COALESCE(settle_amount, 0)) AS settled FROM fin_settlement \
+                    WHERE direction = 'AP' AND del_flag = '0' GROUP BY invoice_id) s ON s.invoice_id = i.invoice_id \
+         WHERE i.del_flag = '0' AND i.status <> 'CANCELLED' AND i.invoice_date IS NOT NULL"
     } else {
-        "SELECT invoice_no AS doc_no, COALESCE(client_name, '') AS partner, invoice_date AS doc_date, COALESCE(total_amount, 0) AS amount \
-         FROM so_invoice WHERE del_flag = '0' AND status <> 'CANCELLED' AND COALESCE(total_amount, 0) > 0 AND invoice_date IS NOT NULL"
+        "SELECT i.invoice_id, i.invoice_no AS doc_no, COALESCE(i.client_name, '') AS partner, i.invoice_date AS doc_date, \
+                COALESCE(i.total_amount, 0) AS original_amount, COALESCE(s.settled, 0) AS settled_amount, \
+                (COALESCE(i.total_amount, 0) - COALESCE(s.settled, 0)) AS amount \
+         FROM so_invoice i \
+         LEFT JOIN (SELECT invoice_id, SUM(COALESCE(settle_amount, 0)) AS settled FROM fin_settlement \
+                    WHERE direction = 'AR' AND del_flag = '0' GROUP BY invoice_id) s ON s.invoice_id = i.invoice_id \
+         WHERE i.del_flag = '0' AND i.status <> 'CANCELLED' AND i.invoice_date IS NOT NULL"
     };
     let sql = format!(
         "SELECT row_to_json(t)::text FROM ( \
-            SELECT doc_no, partner, doc_date, amount::text AS amount, \
+            SELECT invoice_id, doc_no, partner, doc_date, \
+                   original_amount::text AS original_amount, settled_amount::text AS settled_amount, amount::text AS amount, \
                    GREATEST((CAST($1 AS date) - doc_date), 0) AS days, \
                    CASE WHEN (CAST($1 AS date) - doc_date) <= 30 THEN '0-30' \
                         WHEN (CAST($1 AS date) - doc_date) <= 60 THEN '31-60' \
                         WHEN (CAST($1 AS date) - doc_date) <= 90 THEN '61-90' ELSE '90+' END AS bucket \
-            FROM ({base_sql}) x ORDER BY days DESC, doc_no) t"
+            FROM ({base_sql}) x WHERE amount > 0 ORDER BY days DESC, doc_no) t"
     );
     let mut conn = state.pool.acquire().await?;
     let rows = util::rows(&mut conn, &sql, &[util::opt(&as_of)]).await?;
@@ -207,24 +219,45 @@ pub async fn aging(
 // 现金流量表（简化：以 1001 库存现金 / 1002 银行存款 科目为现金，按凭证对方科目归类）
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CashFlowQuery {
+    pub lang: Option<String>,
+    pub period_id: Option<i64>,
+}
+
 pub async fn cash_flow(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<ListQuery>,
+    Query(query): Query<CashFlowQuery>,
 ) -> ApiResult<Value> {
-    let _ = locale::resolve(&headers, query.lang.as_deref());
-    let _ = query;
-    // 通过原始查询串读取 fiscalYear / periodNo（ListQuery 未声明这两个字段）
+    let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut conn = state.pool.acquire().await?;
-    let _ = &mut conn;
-    // 简化处理：ListQuery 无法携带 fiscalYear，这里直接返回全部已过账凭证的汇总与按分类明细
+    let mut period_meta = Value::Null;
+    if let Some(period_id) = query.period_id {
+        let Some(period) = util::one(
+            &mut conn,
+            "SELECT row_to_json(t)::text FROM (SELECT period_id, fiscal_year, period_no, period_name, start_date, end_date, status \
+             FROM gl_period WHERE period_id = CAST($1 AS bigint) AND del_flag = '0') t",
+            &[util::opt(period_id)],
+        )
+        .await?
+        else {
+            return Err(util::not_found(locale, "fin.period_not_found"));
+        };
+        period_meta = period;
+    }
+    let period_text = query.period_id.map(|value| value.to_string());
+    // 现金流量表：以 1001 库存现金 / 1002 银行存款 为现金，按凭证对方科目归类；可按 periodId 过滤期间。
     let rows = util::rows(
         &mut conn,
         "SELECT row_to_json(t)::text FROM ( \
             WITH cash AS ( \
               SELECT v.voucher_id, SUM(l.debit) AS inflow, SUM(l.credit) AS outflow \
               FROM gl_voucher v JOIN gl_voucher_line l ON l.voucher_id = v.voucher_id \
-              WHERE v.status = 'POSTED' AND (l.account_code LIKE '1001%' OR l.account_code LIKE '1002%') \
+              WHERE v.status = 'POSTED' AND v.del_flag = '0' AND l.del_flag = '0' \
+                AND (CAST($1 AS text) IS NULL OR v.period_id = CAST(CAST($1 AS text) AS bigint)) \
+                AND (l.account_code LIKE '1001%' OR l.account_code LIKE '1002%') \
               GROUP BY v.voucher_id \
             ), cls AS ( \
               SELECT c.inflow, c.outflow, \
@@ -235,7 +268,7 @@ pub async fn cash_flow(
             ) \
             SELECT category, COALESCE(SUM(inflow), 0)::text AS inflow, COALESCE(SUM(outflow), 0)::text AS outflow, COUNT(*) AS voucher_count \
             FROM cls GROUP BY category ORDER BY category) t",
-        &[],
+        &[period_text],
     )
     .await?;
     let mut categories = Vec::new();
@@ -256,6 +289,8 @@ pub async fn cash_flow(
         }));
     }
     Ok(Json(ApiEnvelope::ok(json!({
+        "periodId": query.period_id,
+        "period": period_meta,
         "categories": categories,
         "totals": {
             "inflow": util::format_scaled(total_in, 6),
@@ -278,11 +313,11 @@ fn value_micro(v: &Value) -> i128 {
     }
 }
 
-fn micro_to_2dp(micro: i128) -> String {
+pub(crate) fn micro_to_2dp(micro: i128) -> String {
     util::cents_str((micro / 10_000) as i64)
 }
 
-async fn account_by_code(conn: &mut sqlx::PgConnection, code: &str) -> Result<Option<(i64, String, String)>, sqlx::Error> {
+pub(crate) async fn account_by_code(conn: &mut sqlx::PgConnection, code: &str) -> Result<Option<(i64, String, String)>, sqlx::Error> {
     let Some(row) = util::one(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT account_id, account_code, account_name FROM gl_account WHERE account_code = $1 LIMIT 1) t",
@@ -299,7 +334,7 @@ async fn account_by_code(conn: &mut sqlx::PgConnection, code: &str) -> Result<Op
     )))
 }
 
-async fn recalc_account(conn: &mut sqlx::PgConnection, period_id: i64, account_id: i64) -> Result<(), sqlx::Error> {
+pub(crate) async fn recalc_account(conn: &mut sqlx::PgConnection, period_id: i64, account_id: i64) -> Result<(), sqlx::Error> {
     let sums = util::one(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT COALESCE(SUM(l.debit), 0)::text AS d, COALESCE(SUM(l.credit), 0)::text AS c \

@@ -351,3 +351,246 @@ pub async fn prdreturn_action(
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(row)))
 }
+
+// ---------------------------------------------------------------------------
+// Day 8：MRP 自动展开（按当前有效 BOM 多级展开 → 生成物料需求单 prd_material_requirement + 明细）
+// ---------------------------------------------------------------------------
+
+fn round_div_i128(num: i128, den: i128) -> i128 {
+    if num >= 0 {
+        (num + den / 2) / den
+    } else {
+        -((-num + den / 2) / den)
+    }
+}
+
+/// 取物料当前有效 BOM：优先 is_current=1，其次生效日期最新、bom_id 最大；排除停用与已删除。
+async fn current_bom(conn: &mut sqlx::PgConnection, material_id: i64) -> Result<Option<(i64, String)>, sqlx::Error> {
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM ( \
+            SELECT bom_id, COALESCE(bom_version, '') AS bom_version FROM bd_bom \
+            WHERE parent_material_id = CAST($1 AS bigint) AND del_flag = '0' AND COALESCE(status, 1) = 1 \
+            ORDER BY COALESCE(is_current, 0) DESC, effective_date DESC NULLS LAST, bom_id DESC LIMIT 1) t",
+        &[util::opt(material_id)],
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let bom_id = row.get("bom_id").and_then(util::value_as_i64).unwrap_or(0);
+    let version = row.get("bom_version").and_then(Value::as_str).unwrap_or("").to_string();
+    Ok(Some((bom_id, version)))
+}
+
+pub async fn mrp_explode(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let Some(material_id) = body_text(&body, "material_id").and_then(|text| text.parse::<i64>().ok()) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let Some(qty_micro) = body.get("quantity").and_then(util::parse_qty) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    if qty_micro <= 0 {
+        return Err(util::bad(locale, "bill.line_invalid"));
+    }
+    let requirement_date = util::optional_date(locale, body_text(&body, "requirement_date").as_deref())?
+        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
+    let planner_name = body_text(&body, "planner_name");
+    let remark = body_text(&body, "remark");
+    let plan_id = body_text(&body, "plan_id").and_then(|text| text.parse::<i64>().ok()).filter(|value| *value > 0);
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let material_exists = util::scalar(
+        conn,
+        "SELECT 1::text FROM bd_material WHERE material_id = CAST($1 AS bigint) AND del_flag = '0'",
+        &[util::opt(material_id)],
+    )
+    .await?;
+    if material_exists.is_none() {
+        return Err(util::bad(locale, "bill.lookup_invalid"));
+    }
+    let Some((top_bom_id, _)) = current_bom(conn, material_id).await? else {
+        return Err(util::bad(locale, "prd.bom_not_found"));
+    };
+    // 多级展开：中间件若有 BOM 则继续展开，叶子/环/超深节点计入毛需求并累加。
+    let mut totals: std::collections::BTreeMap<i64, i128> = std::collections::BTreeMap::new();
+    let mut stack: Vec<(i64, i128, Vec<i64>, usize)> = vec![(material_id, qty_micro, vec![material_id], 0)];
+    while let Some((current, need, path, depth)) = stack.pop() {
+        let bom = current_bom(conn, current).await?;
+        let Some((bom_id, _)) = bom else {
+            *totals.entry(current).or_insert(0) += need;
+            continue;
+        };
+        if depth >= 5 {
+            *totals.entry(current).or_insert(0) += need;
+            continue;
+        }
+        let details = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM ( \
+                SELECT child_material_id, quantity_per_parent::text AS q, COALESCE(loss_rate, 0)::text AS loss \
+                FROM bd_bom_detail WHERE bom_id = CAST($1 AS bigint) AND del_flag = '0' \
+                ORDER BY COALESCE(sort_order, 0), detail_id) t",
+            &[util::opt(bom_id)],
+        )
+        .await?;
+        if details.is_empty() {
+            *totals.entry(current).or_insert(0) += need;
+            continue;
+        }
+        for detail in &details {
+            let child = detail.get("child_material_id").and_then(util::value_as_i64).unwrap_or(0);
+            if child <= 0 {
+                continue;
+            }
+            let q_per = detail
+                .get("q")
+                .and_then(Value::as_str)
+                .and_then(|text| util::parse_scaled(text, 6))
+                .unwrap_or(0);
+            let loss = detail
+                .get("loss")
+                .and_then(Value::as_str)
+                .and_then(|text| util::parse_scaled(text, 6))
+                .unwrap_or(0);
+            if q_per <= 0 {
+                continue;
+            }
+            // 需求量 = 父件需求量 × 单位用量 × (1 + 损耗率)
+            let child_need = round_div_i128(need * q_per * (1_000_000 + loss), 1_000_000_000_000);
+            if child_need <= 0 {
+                continue;
+            }
+            if path.contains(&child) {
+                *totals.entry(child).or_insert(0) += child_need;
+            } else {
+                let mut next_path = path.clone();
+                next_path.push(child);
+                stack.push((child, child_need, next_path, depth + 1));
+            }
+        }
+    }
+    if totals.is_empty() {
+        return Err(util::bad(locale, "bill.lines_required"));
+    }
+    let plan_no = match plan_id {
+        Some(pid) => util::scalar(
+            conn,
+            "SELECT plan_no::text FROM prd_production_plan WHERE plan_id = CAST($1 AS bigint) AND del_flag = '0'",
+            &[util::opt(pid)],
+        )
+        .await?,
+        None => None,
+    };
+    let requirement_id = util::next_id(conn, "prd_material_requirement", "requirement_id").await?;
+    // 明细列 numeric(18,4)：先四舍五入到 4 位小数再累加抬头总量，保证明细合计与抬头一致。
+    let mut line_items: Vec<(i64, String, String, String, String, i128, i128, i128)> = Vec::new();
+    let mut total_required_micro4: i128 = 0;
+    for (mid, need_micro) in &totals {
+        let material = util::one(
+            conn,
+            "SELECT row_to_json(t)::text FROM ( \
+                SELECT m.material_id, m.material_code, m.material_name, m.material_spec, COALESCE(u.uom_name, '') AS unit \
+                FROM bd_material m LEFT JOIN bd_unit_of_measure u ON u.uom_id = m.base_uom_id \
+                WHERE m.material_id = CAST($1 AS bigint)) t",
+            &[util::opt(*mid)],
+        )
+        .await?;
+        let material = material.unwrap_or(Value::Null);
+        let code = material.get("material_code").and_then(Value::as_str).unwrap_or("").to_string();
+        let name = material.get("material_name").and_then(Value::as_str).unwrap_or("").to_string();
+        let spec = material.get("material_spec").and_then(Value::as_str).unwrap_or("").to_string();
+        let unit = material.get("unit").and_then(Value::as_str).unwrap_or("").to_string();
+        let req4 = round_div_i128(*need_micro, 100); // 4 位小数单位（与 numeric(18,4) 对齐）
+        let stock_text = util::scalar(
+            conn,
+            "SELECT COALESCE(SUM(stock_quantity), 0)::text FROM wm_material_stock WHERE del_flag = '0' AND material_id = CAST($1 AS bigint)",
+            &[util::opt(*mid)],
+        )
+        .await?
+        .unwrap_or_else(|| "0".to_string());
+        let stock_micro = util::parse_scaled(&stock_text, 6).unwrap_or(0);
+        let stock4 = round_div_i128(stock_micro, 100);
+        let shortage = (req4 - stock4).max(0);
+        total_required_micro4 += req4;
+        line_items.push((*mid, code, name, spec, unit, req4, stock4, shortage));
+    }
+    let prefix = format!("MRP{}", chrono::Utc::now().format("%Y%m%d"));
+    let requirement_no = util::next_doc_no(conn, "prd_material_requirement", "requirement_no", &prefix).await?;
+    let plan_id_text = plan_id.map(|value| value.to_string());
+    util::exec(
+        conn,
+        "INSERT INTO prd_material_requirement (requirement_id, tenant_id, requirement_no, plan_id, plan_no, bom_id, requirement_date, \
+             total_material_types, total_required_quantity, source_type, status, planner_name, remark, create_by, create_time, update_time, del_flag) \
+         VALUES (CAST($1 AS bigint), '000000', $2, CAST($3 AS bigint), $4, CAST($5 AS bigint), CAST($6 AS timestamptz), \
+             CAST($7 AS bigint), CAST($8 AS numeric), 'BOM_EXPLODE', 'DRAFT', $9, $10, 1, now(), now(), '0')",
+        &[
+            util::opt(requirement_id),
+            util::opt(&requirement_no),
+            plan_id_text,
+            plan_no,
+            util::opt(top_bom_id),
+            util::opt(&requirement_date),
+            util::opt(line_items.len() as i64),
+            util::opt(util::format_scaled(total_required_micro4, 4)),
+            planner_name,
+            remark,
+        ],
+    )
+    .await?;
+    let mut detail_id = util::next_id(conn, "prd_material_requirement_detail", "detail_id").await?;
+    for (mid, code, name, spec, unit, req4, stock_micro, shortage) in &line_items {
+        util::exec(
+            conn,
+            "INSERT INTO prd_material_requirement_detail (detail_id, tenant_id, requirement_id, material_id, material_code, material_name, \
+                 material_spec, unit, source_type, bom_quantity, loss_rate, required_quantity, issued_quantity, stock_quantity, shortage_quantity, \
+                 lead_time, create_by, create_time, del_flag) \
+             VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS bigint), $4, $5, $6, $7, 'BOM_EXPLODE', \
+                 CAST($8 AS numeric), 0, CAST($8 AS numeric), 0, CAST($9 AS numeric), CAST($10 AS numeric), 0, 1, now(), '0')",
+            &[
+                util::opt(detail_id),
+                util::opt(requirement_id),
+                util::opt(*mid),
+                util::opt(code),
+                util::opt(name),
+                util::opt(spec),
+                util::opt(unit),
+                util::opt(util::format_scaled(*req4, 4)),
+                util::opt(util::format_scaled(*stock_micro, 4)),
+                util::opt(util::format_scaled(*shortage, 4)),
+            ],
+        )
+        .await?;
+        detail_id += 1;
+    }
+    let mut row = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM ( \
+            SELECT requirement_id, requirement_no, plan_id, plan_no, requirement_date, total_material_types, total_required_quantity, \
+                   source_type, status, planner_name, remark, create_time, \
+                   (SELECT COUNT(*) FROM prd_material_requirement_detail l WHERE l.requirement_id = prd_material_requirement.requirement_id AND l.del_flag = '0') AS line_count \
+            FROM prd_material_requirement WHERE requirement_id = CAST($1 AS bigint)) t",
+        &[util::opt(requirement_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    let lines = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM ( \
+            SELECT detail_id, requirement_id, material_id, material_code, material_name, material_spec, unit, \
+                   required_quantity, stock_quantity, shortage_quantity, remark \
+            FROM prd_material_requirement_detail WHERE requirement_id = CAST($1 AS bigint) AND del_flag = '0' \
+            ORDER BY detail_id) t",
+        &[util::opt(requirement_id)],
+    )
+    .await?;
+    row["lines"] = Value::Array(lines);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}

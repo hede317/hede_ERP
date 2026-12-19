@@ -243,6 +243,25 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
         }
         return Some(&["fin:account:edit"]);
     }
+    // Day 8：自动折旧 / 往来核销 / MRP 展开 / 序列号生成
+    if path == "/api/v1/erp/fin/depreciations/run" && is_post {
+        return Some(&["fin:depreciation:run"]);
+    }
+    if path == "/api/v1/erp/fin/depreciations/post" && is_post {
+        return Some(&["fin:depreciation:post"]);
+    }
+    if path == "/api/v1/erp/fin/settlements" && is_post {
+        return Some(&["fin:settlement:add"]);
+    }
+    if path.starts_with("/api/v1/erp/fin/settlements/") && is_del {
+        return Some(&["fin:settlement:delete"]);
+    }
+    if path == "/api/v1/erp/prd/mrps/explode" && is_post {
+        return Some(&["prd:mrp:explode"]);
+    }
+    if path == "/api/v1/erp/wm/sns/generate" && is_post {
+        return Some(&["wm:sn:generate"]);
+    }
     None
 }
 
@@ -275,6 +294,9 @@ const GENERIC_RESOURCES: &[(&str, &str)] = &[
     ("/api/v1/erp/fin/currency-rates", "fin:rate"),
     ("/api/v1/erp/fin/assets", "fin:asset"),
     ("/api/v1/erp/fin/periods", "fin:period"),
+    ("/api/v1/erp/wm/reservations", "wm:reservation"),
+    ("/api/v1/erp/wm/sn-rules", "wm:snrule"),
+    ("/api/v1/erp/wm/sns", "wm:sn"),
     ("/api/v1/erp/prd/schedule-plans", "prd:schedule"),
     ("/api/v1/erp/mes/dispatches", "mes:dispatch"),
     ("/api/v1/erp/rpt/definitions", "rpt:def"),

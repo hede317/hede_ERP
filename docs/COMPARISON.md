@@ -365,3 +365,19 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | 后端 `phase12_test.py` 85/85；前端 `e2e_phase12.py` 28/28；干净库 24 套全绿共 1,017 项（后端 12 套 718 + 前端 12 套 299） |
 | 踩坑记录 | ① 迁移 017 初版把多语言按钮标签数组写进 `sys_menu.perms`（varchar(100) 溢出）且生成器把按钮词条拆成单字 → 重写为权限字符串 + 规范六语言词条；② 按钮菜单 i18n 重建时误删 8 行页面 `VALUES` 与丢失 1 个逗号 → psql 单事务执行定位修复；③ 引擎 spec 同时把 `status` 放进 fields 与 status_col 会重复列插入（equipment/ai_doc）→ 移除 fields 中的 status；IQC 的 material_code/material_name/vendor_name 与 lookup 冗余列重复 → 从 fields 移除；④ `ai_knowledge_document.status` 为 char(1)（启用标记）不是处理状态 → 不作为状态机列；⑤ 前端支付订单 spec 需 `statusCol: "order_status"` 才能渲染状态标签与动作按钮；⑥ `iot_device.protocol_type`、`prd_schedule_plan.strategy` 为 NOT NULL → 更新/创建需带值；⑦ 引擎删除受 `ensure_editable` 约束（判定/支付/取消后不可删）；⑧ e2e 点击靠下的侧栏菜单会把窗口滚走导致截图空白 → 跳转后 `window.scrollTo(0,0)` |
 | 仍未做 | 通用 BPMN 工作流引擎、MES IPQC/OQC / 点检 / OEE / SPC、标准成本/差异、APS 高级排程、IoT 告警规则、AI 文档解析/向量检索、IM 会话推送、支付对账/退款、报表设计器、OSS 文件上传、在线用户/缓存监控、验证码 Redis 化、租户隔离/字段级权限 |
+
+## 20. Day 8：业务深化（自动折旧 / 现金流量表按期间 / MRP 展开 / 仓储预留与序列号 / 账龄未核销与核销明细）（2026-12-19）
+
+| 块 | 状态 |
+| --- | --- |
+| 自动折旧 | `fa_depreciation`：`GET /api/v1/erp/fin/depreciations`（期间/状态过滤 + 汇总）、`POST /fin/depreciations/run`（直线法按月 half-up，幂等生成 `PLANNED`，跳过已存在/已提足资产，最后一期不超剩余应计）、`POST /fin/depreciations/post`（汇总凭证 借 6602 / 贷 1602，来源 `FA_DEPRECIATION`，回写 `status=POSTED/posted_voucher_no`、`fa_asset.cumulative_depreciation/net_book_value`、重算科目余额）；页面 746 资产折旧；按钮 `fin:depreciation:run/post` |
+| 现金流量表按期间 | `GET /fin/cash-flow?periodId=` 按 `gl_period` 过滤并返回 `period` 元数据，非法期间 404 本地化；页面 744 增加期间下拉（全部期间 / 12 期），12 期间合计与全量一致 |
+| MRP BOM 多级展开 | `POST /api/v1/erp/prd/mrps/explode`：当前有效 BOM（`is_current` 优先、生效日期最新）、多级展开至叶子/环/5 层上限、损耗率 `1+loss_rate`、按物料汇总库存与缺口，生成 `DRAFT` `MRP…` 单 + 明细（`source_type=BOM_EXPLODE`）；页面 702 新增「BOM 展开」按钮/弹窗；按钮 `prd:mrp:explode` |
+| 仓储预留 | 新表 `wm_stock_reservation`：`/api/v1/erp/wm/reservations` 列表/创建/详情/删除 + `actions/release|consume`；创建校验可用量按 FIFO 锁定 `wm_material_stock.reserved_quantity`，`consume` 扣减库存并写 `RESERVE_OUT` 流水，`DELETE` 自动释放后软删；页面 218；权限 `wm:reservation:*` |
+| 序列号 | `bd_serial_number_rule` 规则 CRUD（`/wm/sn-rules`，种子 `SN_DEFAULT`/`MATERIAL_SN`）、`wm_sn` 台账（`/wm/sns`，`REGISTERED → ISSUED/SCRAPPED`）、`POST /wm/sns/generate`（前缀 + 日期格式 + 定长流水，续号取同前缀最大流水 +1，单批 ≤ 500）；页面 219/220；权限 `wm:sn:*` / `wm:snrule:*` |
+| 账龄未核销 + 往来核销 | `GET /fin/aging` 金额 = 发票价税合计 - `fin_settlement` 按方向汇总已核销（新增 `invoice_id/original_amount/settled_amount`，排除结清）；`/fin/settlements` 列表/新增/删除：校验发票未核销余额、收付款单可核销余额与方向一致，回写 `fin_receipt.settled_amount/status`，删除回退；页面 747 往来核销，账龄页新增原金额/已核销/未核销余额列；按钮 `fin:settlement:add/delete` |
+| 权限与词条 | `rbac.rs` 新增 6 个按钮权限映射与 3 个通用资源（wm:reservation、wm:snrule、wm:sn）；迁移 018：新建 `wm_stock_reservation` 表、2 条序列号规则种子、5 页面（746/747/218/219/220）+ 16 按钮（805~820）+ 288 条词条（48 键 × 6）→ `sys_i18n_entry` 5,634 条 / 939 键零缺失；菜单 342（6 目录 + 78 页 + 258 按钮）；`i18n.rs` 131 键；`DICT14` 54 键（1,074 键 × 6） |
+| 验收 | 后端 `phase13_test.py` 103/103；前端 `e2e_phase13.py` 27/27；干净库 26 套全绿共 1,147 项（后端 13 套 821 + 前端 13 套 326）；截图 110 张；647 张表 / 5,634 条词条 / 342 菜单 |
+| 踩坑记录 | ① MRP 明细列 `numeric(18,4)` 需先把 6 位微单位换算为 4 位小数单位再格式化，否则数值放大 100 倍；② `wm_sn` 无 `rule_version` 列（在规则表上），生成插入移除该列；③ 序列号续号必须按 `base` 前缀截取子串，不能直接取末尾数字（日期数字全为数字会并入流水）；④ `bd_serial_number_rule.rule_type` NOT NULL 无默认绕过 → 引擎字段设必填；⑤ 账龄改用 `fin_settlement` 后，原版迁移的 17 条历史核销会抵减对应发票余额，测试需按返回的动态余额断言；⑥ 现金流量表按期间测试按 12 期逐期求和更稳健（其他测试会在非 11/12 期产生凭证） |
+| 仍未做 | 通用 BPMN 引擎、MES IPQC/OQC / 点检 / OEE / SPC、标准成本与差异、APS 高级排程、IoT 告警规则、AI 文档解析与向量检索、IM 会话推送、支付对账/退款、报表设计器、OSS 文件上传、在线用户/缓存监控、验证码 Redis 化、租户隔离/字段级权限 |
+

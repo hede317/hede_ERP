@@ -2,6 +2,7 @@ pub mod bill;
 pub mod day7_docs;
 pub mod day7_extra;
 pub mod finance;
+pub mod finance_day8;
 pub mod finance_docs;
 pub mod finance_extra;
 pub mod material;
@@ -21,6 +22,7 @@ pub mod sales_extra;
 pub mod sales_order;
 pub mod util;
 pub mod warehouse;
+pub mod warehouse_day8;
 pub mod warehouse_docs;
 pub mod warehouse_extra;
 
@@ -138,11 +140,34 @@ pub fn router() -> Router<AppState> {
         .route("/fin/periods/{period_id}/actions/{action}", post(finance_extra::period_action))
         .route("/fin/aging", get(finance_extra::aging))
         .route("/fin/cash-flow", get(finance_extra::cash_flow))
+        // ---- Day 8：自动折旧 / 往来核销明细 ----
+        .route("/fin/depreciations", get(finance_day8::depreciation_list))
+        .route("/fin/depreciations/run", post(finance_day8::depreciation_run))
+        .route("/fin/depreciations/post", post(finance_day8::depreciation_post))
+        .route("/fin/settlements", get(finance_day8::settlement_list).post(finance_day8::settlement_create))
+        .route("/fin/settlements/{id}", axum::routing::delete(finance_day8::settlement_remove))
+        // ---- Day 8：仓储预留 / 序列号规则 / 序列号台账 ----
+        .route("/wm/reservations", get(warehouse_day8::reservation_list).post(warehouse_day8::reservation_create))
+        .route("/wm/reservations/{id}", get(warehouse_day8::reservation_get).delete(warehouse_day8::reservation_remove))
+        .route("/wm/reservations/{id}/actions/{action}", post(warehouse_day8::reservation_action))
+        .route("/wm/sn-rules", get(warehouse_day8::snrule_list).post(warehouse_day8::snrule_create))
+        .route(
+            "/wm/sn-rules/{id}",
+            get(warehouse_day8::snrule_get).put(warehouse_day8::snrule_update).delete(warehouse_day8::snrule_remove),
+        )
+        .route("/wm/sns", get(warehouse_day8::sn_list).post(warehouse_day8::sn_create))
+        .route("/wm/sns/generate", post(warehouse_day8::sn_generate))
+        .route(
+            "/wm/sns/{id}",
+            get(warehouse_day8::sn_get).put(warehouse_day8::sn_update).delete(warehouse_day8::sn_remove),
+        )
+        .route("/wm/sns/{id}/actions/{action}", post(warehouse_day8::sn_action))
         // ---- 生产完整版：计划 / 物料需求 / 报工 / 领料 / 退料 / 委外 / BOM ----
         .route("/prd/plans", get(production_docs::prodplan_list).post(production_docs::prodplan_create))
         .route("/prd/plans/{id}", get(production_docs::prodplan_get).put(production_docs::prodplan_update).delete(production_docs::prodplan_remove))
         .route("/prd/plans/{id}/actions/{action}", post(production_docs::prodplan_action))
         .route("/prd/mrps", get(production_docs::mrp_list).post(production_docs::mrp_create))
+        .route("/prd/mrps/explode", post(production_extra::mrp_explode))
         .route("/prd/mrps/{id}", get(production_docs::mrp_get).put(production_docs::mrp_update).delete(production_docs::mrp_remove))
         .route("/prd/mrps/{id}/actions/{action}", post(production_docs::mrp_action))
         .route("/prd/work-reports", get(production_docs::workreport_list).post(production_docs::workreport_create))

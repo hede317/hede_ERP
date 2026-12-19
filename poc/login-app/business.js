@@ -2005,8 +2005,14 @@
     if (spec.filterable) {
       filterHtml = selectHtml("doc-status-filter", [{ value: "", label: t("allStatus") }].concat(spec.statuses.map(function (v) { return { value: v, label: tEnum(spec.statusPrefix, v) }; })), state.status);
     }
+    var headActions = "";
+    if (can(spec.perm + ":add")) headActions += '<button type="button" class="btn btn--primary" id="doc-new-btn">' + esc(t(spec.newKey)) + "</button>";
+    (spec.extraButtons || []).forEach(function (b) {
+      if (b.perm && !can(b.perm)) return;
+      headActions += '<button type="button" class="btn" id="' + esc(b.id) + '">' + esc(t(b.labelKey)) + "</button>";
+    });
     container.innerHTML =
-      pageHead(t(spec.titleKey), t(spec.descKey), can(spec.perm + ":add") ? '<button type="button" class="btn btn--primary" id="doc-new-btn">' + esc(t(spec.newKey)) + "</button>" : "") +
+      pageHead(t(spec.titleKey), t(spec.descKey), headActions) +
       '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
       '<input class="input input--search" id="doc-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(state.keyword) + '">' + filterHtml +
       '<button type="button" class="btn" id="doc-search-btn">' + esc(t("search")) + "</button>" +
@@ -2018,6 +2024,10 @@
 
     var newBtn = container.querySelector("#doc-new-btn");
     if (newBtn) newBtn.addEventListener("click", function () { openDocEditor(spec, null, reload); });
+    (spec.extraButtons || []).forEach(function (b) {
+      var extraBtn = container.querySelector("#" + b.id);
+      if (extraBtn) extraBtn.addEventListener("click", function () { b.onClick(reload); });
+    });
     if (spec.filterable) {
       container.querySelector("#doc-status-filter").addEventListener("change", function (event) { state.status = event.target.value; state.page = 1; reload(); });
     }
@@ -3238,6 +3248,7 @@
   registerDoc({
     route: "erp/mrp/index", api: "/api/v1/erp/prd/mrps", perm: "prd:mrp", pk: "requirement_id", noCol: "requirement_no",
     titleKey: "mrpTitle", descKey: "mrpDesc", newKey: "newMrp", editKey: "editMrp",
+    extraButtons: [{ id: "mrp-explode-btn", labelKey: "mrpExplode", perm: "prd:mrp:explode", onClick: function (reload) { openMrpExplode(reload); } }],
     statusPrefix: "mrp", statuses: ["DRAFT", "CONFIRMED", "ISSUED", "CLOSED", "CANCELLED"], editable: ["DRAFT"], filterable: true,
     tag: { DRAFT: "tag--muted", CONFIRMED: "tag--info", ISSUED: "tag--ok", CLOSED: "tag--muted", CANCELLED: "tag--muted" },
     labels: { requirement_no: "colRequirementNo", plan_no: "colPlanNo", requirement_date: "colRequirementDate", total_material_types: "colMaterialTypes", total_required_quantity: "colTotalReqQty", line_count: "colLines", planner_name: "colPlannerName", required_quantity: "colRequiredQty", stock_quantity: "colStockQty", shortage_quantity: "colShortageQty", material_code: "colMaterialCode", material_name: "colMaterialName", material_spec: "colSpec", unit: "colUnit" },
@@ -3992,6 +4003,8 @@
         '<td class="mono">' + esc(r.doc_no || "—") + "</td>" +
         "<td>" + esc(r.partner || "—") + "</td>" +
         '<td class="num">' + esc(root.formatDate(r.doc_date)) + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.original_amount !== undefined ? r.original_amount : r.amount)) + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.settled_amount || 0)) + "</td>" +
         '<td class="num">' + esc(root.formatMoney(r.amount)) + "</td>" +
         '<td class="num">' + esc(r.days) + "</td>" +
         '<td><span class="tag tag--muted">' + esc(r.bucket) + "</span></td></tr>"
@@ -4005,17 +4018,21 @@
       '<button type="button" class="btn btn--primary" id="aging-load">' + esc(t("search")) + "</button>" +
       '</div><span class="panel-note">' + esc(t("totalRecords", { n: rows.length })) + "</span></div>" +
       '<div class="detail-grid" id="aging-buckets">' + bucketCards + "</div>" +
-      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colDocNo")) + "</th><th>" + esc(t("colPartner")) + '</th><th class="num">' + esc(t("colDocDate")) + '</th><th class="num">' + esc(t("colAmount")) + '</th><th class="num">' + esc(t("colDays")) + "</th><th>" + esc(t("colBucket")) + "</th></tr></thead><tbody>" +
-      (trs || '<tr><td colspan="6" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colDocNo")) + "</th><th>" + esc(t("colPartner")) + '</th><th class="num">' + esc(t("colDocDate")) + '</th><th class="num">' + esc(t("colOriginalAmount")) + '</th><th class="num">' + esc(t("colSettledAmount")) + '</th><th class="num">' + esc(t("colOutstanding")) + '</th><th class="num">' + esc(t("colDays")) + "</th><th>" + esc(t("colBucket")) + "</th></tr></thead><tbody>" +
+      (trs || '<tr><td colspan="8" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
     var reload = function () { return renderAging(container); };
     container.querySelector("#aging-type").addEventListener("change", function (e) { agingState.type = e.target.value; reload(); });
     container.querySelector("#aging-load").addEventListener("click", function () { agingState.asOf = container.querySelector("#aging-asof").value || todayStr(); reload(); });
   }
   root.registerPage("erp/fin_aging/index", renderAging);
 
-  // ==================== 现金流量表 ====================
+  // ==================== 现金流量表（可按会计期间筛选） ====================
+  var cashState = { periodId: "" };
   async function renderCashflow(container) {
-    var body = await api("GET", "/api/v1/erp/fin/cash-flow");
+    var periodBody = await api("GET", "/api/v1/erp/fin/period-closes");
+    var periods = (periodBody.data && periodBody.data.items) || [];
+    var query = cashState.periodId ? "?periodId=" + encodeURIComponent(cashState.periodId) : "";
+    var body = await api("GET", "/api/v1/erp/fin/cash-flow" + query);
     var data = body.data || {};
     var cats = Array.isArray(data.categories) ? data.categories : [];
     var totals = data.totals || {};
@@ -4029,10 +4046,18 @@
         '<td class="num">' + esc(r.voucher_count) + "</td></tr>"
       );
     }).join("");
-    trs += '<tr style="font-weight:600"><td>' + esc(t("totalRow")) + '</td><td class="num">' + esc(root.formatMoney(totals.inflow || 0)) + '</td><td class="num">' + esc(root.formatMoney(totals.outflow || 0)) + '</td><td class="num">' + esc(root.formatMoney(totals.net || 0)) + "</td><td></td></tr>";
+    trs += '<tr style="font-weight:600"><td>' + esc(t("totalRow")) + '</td><td class="num">' + esc(root.formatMoney(totals.inflow || 0)) + '</td><td class="num">' + esc(root.formatMoney(totals.outflow || 0)) + '</td><td class="num">' + esc(root.formatMoney(totals.net || 0)) + '</td><td class="num" id="cash-total-vouchers">' + esc(cats.reduce(function (acc, r) { return acc + Number(r.voucher_count || 0); }, 0)) + "</td></tr>";
+    var periodOptions = [{ value: "", label: t("allPeriods") }].concat(periods.map(function (p) {
+      return { value: String(p.period_id), label: p.fiscal_year + "-" + String(p.period_no).padStart(2, "0") + (p.period_name ? " · " + p.period_name : "") };
+    }));
     container.innerHTML =
       pageHead(t("cashflowTitle"), t("cashflowDesc"), "") +
-      '<section class="panel"><div class="table-wrap"><table><thead><tr><th>' + esc(t("colCategory")) + '</th><th class="num">' + esc(t("colInflow")) + '</th><th class="num">' + esc(t("colOutflow")) + '</th><th class="num">' + esc(t("colNetFlow")) + '</th><th class="num">' + esc(t("colVouchers")) + "</th></tr></thead><tbody>" + trs + "</tbody></table></div></section>";
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<label class="field-label" for="cash-period">' + esc(t("colPeriod")) + "</label>" +
+      selectHtml("cash-period", periodOptions, cashState.periodId) +
+      '</div><span class="panel-note" id="cash-period-note">' + esc(data.period ? (data.period.fiscal_year + "-" + String(data.period.period_no).padStart(2, "0")) : t("allPeriods")) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colCategory")) + '</th><th class="num">' + esc(t("colInflow")) + '</th><th class="num">' + esc(t("colOutflow")) + '</th><th class="num">' + esc(t("colNetFlow")) + '</th><th class="num">' + esc(t("colVouchers")) + "</th></tr></thead><tbody>" + trs + "</tbody></table></div></section>";
+    container.querySelector("#cash-period").addEventListener("change", function (e) { cashState.periodId = e.target.value; renderCashflow(container); });
   }
   root.registerPage("erp/fin_cashflow/index", renderCashflow);
 
@@ -4480,6 +4505,473 @@
       (rows || '<tr><td colspan="5" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
   }
   root.registerPage("erp/cost/index", renderCost);
+
+  // ==================== Day 8：自动折旧 ====================
+  var depState = { periodId: "" };
+  async function renderDepreciation(container) {
+    var periodBody = await api("GET", "/api/v1/erp/fin/period-closes");
+    var periods = (periodBody.data && periodBody.data.items) || [];
+    if (!depState.periodId && periods.length) depState.periodId = String(periods[periods.length - 1].period_id);
+    var query = "?page=1&pageSize=100&periodId=" + encodeURIComponent(depState.periodId);
+    var body = await api("GET", "/api/v1/erp/fin/depreciations" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var summary = data.summary || {};
+    var reload = function () { return renderDepreciation(container); };
+    var rows = items.map(function (r) {
+      var status = String(r.status || "");
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.asset_no || "—") + "</td>" +
+        "<td>" + esc(r.asset_name || "—") + "</td>" +
+        '<td class="mono">' + esc(String(r.fiscal_year || "") + "-" + String(r.period_no || "").padStart(2, "0")) + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.depreciation_amount)) + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.cumulative_depreciation)) + "</td>" +
+        '<td><span class="tag ' + (status === "POSTED" ? "tag--ok" : "tag--warn") + '">' + esc(tEnum("depreciation", status)) + "</span></td>" +
+        '<td class="mono">' + esc(r.posted_voucher_no || "—") + "</td></tr>"
+      );
+    }).join("");
+    var periodOptions = periods.map(function (p) {
+      return { value: String(p.period_id), label: p.fiscal_year + "-" + String(p.period_no).padStart(2, "0") + (p.period_name ? " · " + p.period_name : "") };
+    });
+    var actions = "";
+    if (can("fin:depreciation:run")) actions += '<button type="button" class="btn" id="dep-run">' + esc(t("depRun")) + "</button>";
+    if (can("fin:depreciation:post")) actions += '<button type="button" class="btn btn--primary" id="dep-post">' + esc(t("depPost")) + "</button>";
+    container.innerHTML =
+      pageHead(t("depTitle"), t("depDesc"), actions) +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<label class="field-label" for="dep-period">' + esc(t("colPeriod")) + "</label>" +
+      selectHtml("dep-period", periodOptions, depState.periodId) +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: items.length })) + "</span></div>" +
+      '<div class="detail-grid" id="dep-summary">' +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("depPlannedAmount")) + '</span><span class="detail-value num" id="dep-planned">' + esc(root.formatMoney(summary.planned_amount || 0)) + "</span></div>" +
+      '<div class="detail-item"><span class="detail-label">' + esc(t("depPostedAmount")) + '</span><span class="detail-value num" id="dep-posted">' + esc(root.formatMoney(summary.posted_amount || 0)) + "</span></div>" +
+      "</div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colAssetNo")) + "</th><th>" + esc(t("colAssetName")) + "</th><th>" + esc(t("colPeriod")) + '</th><th class="num">' + esc(t("colDepAmount")) + '</th><th class="num">' + esc(t("colCumulativeDepreciation")) + "</th><th>" + esc(t("colStatus")) + "</th><th>" + esc(t("colPostedVoucher")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
+    container.querySelector("#dep-period").addEventListener("change", function (e) { depState.periodId = e.target.value; reload(); });
+    var doAction = async function (path, labelKey) {
+      try {
+        if (!(await root.confirm(t("docActionConfirm", { action: t(labelKey) }), t(labelKey)))) return;
+        await api("POST", path, { periodId: depState.periodId });
+        root.toast(t("docActionDone"), "success");
+        await reload();
+      } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+    };
+    var runBtn = container.querySelector("#dep-run");
+    if (runBtn) runBtn.addEventListener("click", function () { doAction("/api/v1/erp/fin/depreciations/run", "depRun"); });
+    var postBtn = container.querySelector("#dep-post");
+    if (postBtn) postBtn.addEventListener("click", function () { doAction("/api/v1/erp/fin/depreciations/post", "depPost"); });
+  }
+  root.registerPage("erp/fin_depreciation/index", renderDepreciation);
+
+  // ==================== Day 8：往来核销 ====================
+  var stlState = { page: 1, keyword: "", type: "ar" };
+  async function renderSettlement(container) {
+    var query = "?page=" + stlState.page + "&pageSize=10&keyword=" + encodeURIComponent(stlState.keyword) + "&type=" + encodeURIComponent(stlState.type);
+    var body = await api("GET", "/api/v1/erp/fin/settlements" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && stlState.page > 1) { stlState.page = 1; return renderSettlement(container); }
+    var reload = function () { return renderSettlement(container); };
+    var rows = items.map(function (r) {
+      var actions = "";
+      if (can("fin:settlement:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(r.settlement_id) + '">' + esc(t("delete")) + "</button>";
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.settlement_no || "—") + "</td>" +
+        '<td><span class="tag tag--info">' + esc(tEnum("direction", String(r.direction || "").trim())) + "</span></td>" +
+        '<td class="mono">' + esc(r.invoice_no || "—") + "</td>" +
+        '<td class="mono">' + esc(r.receipt_no || "—") + "</td>" +
+        '<td class="num">' + esc(root.formatMoney(r.settle_amount)) + "</td>" +
+        '<td class="num">' + esc(r.settle_date ? root.formatDate(r.settle_date) : "—") + "</td>" +
+        "<td>" + esc(r.remark || "—") + "</td>" +
+        '<td class="actions-cell">' + (actions || "—") + "</td></tr>"
+      );
+    }).join("");
+    container.innerHTML =
+      pageHead(t("stlTitle"), t("stlDesc"), can("fin:settlement:add") ? '<button type="button" class="btn btn--primary" id="stl-new-btn">' + esc(t("stlNew")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="stl-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(stlState.keyword) + '">' +
+      selectHtml("stl-type", [{ value: "ar", label: t("agingTypeAR") }, { value: "ap", label: t("agingTypeAP") }], stlState.type) +
+      '<button type="button" class="btn" id="stl-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="stl-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colSettlementNo")) + "</th><th>" + esc(t("colDirection")) + "</th><th>" + esc(t("colInvoiceNo")) + "</th><th>" + esc(t("colReceiptNo")) + '</th><th class="num">' + esc(t("colAmount")) + '</th><th class="num">' + esc(t("stlDate")) + "</th><th>" + esc(t("colRemark")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="8" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" + pagerHtml("stl", stlState.page, pages, total) + "</section>";
+    var newBtn = container.querySelector("#stl-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { openSettlementEditor(reload); });
+    container.querySelector("#stl-type").addEventListener("change", function (e) { stlState.type = e.target.value; stlState.page = 1; reload(); });
+    var input = container.querySelector("#stl-search");
+    var doSearch = function () { stlState.keyword = input.value.trim(); stlState.page = 1; reload(); };
+    container.querySelector("#stl-search-btn").addEventListener("click", doSearch);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") doSearch(); });
+    container.querySelector("#stl-reset-btn").addEventListener("click", function () { stlState.keyword = ""; stlState.type = "ar"; stlState.page = 1; reload(); });
+    bindPager(container, "stl", stlState, pages, reload);
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        try {
+          if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+          await api("DELETE", "/api/v1/erp/fin/settlements/" + id);
+          root.toast(t("deletedOk"), "success");
+          await reload();
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+  root.registerPage("erp/fin_settlement/index", renderSettlement);
+
+  async function loadSettlementOptions(direction) {
+    var agingBody = await api("GET", "/api/v1/erp/fin/aging?type=" + direction + "&asOf=" + todayStr());
+    var invoices = ((agingBody.data || {}).rows) || [];
+    var receiptsBody = await api("GET", "/api/v1/erp/fin/receipts?pageNum=1&pageSize=100&direction=" + direction.toUpperCase());
+    var receipts = ((receiptsBody.data || {}).items) || [];
+    receipts = receipts.filter(function (r) {
+      return String(r.direction || "").trim() === direction.toUpperCase() && (Number(r.amount || 0) - Number(r.settled_amount || 0)) > 0;
+    });
+    return { invoices: invoices, receipts: receipts };
+  }
+
+  async function openSettlementEditor(onDone) {
+    var modal = root.openModal({
+      title: t("stlNew"),
+      size: "lg",
+      body:
+        '<div class="form-grid">' +
+        fieldHtml(t("stlDirection"), selectHtml("stl-direction", [{ value: "ar", label: t("agingTypeAR") }, { value: "ap", label: t("agingTypeAP") }], "ar"), { required: true }) +
+        fieldHtml(t("stlInvoice"), '<select class="select" id="stl-invoice"></select>', { required: true }) +
+        fieldHtml(t("stlReceipt"), '<select class="select" id="stl-receipt"></select>', { required: true }) +
+        fieldHtml(t("stlAmount"), '<input class="input input--num" id="stl-amount" inputmode="decimal" value="">', { required: true }) +
+        fieldHtml(t("stlDate"), '<input class="input" type="date" id="stl-date" value="' + esc(todayStr()) + '">') +
+        fieldHtml(t("colRemark"), '<input class="input" id="stl-remark">', { full: true }) +
+        '</div><p class="modal-error" id="stl-error"></p>',
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "stl-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#stl-error");
+            errEl.textContent = "";
+            var direction = h.body.querySelector("#stl-direction").value;
+            var invoiceId = h.body.querySelector("#stl-invoice").value;
+            var receiptId = h.body.querySelector("#stl-receipt").value;
+            var amount = h.body.querySelector("#stl-amount").value.trim();
+            if (!invoiceId || !receiptId || !amount) { errEl.textContent = t("billRequired"); return; }
+            btn.disabled = true;
+            try {
+              await api("POST", "/api/v1/erp/fin/settlements", {
+                direction: direction.toUpperCase(),
+                invoiceId: invoiceId,
+                receiptId: receiptId,
+                settleAmount: amount,
+                settleDate: h.body.querySelector("#stl-date").value || todayStr(),
+                remark: h.body.querySelector("#stl-remark").value.trim(),
+              });
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+    var fill = async function () {
+      var direction = modal.body.querySelector("#stl-direction").value;
+      var invoiceSelect = modal.body.querySelector("#stl-invoice");
+      var receiptSelect = modal.body.querySelector("#stl-receipt");
+      var data = await loadSettlementOptions(direction);
+      invoiceSelect.innerHTML = '<option value="">—</option>' + data.invoices.map(function (r) {
+        return '<option value="' + esc(r.invoice_id) + '" data-amount="' + esc(r.amount) + '">' + esc((r.doc_no || "") + " · " + (r.partner || "") + " · " + r.amount) + "</option>";
+      }).join("");
+      receiptSelect.innerHTML = '<option value="">—</option>' + data.receipts.map(function (r) {
+        var remain = Number(r.amount || 0) - Number(r.settled_amount || 0);
+        return '<option value="' + esc(r.receipt_id) + '">' + esc((r.receipt_no || "") + " · " + (r.payer_name || "") + " · " + remain.toFixed(2)) + "</option>";
+      }).join("");
+    };
+    modal.body.querySelector("#stl-direction").addEventListener("change", function () { fill(); });
+    modal.body.querySelector("#stl-invoice").addEventListener("change", function (e) {
+      var opt = e.target.options[e.target.selectedIndex];
+      var amountEl = modal.body.querySelector("#stl-amount");
+      if (opt && opt.getAttribute("data-amount") && !amountEl.value) amountEl.value = opt.getAttribute("data-amount");
+    });
+    await fill();
+  }
+
+  // ==================== Day 8：仓储预留 ====================
+  var rsvState = { page: 1, keyword: "", status: "" };
+  async function renderReservations(container) {
+    var query = "?page=" + rsvState.page + "&pageSize=10&keyword=" + encodeURIComponent(rsvState.keyword) + "&status=" + encodeURIComponent(rsvState.status);
+    var body = await api("GET", "/api/v1/erp/wm/reservations" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && rsvState.page > 1) { rsvState.page = 1; return renderReservations(container); }
+    var reload = function () { return renderReservations(container); };
+    var tagOf = function (status) { return status === "ACTIVE" ? "tag--ok" : status === "RELEASED" ? "tag--muted" : status === "CONSUMED" ? "tag--info" : "tag--muted"; };
+    var rows = items.map(function (r) {
+      var status = String(r.status || "");
+      var base = ' data-id="' + esc(r.reservation_id) + '">';
+      var actions = "";
+      if (status === "ACTIVE" && can("wm:reservation:release")) actions += '<button type="button" class="btn-link btn-link--warn" data-act="action" data-action="release"' + base + esc(t("rsvRelease")) + "</button>";
+      if (status === "ACTIVE" && can("wm:reservation:consume")) actions += '<button type="button" class="btn-link btn-link--ok" data-act="action" data-action="consume"' + base + esc(t("rsvConsume")) + "</button>";
+      if (can("wm:reservation:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.reservation_no || "—") + "</td>" +
+        "<td>" + esc((r.material_code || "") + " · " + (r.material_name || "")) + "</td>" +
+        "<td>" + esc(r.warehouse_name || r.warehouse_code || "—") + "</td>" +
+        '<td class="num">' + esc(formatQty(r.quantity)) + "</td>" +
+        '<td><span class="tag ' + tagOf(status) + '">' + esc(tEnum("reservation", status)) + "</span></td>" +
+        '<td class="mono">' + esc(r.source_doc_no || "—") + "</td>" +
+        '<td class="num">' + esc(r.create_time ? root.formatDateTime(r.create_time) : "—") + "</td>" +
+        '<td class="actions-cell">' + (actions || "—") + "</td></tr>"
+      );
+    }).join("");
+    var statusOptions = [{ value: "", label: t("allStatus") }, { value: "ACTIVE", label: tEnum("reservation", "ACTIVE") }, { value: "RELEASED", label: tEnum("reservation", "RELEASED") }, { value: "CONSUMED", label: tEnum("reservation", "CONSUMED") }];
+    container.innerHTML =
+      pageHead(t("rsvTitle"), t("rsvDesc"), can("wm:reservation:add") ? '<button type="button" class="btn btn--primary" id="rsv-new-btn">' + esc(t("rsvNew")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="rsv-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(rsvState.keyword) + '">' +
+      selectHtml("rsv-status", statusOptions, rsvState.status) +
+      '<button type="button" class="btn" id="rsv-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="rsv-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colReservationNo")) + "</th><th>" + esc(t("colMaterialName")) + "</th><th>" + esc(t("colWarehouse")) + '</th><th class="num">' + esc(t("colQuantity")) + "</th><th>" + esc(t("colStatus")) + "</th><th>" + esc(t("colSourceDocNo")) + '</th><th class="num">' + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="8" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" + pagerHtml("rsv", rsvState.page, pages, total) + "</section>";
+    var newBtn = container.querySelector("#rsv-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { openReservationEditor(reload); });
+    container.querySelector("#rsv-status").addEventListener("change", function (e) { rsvState.status = e.target.value; rsvState.page = 1; reload(); });
+    var input = container.querySelector("#rsv-search");
+    var doSearch = function () { rsvState.keyword = input.value.trim(); rsvState.page = 1; reload(); };
+    container.querySelector("#rsv-search-btn").addEventListener("click", doSearch);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") doSearch(); });
+    container.querySelector("#rsv-reset-btn").addEventListener("click", function () { rsvState.keyword = ""; rsvState.status = ""; rsvState.page = 1; reload(); });
+    bindPager(container, "rsv", rsvState, pages, reload);
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var act = button.getAttribute("data-act");
+        try {
+          if (act === "delete") {
+            if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", "/api/v1/erp/wm/reservations/" + id);
+            root.toast(t("deletedOk"), "success");
+            await reload();
+            return;
+          }
+          var actionName = button.getAttribute("data-action");
+          var label = t(actionName === "release" ? "rsvRelease" : "rsvConsume");
+          if (!(await root.confirm(t("docActionConfirm", { action: label }), label, actionName === "consume"))) return;
+          await api("POST", "/api/v1/erp/wm/reservations/" + id + "/actions/" + actionName);
+          root.toast(t("docActionDone"), "success");
+          await reload();
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+  root.registerPage("erp/reservation/index", renderReservations);
+
+  async function openReservationEditor(onDone) {
+    var options = await fetchOptions(true);
+    root.openModal({
+      title: t("rsvNew"),
+      size: "lg",
+      body:
+        '<div class="form-grid">' +
+        fieldHtml(t("colMaterialName"), selectHtml("rsv-material", docOptions(options, "material"), ""), { required: true }) +
+        fieldHtml(t("colWarehouse"), selectHtml("rsv-warehouse", docOptions(options, "warehouse"), ""), { required: true }) +
+        fieldHtml(t("colQuantity"), '<input class="input input--num" id="rsv-qty" inputmode="decimal" value="1">', { required: true }) +
+        fieldHtml(t("colSourceDocNo"), '<input class="input" id="rsv-source">') +
+        fieldHtml(t("colRemark"), '<input class="input" id="rsv-remark">', { full: true }) +
+        '</div><p class="modal-error" id="rsv-error"></p>',
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "rsv-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#rsv-error");
+            errEl.textContent = "";
+            var materialId = h.body.querySelector("#rsv-material").value;
+            var warehouseId = h.body.querySelector("#rsv-warehouse").value;
+            var qty = h.body.querySelector("#rsv-qty").value.trim();
+            if (!materialId || !warehouseId || !qty) { errEl.textContent = t("billRequired"); return; }
+            btn.disabled = true;
+            try {
+              await api("POST", "/api/v1/erp/wm/reservations", {
+                materialId: materialId,
+                warehouseId: warehouseId,
+                quantity: qty,
+                sourceDocNo: h.body.querySelector("#rsv-source").value.trim(),
+                remark: h.body.querySelector("#rsv-remark").value.trim(),
+              });
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  // ==================== Day 8：序列号规则 / 序列号 ====================
+  registerDoc({
+    route: "erp/wm_sn_rule/index", api: "/api/v1/erp/wm/sn-rules", perm: "wm:snrule", pk: "rule_id",
+    titleKey: "snruleTitle", descKey: "snruleDesc", newKey: "newSnRule", editKey: "editSnRule",
+    labels: { rule_code: "colRuleCode", rule_name: "colRuleName", rule_type: "colRuleType", prefix: "colPrefix", date_format: "colDateFormat", seq_length: "colSeqLength", seq_cycle: "colSeqCycle", check_digit_rule: "colCheckDigit", remark: "colRemark" },
+    columns: [
+      { col: "rule_code", mono: true, label: "colRuleCode" },
+      { col: "rule_name", label: "colRuleName" },
+      { col: "rule_type", label: "colRuleType" },
+      { col: "prefix", mono: true, label: "colPrefix" },
+      { col: "date_format", label: "colDateFormat" },
+      { col: "seq_length", kind: "number", label: "colSeqLength" },
+      { col: "seq_cycle", label: "colSeqCycle" },
+    ],
+    fields: [
+      { col: "rule_code", kind: "text", required: true },
+      { col: "rule_name", kind: "text", required: true },
+      { col: "rule_type", kind: "text", def: "PRODUCT_SN" },
+      { col: "prefix", kind: "text", def: "SN" },
+      { col: "date_format", kind: "text", def: "yyyyMMdd" },
+      { col: "seq_length", kind: "number", def: "4" },
+      { col: "seq_cycle", kind: "text", def: "NONE" },
+      { col: "check_digit_rule", kind: "text", def: "NONE" },
+      { col: "remark", kind: "text", full: true },
+    ],
+  });
+
+  async function openSnGenerate(onDone) {
+    var options = await fetchOptions(true);
+    var rulesBody = await api("GET", "/api/v1/erp/wm/sn-rules?page=1&pageSize=100&keyword=");
+    var rules = (rulesBody.data && rulesBody.data.items) || [];
+    var ruleOptions = [{ value: "", label: "—" }].concat(rules.map(function (r) {
+      return { value: String(r.rule_id), label: (r.rule_code || "") + " · " + (r.rule_name || "") };
+    }));
+    root.openModal({
+      title: t("snGenerateTitle"),
+      size: "lg",
+      body:
+        '<div class="form-grid">' +
+        fieldHtml(t("snRule"), selectHtml("sn-gen-rule", ruleOptions, rules.length ? String(rules[0].rule_id) : ""), { required: true }) +
+        fieldHtml(t("colMaterialName"), selectHtml("sn-gen-material", docOptions(options, "material"), ""), { required: true }) +
+        fieldHtml(t("colWarehouse"), selectHtml("sn-gen-warehouse", docOptions(options, "warehouse"), "")) +
+        fieldHtml(t("colQuantity"), '<input class="input input--num" id="sn-gen-qty" inputmode="numeric" value="1">', { required: true }) +
+        fieldHtml(t("colSourceDocNo"), '<input class="input" id="sn-gen-source">') +
+        fieldHtml(t("colRemark"), '<input class="input" id="sn-gen-remark">', { full: true }) +
+        '</div><p class="modal-error" id="sn-gen-error"></p>',
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "sn-gen-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#sn-gen-error");
+            errEl.textContent = "";
+            var ruleId = h.body.querySelector("#sn-gen-rule").value;
+            var materialId = h.body.querySelector("#sn-gen-material").value;
+            var qty = h.body.querySelector("#sn-gen-qty").value.trim();
+            if (!ruleId || !materialId || !qty) { errEl.textContent = t("billRequired"); return; }
+            var payload = { ruleId: ruleId, materialId: materialId, quantity: qty, sourceDocNo: h.body.querySelector("#sn-gen-source").value.trim(), remark: h.body.querySelector("#sn-gen-remark").value.trim() };
+            var warehouseId = h.body.querySelector("#sn-gen-warehouse").value;
+            if (warehouseId) payload.warehouseId = warehouseId;
+            btn.disabled = true;
+            try {
+              await api("POST", "/api/v1/erp/wm/sns/generate", payload);
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  registerDoc({
+    route: "erp/wm_sn/index", api: "/api/v1/erp/wm/sns", perm: "wm:sn", pk: "sn_id",
+    titleKey: "snTitle", descKey: "snDesc", newKey: "snNew", editKey: "snEdit",
+    extraButtons: [{ id: "sn-generate-btn", labelKey: "snGenerate", perm: "wm:sn:generate", onClick: function (reload) { openSnGenerate(reload); } }],
+    statusPrefix: "sn", statuses: ["REGISTERED", "IN_STOCK", "ISSUED", "SCRAPPED"], editable: [], filterable: true,
+    tag: { REGISTERED: "tag--info", IN_STOCK: "tag--ok", ISSUED: "tag--ok", SCRAPPED: "tag--muted" },
+    labels: { sn_code: "colSnCode", material_code: "colMaterialCode", material_name: "colMaterialName", batch_code: "colBatchCode", warehouse_name: "colWarehouse", source_doc_no: "colSourceDocNo", production_date: "colProductionDate", expiry_date: "colExpiryDate", remark: "colRemark" },
+    columns: [
+      { col: "sn_code", mono: true, label: "colSnCode" },
+      { col: "material_code", label: "colMaterialCode" },
+      { col: "material_name", label: "colMaterialName" },
+      { col: "warehouse_name", label: "colWarehouse" },
+      { col: "batch_code", label: "colBatchCode" },
+      { col: "source_doc_no", label: "colSourceDocNo" },
+    ],
+    fields: [
+      { col: "sn_code", kind: "text", required: true },
+      { col: "material_id", kind: "material", required: true },
+      { col: "warehouse_id", kind: "warehouse" },
+      { col: "batch_code", kind: "text" },
+      { col: "source_doc_no", kind: "text" },
+      { col: "production_date", kind: "date" },
+      { col: "expiry_date", kind: "date" },
+      { col: "remark", kind: "text", full: true },
+    ],
+    actions: [
+      { name: "issue", from: ["REGISTERED", "IN_STOCK"], label: "snIssue", kind: "ok" },
+      { name: "scrap", from: ["REGISTERED", "IN_STOCK"], label: "snScrap", kind: "warn" },
+    ],
+  });
+
+  // ==================== Day 8：MRP BOM 展开 ====================
+  async function openMrpExplode(onDone) {
+    var options = await fetchOptions(true);
+    root.openModal({
+      title: t("mrpExplodeTitle"),
+      size: "lg",
+      body:
+        '<div class="form-grid">' +
+        fieldHtml(t("mrpParentMaterial"), selectHtml("mrp-parent", docOptions(options, "material"), ""), { required: true }) +
+        fieldHtml(t("mrpParentQty"), '<input class="input input--num" id="mrp-qty" inputmode="decimal" value="1">', { required: true }) +
+        fieldHtml(t("colRequirementDate"), '<input class="input" type="date" id="mrp-date" value="' + esc(todayStr()) + '">') +
+        fieldHtml(t("colPlannerName"), '<input class="input" id="mrp-planner" value="admin">') +
+        fieldHtml(t("colRemark"), '<input class="input" id="mrp-remark">', { full: true }) +
+        '</div><p class="modal-error" id="mrp-error"></p>',
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"),
+          kind: "primary",
+          id: "mrp-explode-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#mrp-error");
+            errEl.textContent = "";
+            var materialId = h.body.querySelector("#mrp-parent").value;
+            var qty = h.body.querySelector("#mrp-qty").value.trim();
+            if (!materialId || !qty) { errEl.textContent = t("billRequired"); return; }
+            btn.disabled = true;
+            try {
+              await api("POST", "/api/v1/erp/prd/mrps/explode", {
+                materialId: materialId,
+                quantity: qty,
+                requirementDate: h.body.querySelector("#mrp-date").value || todayStr(),
+                plannerName: h.body.querySelector("#mrp-planner").value.trim(),
+                remark: h.body.querySelector("#mrp-remark").value.trim(),
+              });
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
 
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);

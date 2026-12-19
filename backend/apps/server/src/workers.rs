@@ -123,7 +123,7 @@ pub fn spawn_mqtt_worker(pool: PgPool) {
                             tenant_id: None,
                             source: Some("MQTT".to_string()),
                         };
-                        match integration::insert_telemetry(&pool, input, "MQTT").await {
+                        match integration::insert_telemetry(&pool, input, "MQTT", hede_ERP_api::locale::resolve(&Default::default(), None)).await {
                             Ok(row) => tracing::info!(id = row.id, device = %row.device_code, "MQTT telemetry stored"),
                             Err(err) => tracing::warn!(%err, "MQTT telemetry insert failed"),
                         }

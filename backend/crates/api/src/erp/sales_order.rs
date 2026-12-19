@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
+use hede_ERP_common::i18n::{t, Locale};
 use hede_ERP_common::{ApiEnvelope, AppError, PageData};
 use hede_ERP_domain::erp::{
     SalesOrderCreate, SalesOrderDetail, SalesOrderHeader, SalesOrderLine, SalesOrderUpdate,
@@ -10,6 +13,7 @@ use serde::Deserialize;
 
 use crate::erp::page_params;
 use crate::error::{ApiError, ApiResult};
+use crate::locale;
 use crate::routes::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -19,11 +23,17 @@ pub struct OrderListQuery {
     pub page: Option<i64>,
     #[serde(alias = "pageSize")]
     pub page_size: Option<i64>,
+    pub lang: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ActionQuery {
     pub reason: Option<String>,
+    pub lang: Option<String>,
+}
+
+fn lang_of(headers: &HeaderMap, params: &HashMap<String, String>) -> Locale {
+    locale::resolve(headers, params.get("lang").map(String::as_str))
 }
 
 async fn emit(pool: &sqlx::PgPool, event: &str, detail: &SalesOrderDetail) {
@@ -45,91 +55,101 @@ pub async fn list(
     Query(query): Query<OrderListQuery>,
 ) -> ApiResult<PageData<SalesOrderHeader>> {
     let (page, page_size) = page_params(query.page, query.page_size);
-    let (items, total) = sales_order::list(
-        &state.pool,
-        query.keyword,
-        query.status,
-        page,
-        page_size,
-    )
-    .await?;
-    Ok(Json(ApiEnvelope::ok(PageData {
-        items,
-        total,
-        page,
-        page_size,
-    })))
+    let (items, total) = sales_order::list(&state.pool, query.keyword, query.status, page, page_size).await?;
+    Ok(Json(ApiEnvelope::ok(PageData { items, total, page, page_size })))
 }
 
 pub async fn get(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     Path(so_id): Path<i64>,
 ) -> ApiResult<SalesOrderDetail> {
-    let detail = sales_order::detail(&state.pool, so_id).await?;
+    let loc = lang_of(&headers, &params);
+    let detail = sales_order::detail(&state.pool, so_id, loc).await?;
     Ok(Json(ApiEnvelope::ok(detail)))
 }
 
 pub async fn create(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     Json(payload): Json<SalesOrderCreate>,
 ) -> Result<(StatusCode, Json<ApiEnvelope<SalesOrderDetail>>), ApiError> {
-    let detail = sales_order::create_order(&state.pool, payload).await?;
+    let loc = lang_of(&headers, &params);
+    let detail = sales_order::create_order(&state.pool, payload, loc).await?;
     emit(&state.pool, "sales_order.created", &detail).await;
     Ok((StatusCode::CREATED, Json(ApiEnvelope::ok(detail))))
 }
 
 pub async fn update(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     Json(payload): Json<SalesOrderUpdate>,
 ) -> ApiResult<SalesOrderDetail> {
-    let detail = sales_order::update_order(&state.pool, payload).await?;
+    let loc = lang_of(&headers, &params);
+    let detail = sales_order::update_order(&state.pool, payload, loc).await?;
     emit(&state.pool, "sales_order.updated", &detail).await;
     Ok(Json(ApiEnvelope::ok(detail)))
 }
 
 pub async fn confirm(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(so_id): Path<i64>,
+    Query(params): Query<HashMap<String, String>>,
 ) -> ApiResult<SalesOrderDetail> {
-    let detail = sales_order::confirm_order(&state.pool, so_id).await?;
+    let loc = lang_of(&headers, &params);
+    let detail = sales_order::confirm_order(&state.pool, so_id, loc).await?;
     emit(&state.pool, "sales_order.confirmed", &detail).await;
     Ok(Json(ApiEnvelope::ok(detail)))
 }
 
 pub async fn cancel(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(so_id): Path<i64>,
     Query(query): Query<ActionQuery>,
 ) -> ApiResult<SalesOrderDetail> {
-    let detail = sales_order::cancel_order(&state.pool, so_id, query.reason).await?;
+    let loc = locale::resolve(&headers, query.lang.as_deref());
+    let detail = sales_order::cancel_order(&state.pool, so_id, query.reason, loc).await?;
     emit(&state.pool, "sales_order.cancelled", &detail).await;
     Ok(Json(ApiEnvelope::ok(detail)))
 }
 
 pub async fn close(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(so_id): Path<i64>,
     Query(query): Query<ActionQuery>,
 ) -> ApiResult<SalesOrderDetail> {
-    let detail = sales_order::close_order(&state.pool, so_id, query.reason).await?;
+    let loc = locale::resolve(&headers, query.lang.as_deref());
+    let detail = sales_order::close_order(&state.pool, so_id, query.reason, loc).await?;
     emit(&state.pool, "sales_order.closed", &detail).await;
     Ok(Json(ApiEnvelope::ok(detail)))
 }
 
 pub async fn list_lines_by_no(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     Path(so_no): Path<String>,
 ) -> ApiResult<Vec<SalesOrderLine>> {
-    let lines = sales_order::list_lines_by_so_no(&state.pool, &so_no).await?;
+    let loc = lang_of(&headers, &params);
+    let lines = sales_order::list_lines_by_so_no(&state.pool, &so_no, loc).await?;
     Ok(Json(ApiEnvelope::ok(lines)))
 }
 
 pub async fn get_line(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     Path(line_id): Path<i64>,
 ) -> ApiResult<SalesOrderLine> {
+    let loc = lang_of(&headers, &params);
     let line = sales_order::get_line(&state.pool, line_id)
         .await?
-        .ok_or_else(|| ApiError::from(AppError::NotFound(format!("销售订单行 {line_id} 不存在"))))?;
+        .ok_or_else(|| ApiError::from(AppError::NotFound(t(loc, "so.not_found").to_string())))?;
     Ok(Json(ApiEnvelope::ok(line)))
 }

@@ -430,3 +430,37 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 踩坑记录 | ① 单据引擎会写 create_by/update_by/create_dept，新建 ext_* 表必须带审计列；② `prd_schedule_plan` 无 `plan_date/end_date` 列，查询需按真实列；③ Axum `to_bytes` 读请求体后需移除 Content-Length 再重建 Request；④ 修改已应用的迁移会触发 sqlx checksum 校验失败，开发期改迁移需重建库；⑤ BPMN 会签驳回必须在 pending 判断前处理，否则会卡在等待其它会签；⑥ 物料/合同等中文关键词 URL 需 urllib.parse.quote；⑦ 单据引擎删除受 editable 状态约束，测试清理需保持草稿或接受残留（最终重建库清空）；⑧ MQTT 测试 SUBSCRIBE 报文 Remaining Length 需精确计算（含 QoS 字节） |
 | 仍为轻量/未达商业级 | BPMN 未实现并行多令牌分支、定时边界事件、动态审批人表达式；MES 未接设备采集（OPC-UA/Modbus）、无 IPQC 抽样标准与 AQL、OEE 以工单/停机近似；AI 为哈希词袋向量与伪 Agent 输出，未接真实 LLM/向量库；IM 为长轮询（非 WebSocket 集群/离线推送）；支付为模拟网关（未接支付宝/微信真实签名与回调验签）；报表为模板 HTML（非拖拽设计器）；MinIO/MQTT Broker 未进行真实集群联调；字段权限全局按下发键名匹配（跨表同名字段会同时生效）；销售/集成/legacy 错误文案仍有少量中文 |
 
+## 24. Day 12：全量复核与完善 + 现实约束/可继续项清单（2026-12-20）
+
+### 24.1 复核与修复结果
+
+| 项 | 结果 |
+| --- | --- |
+| 后端硬编码中文复核 | 首轮清单 106 行中：`openapi.rs` 33 行为文档元数据、`finance_extra/finance_day8` 凭证摘要（记-/计提折旧）为会计业务数据约定、`day7_extra`（审批/默认车间/排产）与 `requisition` 为业务数据默认值、`auth` 租户名来自数据；用户可感知错误文案已全部本地化：`sales_order` 仓储 10 处、`AmountError` 4 处、`integration` 仓储 6 处、API 集成层 chat/LLM/MCP 6 处、`pay_channels` 5 个渠道名、`security_posture` 6 项检查+3 条部署提示（新增 45 个六语言键，静态词条 144→189）；`legacy.rs` 旧 Vue 兼容接口成功文案保留中文（兼容约定） |
+| 前端硬编码复核 | `business/finance/system/workspace/tables/app.js` 非注释中文字面量 **0**（HTML 仅保留 `data-i18n` 回退文案，运行时全部替换） |
+| DB/词典复核 | `sys_i18n_entry` 5,952 条 / 992 键 × 6 语言零缺失；菜单 361 全部 6 语言；`i18n.js` 1,246 唯一键 × 6 完全对齐、`t()`/规格键 0 缺失、en 无中文残留 |
+| 新增强化 | 支付网关回调 HMAC-SHA256 验签（公开白名单、金额校验、幂等、FAIL 忽略，`HEDE_ERP_PAY_GATEWAY_SECRET`）；IoT 遥测上报规则引擎（批量指标匹配规则并写告警记录）；IM SSE 实时推送（`/im/chat/stream`，事件 connected/message，按租户+groupId 过滤）；AI Agent 可选真实 LLM（复用 `llm_complete`，无配置回退 lightweight）；MinIO `put_with_config/get_with_config/delete_with_config` + mock S3 异步测试（PUT/GET/DELETE/404 全链路校验 SigV4 头） |
+| 工程卫生 | `cargo build` 0 warning（`cache.rs` Resp 死代码告警已清理）；`cargo test` 7 项通过；`e2e_phase13.py` 首行刷新竞态修复 |
+| 验收 | `phase17_test.py` 44/44；干净库 33 套 1,478 项全绿（后端 17 套 1,096 + 前端 16 套 382）；最终干净库 668 表 / 361 菜单（6+89+266）/ 5,952 词条 992 键 / 日志与业务新表清零 / Redis 清空 |
+
+### 24.2 现实约束（需要外部资源、资质或原始资料，非代码层可单独完成）
+
+1. **真实支付渠道**：支付宝/微信/银联/银行的商户号、证书、密钥、沙箱与公网可达回调地址；当前已完成 HMAC 验签回调框架与模拟网关，真实渠道签名/证书轮换/对账文件下载需真实商户凭据。
+2. **真实大模型与向量库**：需 LLM API Key/额度与向量数据库（如 pgvector/Milvus/Qdrant）及 Embedding 模型；当前已做 OpenAI 兼容 `llm_complete` 可选接入与本地哈希词袋向量检索，未配置自动回退轻量模式。
+3. **真实中间件集群联调**：MinIO/S3、RocketMQ、EMQX/MQTT Broker、Flowable 集群需要服务器/Docker 资源与网络；当前已完成 SigV4 客户端（含 mock S3 测试）、事件队列、内嵌 MQTT Broker（含单测）、BPMN 引擎的本地可运行实现，尚未做集群高可用/压测/故障演练。
+4. **MES/物联网硬件**：OPC-UA/Modbus/PLC 采集网关、扫码枪、电子秤、摄像头（RTSP/GB28181 信令）、传感器等需要硬件与现场网络；当前以工单/报工/检验/安灯/遥测上报模拟数据闭环。
+5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 89 个元数据驱动六语言页面 + 通用数据表浏览器 + 525 个接口提供等价能力，而非像素级忠实复刻。
+6. **生产部署加固与凭据**：必须替换演示账号、JWT 密钥、支付回调密钥，设置 `HEDE_ERP_ENV=production`、关闭验证码调试、配置 CORS 白名单/HTTPS/域名/备份与监控；这些依赖上线环境而非仓库代码，`/system/security/posture` 可逐项自检评分。
+7. **资质与外部系统直连**：银行银企直连、电子发票/税务接口、短信/邮件通道、统一身份认证（SSO/OAuth/LDAP）需要第三方授权与合规资质。
+8. **全量历史数据迁移**：仅迁移 25 张基础业务表；其余 600+ 表结构可通用访问，但真实历史数据清洗与专用业务规则需业务方提供数据字典与样本。
+
+### 24.3 可继续排期的纯开发增强（无外部强依赖）
+
+1. BPMN：并行多令牌分支、定时边界事件、动态审批人/表达式、表单校验、与销售/采购/费用单据审批联动（当前单据仍用状态机，BPMN 为独立引擎）。
+2. 权限：字段级权限由“全局字段键名匹配”升级为按表作用域精确匹配；补充行级数据权限/部门数据范围/数据脱敏规则。
+3. 消息与集成：MQTT QoS1/2 与持久会话/遗嘱消息；事件队列延迟消息、消费组工作线程与死信管理页；WebSocket 集群与移动端离线推送。
+4. 报表：拖拽式报表设计器、xlsx 原生导出（当前 Excel 兼容 XML）、PDF 分页/打印模板变量、图表组件库。
+5. 体验：移动端响应式、无障碍（a11y）、全局搜索、批量导入导出模板、错误页与加载骨架。
+6. 业务深化：委外加工、AQL 抽样标准与检验计划、设备保养自动排程、批次效期预警、成本结转凭证、销售确认信用占用冻结（代码注释已标明未迁移 bd_client_credit）、库存预留策略与安全库存补货建议。
+7. 运维：操作日志详情/导出、定时备份恢复脚本、接口限流与防重放、性能压测与索引优化、OpenAPI 文档双语。
+

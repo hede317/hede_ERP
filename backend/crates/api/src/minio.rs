@@ -215,9 +215,8 @@ async fn request(
     request.send().await.map_err(|err| err.to_string())
 }
 
-pub async fn put_object(key: &str, bytes: &[u8]) -> Result<(), String> {
-    let config = MinioConfig::from_env().ok_or_else(|| "minio not configured".to_string())?;
-    let response = request(&config, reqwest::Method::PUT, key, bytes.to_vec()).await?;
+pub async fn put_with_config(config: &MinioConfig, key: &str, bytes: &[u8]) -> Result<(), String> {
+    let response = request(config, reqwest::Method::PUT, key, bytes.to_vec()).await?;
     if response.status().is_success() {
         Ok(())
     } else {
@@ -225,9 +224,8 @@ pub async fn put_object(key: &str, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
-pub async fn get_object(key: &str) -> Result<Vec<u8>, String> {
-    let config = MinioConfig::from_env().ok_or_else(|| "minio not configured".to_string())?;
-    let response = request(&config, reqwest::Method::GET, key, Vec::new()).await?;
+pub async fn get_with_config(config: &MinioConfig, key: &str) -> Result<Vec<u8>, String> {
+    let response = request(config, reqwest::Method::GET, key, Vec::new()).await?;
     if response.status().is_success() {
         response.bytes().await.map(|b| b.to_vec()).map_err(|err| err.to_string())
     } else {
@@ -235,14 +233,28 @@ pub async fn get_object(key: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-pub async fn delete_object(key: &str) -> Result<(), String> {
-    let config = MinioConfig::from_env().ok_or_else(|| "minio not configured".to_string())?;
-    let response = request(&config, reqwest::Method::DELETE, key, Vec::new()).await?;
+pub async fn delete_with_config(config: &MinioConfig, key: &str) -> Result<(), String> {
+    let response = request(config, reqwest::Method::DELETE, key, Vec::new()).await?;
     if response.status().is_success() || response.status().as_u16() == 404 {
         Ok(())
     } else {
         Err(format!("minio DELETE {}", response.status()))
     }
+}
+
+pub async fn put_object(key: &str, bytes: &[u8]) -> Result<(), String> {
+    let config = MinioConfig::from_env().ok_or_else(|| "minio not configured".to_string())?;
+    put_with_config(&config, key, bytes).await
+}
+
+pub async fn get_object(key: &str) -> Result<Vec<u8>, String> {
+    let config = MinioConfig::from_env().ok_or_else(|| "minio not configured".to_string())?;
+    get_with_config(&config, key).await
+}
+
+pub async fn delete_object(key: &str) -> Result<(), String> {
+    let config = MinioConfig::from_env().ok_or_else(|| "minio not configured".to_string())?;
+    delete_with_config(&config, key).await
 }
 
 #[cfg(test)]
@@ -278,4 +290,110 @@ mod tests {
         assert!(header.contains("SignedHeaders=host;x-amz-content-sha256;x-amz-date"));
         assert!(header.contains("Signature="));
     }
+
+    #[tokio::test]
+    async fn minio_roundtrip_with_mock_s3() {
+        use std::collections::HashMap;
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use tokio::sync::Mutex;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let store: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let auths: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let store_srv = store.clone();
+        let auths_srv = auths.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let store = store_srv.clone();
+                let auths = auths_srv.clone();
+                tokio::spawn(async move {
+                    let mut buf: Vec<u8> = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    let mut header_end;
+                    let mut content_len;
+                    loop {
+                        let n = sock.read(&mut tmp).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = pos + 4;
+                            let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                            content_len = head
+                                .lines()
+                                .find_map(|line| {
+                                    let (k, v) = line.split_once(':')?;
+                                    if k.eq_ignore_ascii_case("content-length") {
+                                        v.trim().parse::<usize>().ok()
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(0);
+                            if buf.len() >= header_end + content_len {
+                                break;
+                            }
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf[..header_end - 4]).to_string();
+                    let mut lines = head.lines();
+                    let request_line = lines.next().unwrap_or("");
+                    let mut parts = request_line.split_whitespace();
+                    let method = parts.next().unwrap_or("");
+                    let path = parts.next().unwrap_or("").to_string();
+                    for line in lines {
+                        if let Some((key, value)) = line.split_once(':') {
+                            if key.eq_ignore_ascii_case("authorization") {
+                                auths.lock().await.push(value.trim().to_string());
+                            }
+                        }
+                    }
+                    let body = buf[header_end..header_end + content_len].to_vec();
+                    let (status, payload) = match method {
+                        "PUT" => {
+                            store.lock().await.insert(path.clone(), body);
+                            ("200 OK", Vec::new())
+                        }
+                        "GET" => match store.lock().await.get(&path).cloned() {
+                            Some(data) => ("200 OK", data),
+                            None => ("404 Not Found", Vec::new()),
+                        },
+                        "DELETE" => {
+                            store.lock().await.remove(&path);
+                            ("204 No Content", Vec::new())
+                        }
+                        _ => ("405 Method Not Allowed", Vec::new()),
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = sock.write_all(response.as_bytes()).await;
+                    let _ = sock.write_all(&payload).await;
+                });
+            }
+        });
+        let config = MinioConfig {
+            endpoint: format!("http://{addr}"),
+            bucket: "hede-erp".to_string(),
+            access_key: "minioadmin".to_string(),
+            secret_key: "minioadmin".to_string(),
+            region: "us-east-1".to_string(),
+        };
+        put_with_config(&config, "demo.txt", b"hello minio").await.unwrap();
+        let got = get_with_config(&config, "demo.txt").await.unwrap();
+        assert_eq!(got, b"hello minio");
+        delete_with_config(&config, "demo.txt").await.unwrap();
+        assert!(get_with_config(&config, "demo.txt").await.is_err());
+        let seen = auths.lock().await.clone();
+        assert_eq!(seen.len(), 4);
+        assert!(seen.iter().all(|a| a.starts_with("AWS4-HMAC-SHA256 Credential=minioadmin/")));
+        server.abort();
+    }
+
 }

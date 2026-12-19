@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
+use hede_ERP_common::i18n::{t, Locale};
 use hede_ERP_common::AppError;
 use hede_ERP_domain::amounts::{self, LineAmount, LineInput};
 use hede_ERP_domain::erp::{
@@ -125,10 +126,10 @@ async fn lock_lines(
         .await
 }
 
-pub async fn detail(pool: &PgPool, so_id: i64) -> Result<SalesOrderDetail, AppError> {
+pub async fn detail(pool: &PgPool, so_id: i64, locale: Locale) -> Result<SalesOrderDetail, AppError> {
     let header = fetch_header(pool, so_id)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("销售订单 {so_id} 不存在")))?;
+        .ok_or_else(|| AppError::NotFound(t(locale, "so.not_found").to_string()))?;
     let lines = fetch_lines(pool, so_id).await?;
     Ok(SalesOrderDetail { header, lines })
 }
@@ -149,6 +150,7 @@ pub async fn get_line(
 pub async fn list_lines_by_so_no(
     pool: &PgPool,
     so_no: &str,
+    locale: Locale,
 ) -> Result<Vec<SalesOrderLine>, AppError> {
     let so_id: Option<i64> = sqlx::query_scalar(
         "SELECT so_id FROM so_sales_order_header WHERE so_no = $1 AND del_flag = '0'",
@@ -156,18 +158,19 @@ pub async fn list_lines_by_so_no(
     .bind(so_no)
     .fetch_optional(pool)
     .await?;
-    let so_id = so_id.ok_or_else(|| AppError::NotFound(format!("销售订单 {so_no} 不存在")))?;
+    let so_id = so_id.ok_or_else(|| AppError::NotFound(t(locale, "so.not_found").to_string()))?;
     Ok(fetch_lines(pool, so_id).await?)
 }
 
 pub async fn create_order(
     pool: &PgPool,
     input: SalesOrderCreate,
+    locale: Locale,
 ) -> Result<SalesOrderDetail, AppError> {
     let lines = input.so_sales_order_line_list.clone().unwrap_or_default();
     let discount_rate = input.discount_rate.unwrap_or(Decimal::ZERO);
     let calc = amounts::calculate(&amount_inputs(&lines), discount_rate)
-        .map_err(|err| AppError::BadRequest(err.to_string()))?;
+        .map_err(|err| AppError::BadRequest(t(locale, err.key()).to_string()))?;
 
     let mut tx = pool.begin().await?;
     let so_id: i64 = sqlx::query_scalar(
@@ -230,7 +233,7 @@ pub async fn create_order(
     match result {
         Ok(_) => {}
         Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23505") => {
-            return Err(AppError::BadRequest("销售订单编号已存在".into()));
+            return Err(AppError::BadRequest(t(locale, "so.code_exists").to_string()));
         }
         Err(err) => return Err(err.into()),
     }
@@ -253,7 +256,7 @@ pub async fn create_order(
     }
 
     tx.commit().await?;
-    detail(pool, so_id).await
+    detail(pool, so_id, locale).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -348,16 +351,15 @@ async fn update_line(
 pub async fn update_order(
     pool: &PgPool,
     input: SalesOrderUpdate,
+    locale: Locale,
 ) -> Result<SalesOrderDetail, AppError> {
     let mut tx = pool.begin().await?;
     let existing = lock_header(&mut tx, input.so_id)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("销售订单 {} 不存在", input.so_id)))?;
+        .ok_or_else(|| AppError::NotFound(t(locale, "so.not_found").to_string()))?;
     let status = existing.order_status.clone().unwrap_or_default();
     if status != "DRAFT" && status != "REJECTED" {
-        return Err(AppError::BadRequest(format!(
-            "只有草稿或已驳回销售订单可以修改，当前状态：{status}"
-        )));
+        return Err(AppError::BadRequest(t(locale, "so.not_editable").to_string()));
     }
 
     let client_id = input.client_id.or(existing.client_id);
@@ -391,7 +393,7 @@ pub async fn update_order(
         if let Some(lines) = input.so_sales_order_line_list.clone() {
             let rate = input.discount_rate.unwrap_or(Decimal::ZERO);
             let calc = amounts::calculate(&amount_inputs(&lines), rate)
-                .map_err(|err| AppError::BadRequest(err.to_string()))?;
+                .map_err(|err| AppError::BadRequest(t(locale, err.key()).to_string()))?;
 
             let existing_lines = lock_lines(&mut tx, input.so_id).await?;
             let existing_map: HashMap<i64, SalesOrderLine> = existing_lines
@@ -441,10 +443,7 @@ pub async fn update_order(
                     || existing_line.production_qty.unwrap_or(Decimal::ZERO) > Decimal::ZERO
                     || existing_line.delivered_qty.unwrap_or(Decimal::ZERO) > Decimal::ZERO;
                 if linked {
-                    return Err(AppError::BadRequest(format!(
-                        "订单行 {} 已关联下游单据，不能删除",
-                        existing_line.line_id
-                    )));
+                    return Err(AppError::BadRequest(t(locale, "so.line_linked").to_string()));
                 }
                 sqlx::query(
                     "UPDATE so_sales_order_line SET del_flag = '1', update_time = now() \
@@ -506,33 +505,27 @@ pub async fn update_order(
         .await?;
 
     if done.rows_affected() != 1 {
-        return Err(AppError::Conflict(
-            "销售订单状态已变化，请重新加载".into(),
-        ));
+        return Err(AppError::Conflict(t(locale, "so.concurrent").to_string()));
     }
 
     tx.commit().await?;
-    detail(pool, input.so_id).await
+    detail(pool, input.so_id, locale).await
 }
 
-pub async fn confirm_order(pool: &PgPool, so_id: i64) -> Result<SalesOrderDetail, AppError> {
+pub async fn confirm_order(pool: &PgPool, so_id: i64, locale: Locale) -> Result<SalesOrderDetail, AppError> {
     let mut tx = pool.begin().await?;
     let header = lock_header(&mut tx, so_id)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("销售订单 {so_id} 不存在")))?;
+        .ok_or_else(|| AppError::NotFound(t(locale, "so.not_found").to_string()))?;
     let status = header.order_status.clone().unwrap_or_default();
     if status != "DRAFT" && status != "APPROVED" {
-        return Err(AppError::BadRequest(format!("当前状态不允许确认：{status}")));
+        return Err(AppError::BadRequest(t(locale, "so.confirm_not_allowed").to_string()));
     }
     if status == "DRAFT" && header.select_flow_id.is_some() {
-        return Err(AppError::BadRequest(
-            "订单已选择审批流程，请完成审批后确认".into(),
-        ));
+        return Err(AppError::BadRequest(t(locale, "so.approval_pending").to_string()));
     }
     if header.client_id.is_none() {
-        return Err(AppError::BadRequest(
-            "订单未关联来源客户，无法执行信用检查，请先补全客户后重试".into(),
-        ));
+        return Err(AppError::BadRequest(t(locale, "so.credit_missing").to_string()));
     }
     let currency = header
         .currency
@@ -546,9 +539,7 @@ pub async fn confirm_order(pool: &PgPool, so_id: i64) -> Result<SalesOrderDetail
         Decimal::ZERO
     });
     if currency != "CNY" && exchange_rate <= Decimal::ZERO {
-        return Err(AppError::BadRequest(
-            "订单日期缺少可用的人民币汇率，请先维护财务汇率".into(),
-        ));
+        return Err(AppError::BadRequest(t(locale, "so.fx_missing").to_string()));
     }
 
     // 注意：原项目此处会调用 creditCheckService.checkAndFreeze 冻结信用额度；
@@ -567,33 +558,30 @@ pub async fn confirm_order(pool: &PgPool, so_id: i64) -> Result<SalesOrderDetail
     .await?;
 
     if done.rows_affected() != 1 {
-        return Err(AppError::Conflict(
-            "订单状态已被并发操作变更，请刷新后重试".into(),
-        ));
+        return Err(AppError::Conflict(t(locale, "so.concurrent").to_string()));
     }
 
     tx.commit().await?;
-    detail(pool, so_id).await
+    detail(pool, so_id, locale).await
 }
 
 pub async fn cancel_order(
     pool: &PgPool,
     so_id: i64,
     reason: Option<String>,
+    locale: Locale,
 ) -> Result<SalesOrderDetail, AppError> {
     let mut tx = pool.begin().await?;
     let header = lock_header(&mut tx, so_id)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("销售订单 {so_id} 不存在")))?;
+        .ok_or_else(|| AppError::NotFound(t(locale, "so.not_found").to_string()))?;
     let status = header.order_status.clone().unwrap_or_default();
     if status == "CANCELLED" {
         tx.commit().await?;
-        return detail(pool, so_id).await;
+        return detail(pool, so_id, locale).await;
     }
     if !matches!(status.as_str(), "DRAFT" | "REJECTED" | "APPROVED" | "CONFIRMED") {
-        return Err(AppError::BadRequest(format!(
-            "订单状态不允许办理该动作：{status}"
-        )));
+        return Err(AppError::BadRequest(t(locale, "so.action_not_allowed").to_string()));
     }
     // 注意：原项目会同时释放信用占用与库存预留；本切片尚未迁移对应服务。
     sqlx::query(
@@ -605,27 +593,26 @@ pub async fn cancel_order(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    detail(pool, so_id).await
+    detail(pool, so_id, locale).await
 }
 
 pub async fn close_order(
     pool: &PgPool,
     so_id: i64,
     reason: Option<String>,
+    locale: Locale,
 ) -> Result<SalesOrderDetail, AppError> {
     let mut tx = pool.begin().await?;
     let header = lock_header(&mut tx, so_id)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("销售订单 {so_id} 不存在")))?;
+        .ok_or_else(|| AppError::NotFound(t(locale, "so.not_found").to_string()))?;
     let status = header.order_status.clone().unwrap_or_default();
     if status == "CLOSED" {
         tx.commit().await?;
-        return detail(pool, so_id).await;
+        return detail(pool, so_id, locale).await;
     }
     if status != "CONFIRMED" && status != "FULFILLED" {
-        return Err(AppError::BadRequest(format!(
-            "订单状态不允许办理该动作：{status}"
-        )));
+        return Err(AppError::BadRequest(t(locale, "so.action_not_allowed").to_string()));
     }
     sqlx::query(
         "UPDATE so_sales_order_header SET order_status='CLOSED', closed_time=now(), \
@@ -636,5 +623,5 @@ pub async fn close_order(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    detail(pool, so_id).await
+    detail(pool, so_id, locale).await
 }

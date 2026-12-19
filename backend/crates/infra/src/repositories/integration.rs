@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use hede_ERP_common::i18n::{t, Locale};
 use hede_ERP_common::AppError;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -115,16 +116,15 @@ pub struct McpToolCreate {
 pub async fn create_webhook(
     pool: &PgPool,
     input: WebhookCreate,
+    locale: Locale,
 ) -> Result<WebhookSubscription, AppError> {
     let name = input.name.trim();
     let target_url = input.target_url.trim();
     if name.is_empty() {
-        return Err(AppError::BadRequest("Webhook 名称不能为空".into()));
+        return Err(AppError::BadRequest(t(locale, "integration.webhook_name_required").to_string()));
     }
     if !(target_url.starts_with("http://") || target_url.starts_with("https://")) {
-        return Err(AppError::BadRequest(
-            "Webhook 地址必须以 http:// 或 https:// 开头".into(),
-        ));
+        return Err(AppError::BadRequest(t(locale, "integration.webhook_url_scheme").to_string()));
     }
     let event_types = input.event_types.unwrap_or_default();
     let enabled = input.enabled.unwrap_or(true);
@@ -223,10 +223,11 @@ pub async fn insert_telemetry(
     pool: &PgPool,
     input: IotIngest,
     default_source: &str,
+    locale: Locale,
 ) -> Result<IotTelemetry, AppError> {
     let device_code = input.device_code.trim();
     if device_code.is_empty() {
-        return Err(AppError::BadRequest("deviceCode 不能为空".into()));
+        return Err(AppError::BadRequest(t(locale, "integration.device_code_required").to_string()));
     }
     let tenant_id = input.tenant_id.unwrap_or_else(|| "000000".to_string());
     let metric = input
@@ -274,11 +275,12 @@ pub async fn list_telemetry(
 pub async fn create_knowledge(
     pool: &PgPool,
     input: KnowledgeCreate,
+    locale: Locale,
 ) -> Result<KnowledgeDocument, AppError> {
     let title = input.title.trim();
     let content = input.content.trim();
     if title.is_empty() || content.is_empty() {
-        return Err(AppError::BadRequest("知识库文档标题和内容不能为空".into()));
+        return Err(AppError::BadRequest(t(locale, "integration.knowledge_required").to_string()));
     }
     let row = sqlx::query_as::<_, KnowledgeDocument>(
         "INSERT INTO int_knowledge_document (title, content, source_uri) \
@@ -329,10 +331,11 @@ pub async fn search_knowledge(
 pub async fn create_mcp_tool(
     pool: &PgPool,
     input: McpToolCreate,
+    locale: Locale,
 ) -> Result<McpTool, AppError> {
     let name = input.name.trim();
     if name.is_empty() {
-        return Err(AppError::BadRequest("工具名称不能为空".into()));
+        return Err(AppError::BadRequest(t(locale, "integration.tool_name_required").to_string()));
     }
     let result = sqlx::query_as::<_, McpTool>(
         "INSERT INTO int_mcp_tool (name, description, endpoint, input_schema, enabled) \
@@ -349,7 +352,7 @@ pub async fn create_mcp_tool(
     match result {
         Ok(row) => Ok(row),
         Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23505") => {
-            Err(AppError::BadRequest("工具名称已存在".into()))
+            Err(AppError::BadRequest(t(locale, "integration.tool_exists").to_string()))
         }
         Err(err) => Err(err.into()),
     }

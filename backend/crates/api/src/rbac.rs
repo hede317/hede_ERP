@@ -95,6 +95,7 @@ fn is_public(method: &Method, path: &str) -> bool {
         || path.starts_with("/auth/")
         || path == "/api/v1/i18n/locales"
         || (method == Method::GET && path == "/api/v1/i18n/entries")
+        || (method == Method::POST && path == "/api/v1/erp/pay/gateway/callback")
 }
 
 enum Requirement {

@@ -37,6 +37,7 @@ pub struct CacheStore {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 enum Resp {
     Simple(String),
     Error(String),

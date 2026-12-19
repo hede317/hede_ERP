@@ -2,13 +2,19 @@
 //! 支付渠道与退款对账 / 园区站点 / 报表模板与设计器 / 事件队列（RocketMQ 轻量替代）/ 安全部署自检。
 
 use std::collections::HashMap;
+use std::convert::Infallible;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
+use futures_util::{stream, StreamExt};
+use hede_ERP_common::i18n::t;
 use hede_ERP_common::ApiEnvelope;
 use serde_json::{json, Value};
+use tokio::sync::broadcast;
 
 use crate::bill_api;
 use crate::error::ApiResult;
@@ -535,19 +541,35 @@ pub async fn ai_agent_run(
         .and_then(Value::as_str)
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
         .unwrap_or_else(|| json!([]));
-    let output = format!("[{agent_name}·{model}] {prompt} :: {input}");
+    let fallback_output = format!("[{agent_name}·{model}] {prompt} :: {input}");
+    let (mode, output, used_model) = if crate::integration::llm_configured() {
+        let system = format!("{prompt}\n可用工具: {tools}");
+        match crate::integration::llm_complete(&system, &input).await {
+            Ok((answer, llm_model)) if !answer.trim().is_empty() => ("llm", answer, llm_model),
+            _ => ("lightweight", fallback_output, model.to_string()),
+        }
+    } else {
+        ("lightweight", fallback_output, model.to_string())
+    };
     Ok(Json(ApiEnvelope::ok(json!({
         "agent_id": agent_id,
         "agent_name": agent_name,
-        "model": model,
+        "model": used_model,
         "tools": tools,
         "input": input,
         "output": output,
-        "mode": "lightweight",
+        "mode": mode,
     }))))
 }
 
-// ==================== IM 群聊 + 长轮询实时推送 ====================
+// ==================== IM 群聊 + 长轮询/SSE 实时推送 ====================
+
+static CHAT_TX: OnceLock<broadcast::Sender<Value>> = OnceLock::new();
+
+fn chat_tx() -> &'static broadcast::Sender<Value> {
+    CHAT_TX.get_or_init(|| broadcast::channel(256).0)
+}
+
 
 pub async fn chat_group_list(
     State(state): State<AppState>,
@@ -735,7 +757,52 @@ pub async fn chat_message_send(
     .await?
     .unwrap_or(Value::Null);
     tx.commit().await?;
+    let mut broadcast_payload = row.clone();
+    if let Some(obj) = broadcast_payload.as_object_mut() {
+        obj.insert("tenant_id".to_string(), json!(auth.tenant_id));
+    }
+    let _ = chat_tx().send(broadcast_payload);
     Ok(Json(ApiEnvelope::ok(row)))
+}
+
+/// SSE 实时推送（Authorization Bearer，可选 `groupId` 过滤；事件 connected / message）。
+pub async fn chat_stream(
+    State(_state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+    let _ = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let group_filter = params_text(&params, "groupId").and_then(|v| v.parse::<i64>().ok());
+    let tenant = auth.tenant_id.clone();
+    let rx = chat_tx().subscribe();
+    let connected = stream::once(async {
+        Ok::<Event, Infallible>(Event::default().event("connected").data("{\"ok\":true}"))
+    });
+    let updates = stream::unfold(rx, move |mut rx| {
+        let tenant = tenant.clone();
+        async move {
+            loop {
+                match rx.recv().await {
+                    Ok(payload) => {
+                        if payload.get("tenant_id").and_then(Value::as_str).unwrap_or("") != tenant {
+                            continue;
+                        }
+                        if let Some(gid) = group_filter {
+                            if payload.get("group_id").and_then(util::value_as_i64) != Some(gid) {
+                                continue;
+                            }
+                        }
+                        let data = payload.to_string();
+                        return Some((Ok::<Event, Infallible>(Event::default().event("message").data(data)), rx));
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => return None,
+                }
+            }
+        }
+    });
+    Sse::new(connected.chain(updates)).keep_alive(KeepAlive::default())
 }
 
 /// 长轮询实时推送：等待新消息直到 timeoutSecs 或出现 message_id > afterId 的消息。
@@ -827,10 +894,13 @@ pub async fn pay_channels(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
-    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let loc = locale::resolve(&headers, query.lang.as_deref());
     let items: Vec<Value> = PAY_CHANNELS
         .iter()
-        .map(|(code, name)| json!({"code": code, "name": name, "enabled": true}))
+        .map(|(code, _name)| {
+            let key = format!("pay.channel.{code}");
+            json!({"code": code, "name": t(loc, &key), "enabled": true})
+        })
         .collect();
     Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": items.len()}))))
 }
@@ -1038,6 +1108,189 @@ pub async fn pay_reconcile(
         "channels": channels,
         "statuses": statuses,
         "refunds": refund_total,
+    }))))
+}
+
+/// 支付渠道异步回调：使用 HMAC-SHA256 校验签名（HEDE_ERP_PAY_GATEWAY_SECRET），
+/// 签名原文：`orderNumber|channel|paidAmount|status`，请求头 `X-Gateway-Signature`。
+pub async fn pay_gateway_callback(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let loc = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let secret = std::env::var("HEDE_ERP_PAY_GATEWAY_SECRET").unwrap_or_default();
+    if secret.trim().is_empty() {
+        return Err(util::bad(loc, "pay.callback.not_configured"));
+    }
+    let Some(order_number) = text_of(&body, "order_number") else {
+        return Err(util::bad(loc, "bill.required"));
+    };
+    let channel = text_of(&body, "channel").unwrap_or_else(|| "MOCK".to_string()).to_uppercase();
+    if !valid_channel(&channel) {
+        return Err(util::bad(loc, "bill.lookup_invalid"));
+    }
+    let Some(paid_amount) = text_of(&body, "paid_amount") else {
+        return Err(util::bad(loc, "bill.required"));
+    };
+    let status = text_of(&body, "status").unwrap_or_else(|| "SUCCESS".to_string()).to_uppercase();
+    let gateway_no = text_of(&body, "gateway_no")
+        .unwrap_or_else(|| format!("GW{}", chrono::Utc::now().timestamp_millis()));
+    let sign_payload = format!("{order_number}|{channel}|{paid_amount}|{status}");
+    let expected = crate::minio::hex(&crate::minio::hmac_sha256(secret.as_bytes(), sign_payload.as_bytes()));
+    let provided = headers
+        .get("x-gateway-signature")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+    if provided != expected {
+        return Err(util::bad(loc, "pay.callback.bad_signature"));
+    }
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(order) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT order_id, tenant_id, order_number, order_status, \
+               COALESCE(actual_amount, total_amount)::text AS pay_amount \
+         FROM pay_order WHERE order_number = $1 AND del_flag = '0' LIMIT 1 FOR UPDATE) t",
+        &[util::opt(&order_number)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(loc, "bill.not_found"));
+    };
+    let order_id = order.get("order_id").and_then(util::value_as_i64).unwrap_or(0);
+    let current_status = order.get("order_status").and_then(Value::as_str).unwrap_or("").to_string();
+    if status != "SUCCESS" {
+        tx.commit().await?;
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "orderId": order_id,
+            "orderNumber": order_number,
+            "orderStatus": current_status,
+            "ignored": true,
+        }))));
+    }
+    let callback_amount: f64 = paid_amount.parse().map_err(|_| util::bad(loc, "bill.line_invalid"))?;
+    let order_amount: f64 = order
+        .get("pay_amount")
+        .and_then(Value::as_str)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+    if order_amount > 0.0 && (callback_amount - order_amount).abs() > 0.005 {
+        return Err(util::bad(loc, "bill.line_invalid"));
+    }
+    if current_status == "UNPAID" {
+        util::exec(
+            conn,
+            "UPDATE pay_order SET order_status = 'PAID', pay_type = $2, third_number = $3, pay_time = now(), update_time = now() \
+             WHERE order_id = CAST($1 AS bigint)",
+            &[util::opt(order_id), util::opt(&channel), util::opt(&gateway_no)],
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    let final_status = if current_status == "UNPAID" { "PAID".to_string() } else { current_status.clone() };
+    Ok(Json(ApiEnvelope::ok(json!({
+        "orderId": order_id,
+        "orderNumber": order_number,
+        "channel": channel,
+        "gatewayNo": gateway_no,
+        "orderStatus": final_status,
+        "idempotent": current_status != "UNPAID",
+    }))))
+}
+
+/// IoT 遥测上报 + 规则引擎：按 productKey + 指标匹配启用规则，命中写入告警记录。
+pub async fn iot_telemetry_ingest(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let loc = locale::resolve(&headers, query.lang.as_deref());
+    let product_key = text_of(&body, "product_key").unwrap_or_default();
+    let device_code = text_of(&body, "device_code").unwrap_or_default();
+    let Some(metrics) = body
+        .get("metrics")
+        .or_else(|| body.get("values"))
+        .and_then(Value::as_object)
+    else {
+        return Err(util::bad(loc, "bill.required"));
+    };
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let mut evaluated = 0i64;
+    let mut triggered: Vec<Value> = Vec::new();
+    for (metric, raw_value) in metrics {
+        let value = raw_value
+            .as_f64()
+            .or_else(|| raw_value.as_str().and_then(|text| text.trim().parse::<f64>().ok()));
+        let Some(value) = value else { continue };
+        evaluated += 1;
+        let rules = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT rule_id, rule_name, metric, operator, threshold::text AS threshold, level \
+             FROM ext_iot_alert_rule WHERE tenant_id = $1 AND del_flag = '0' AND status = 'ACTIVE' AND COALESCE(enabled, 1) <> 0 \
+               AND metric = $2 AND (COALESCE(product_key, '') = '' OR product_key = $3) ORDER BY rule_id) t",
+            &[util::opt(&auth.tenant_id), util::opt(metric), util::opt(&product_key)],
+        )
+        .await?;
+        for rule in &rules {
+            let operator = rule.get("operator").and_then(Value::as_str).unwrap_or(">");
+            let threshold = rule.get("threshold").and_then(Value::as_str).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            let hit = match operator {
+                ">" => value > threshold,
+                ">=" => value >= threshold,
+                "<" => value < threshold,
+                "<=" => value <= threshold,
+                "==" => (value - threshold).abs() < 1e-9,
+                "!=" => (value - threshold).abs() >= 1e-9,
+                _ => false,
+            };
+            if !hit {
+                continue;
+            }
+            let record_id = util::next_id(conn, "ext_iot_alert_record", "record_id").await?;
+            let rule_id = rule.get("rule_id").and_then(util::value_as_i64).unwrap_or(0);
+            let rule_name = rule.get("rule_name").and_then(Value::as_str).unwrap_or("").to_string();
+            let level = rule.get("level").and_then(Value::as_str).unwrap_or("WARN").to_string();
+            let message = format!("{device_code} {metric}={value} {operator} {threshold} ({rule_name})");
+            util::exec(
+                conn,
+                "INSERT INTO ext_iot_alert_record (record_id, tenant_id, rule_id, rule_name, metric, metric_value, level, message, create_time) \
+                 VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, CAST($6 AS numeric), $7, $8, now())",
+                &[
+                    util::opt(record_id),
+                    util::opt(&auth.tenant_id),
+                    util::opt(rule_id),
+                    util::opt(&rule_name),
+                    util::opt(metric),
+                    util::opt(format!("{value:.4}")),
+                    util::opt(&level),
+                    util::opt(&message),
+                ],
+            )
+            .await?;
+            triggered.push(json!({
+                "record_id": record_id,
+                "rule_id": rule_id,
+                "rule_name": rule_name,
+                "metric": metric,
+                "metric_value": value,
+                "level": level,
+                "message": message,
+            }));
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "productKey": product_key,
+        "deviceCode": device_code,
+        "evaluatedMetrics": evaluated,
+        "triggeredCount": triggered.len(),
+        "triggered": triggered,
     }))))
 }
 
@@ -1622,7 +1875,7 @@ pub async fn security_posture(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
-    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let loc = locale::resolve(&headers, query.lang.as_deref());
     let env_mode = std::env::var("HEDE_ERP_ENV").unwrap_or_else(|_| "development".to_string());
     let production = env_mode.eq_ignore_ascii_case("production");
     let captcha_debug = std::env::var("HEDE_ERP_CAPTCHA_DEBUG").map(|v| v == "true" || v == "1").unwrap_or(false);
@@ -1633,12 +1886,12 @@ pub async fn security_posture(
     let redis_ok = state.cache.backend_name() == "redis";
     let demo_disabled = std::env::var("HEDE_ERP_DISABLE_DEMO_ACCOUNTS").map(|v| v == "true" || v == "1").unwrap_or(false);
     let checks = json!([
-        {"key": "captchaDebug", "ok": !captcha_debug, "title": "关闭验证码调试模式"},
-        {"key": "jwtSecret", "ok": jwt_custom, "title": "替换默认 JWT 密钥（≥24 字符）"},
-        {"key": "corsOrigins", "ok": cors_set, "title": "配置 HEDE_ERP_CORS_ORIGINS 白名单"},
-        {"key": "webhookPrivate", "ok": !webhook_private, "title": "关闭 Webhook 私网放行"},
-        {"key": "redis", "ok": redis_ok, "title": "启用 Redis 缓存会话"},
-        {"key": "demoAccounts", "ok": demo_disabled || !production, "title": "生产环境禁用演示账号"},
+        {"key": "captchaDebug", "ok": !captcha_debug, "title": t(loc, "security.check.captchaDebug")},
+        {"key": "jwtSecret", "ok": jwt_custom, "title": t(loc, "security.check.jwtSecret")},
+        {"key": "corsOrigins", "ok": cors_set, "title": t(loc, "security.check.corsOrigins")},
+        {"key": "webhookPrivate", "ok": !webhook_private, "title": t(loc, "security.check.webhookPrivate")},
+        {"key": "redis", "ok": redis_ok, "title": t(loc, "security.check.redis")},
+        {"key": "demoAccounts", "ok": demo_disabled || !production, "title": t(loc, "security.check.demoAccounts")},
     ]);
     let arr = checks.as_array().cloned().unwrap_or_default();
     let passed = arr
@@ -1654,9 +1907,9 @@ pub async fn security_posture(
         "total": arr.len(),
         "checks": checks,
         "deployNotes": [
-            "生产部署请设置 HEDE_ERP_ENV=production 并关闭 HEDE_ERP_CAPTCHA_DEBUG",
-            "设置 HEDE_ERP_JWT_SECRET 为自定义强密钥、设置 HEDE_ERP_CORS_ORIGINS 白名单",
-            "仅可信内网开启 HEDE_ERP_WEBHOOK_ALLOW_PRIVATE，生产启用 Redis 与 HEDE_ERP_DISABLE_DEMO_ACCOUNTS"
+            t(loc, "security.note.env"),
+            t(loc, "security.note.secret"),
+            t(loc, "security.note.network")
         ],
     }))))
 }

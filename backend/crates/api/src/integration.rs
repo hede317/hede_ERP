@@ -1,15 +1,19 @@
+use std::collections::HashMap;
+
 use axum::extract::{Query, Request, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use hede_ERP_common::i18n::{t, Locale};
 use hede_ERP_common::{ApiEnvelope, AppError};
 use hede_ERP_infra::repositories::integration as repo;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
+use crate::locale;
 use crate::routes::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -105,16 +109,17 @@ fn webhook_url_allowed(url: &str) -> bool {
 
 async fn create_webhook(
     State(state): State<AppState>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     Json(payload): Json<repo::WebhookCreate>,
 ) -> Result<(StatusCode, Json<ApiEnvelope<repo::WebhookSubscription>>), ApiError> {
+    let loc = locale::resolve(&headers, params.get("lang").map(String::as_str));
     if !webhook_url_allowed(&payload.target_url) {
-        let locale = crate::locale::resolve(&headers, None);
         return Err(ApiError::from(AppError::BadRequest(
-            hede_ERP_common::i18n::t(locale, "integration.url_blocked").to_string(),
+            t(loc, "integration.url_blocked").to_string(),
         )));
     }
-    let item = repo::create_webhook(&state.pool, payload).await?;
+    let item = repo::create_webhook(&state.pool, payload, loc).await?;
     Ok((StatusCode::CREATED, Json(ApiEnvelope::ok(item))))
 }
 
@@ -140,9 +145,12 @@ async fn list_deliveries(
 
 async fn ingest_telemetry(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     Json(payload): Json<repo::IotIngest>,
 ) -> Result<(StatusCode, Json<ApiEnvelope<repo::IotTelemetry>>), ApiError> {
-    let item = repo::insert_telemetry(&state.pool, payload, "HTTP").await?;
+    let loc = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let item = repo::insert_telemetry(&state.pool, payload, "HTTP", loc).await?;
     let _ = repo::enqueue_event(
         &state.pool,
         "iot.telemetry.received",
@@ -191,9 +199,12 @@ async fn iot_bridge() -> Json<ApiEnvelope<Value>> {
 
 async fn create_knowledge(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     Json(payload): Json<repo::KnowledgeCreate>,
 ) -> Result<(StatusCode, Json<ApiEnvelope<repo::KnowledgeDocument>>), ApiError> {
-    let item = repo::create_knowledge(&state.pool, payload).await?;
+    let loc = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let item = repo::create_knowledge(&state.pool, payload, loc).await?;
     Ok((StatusCode::CREATED, Json(ApiEnvelope::ok(item))))
 }
 
@@ -233,13 +244,69 @@ struct ChatRequest {
     system_prompt: Option<String>,
 }
 
+pub(crate) enum LlmError {
+    NotConfigured,
+    Call(String),
+    Http(u16, String),
+    Parse(String),
+}
+
+pub(crate) fn llm_configured() -> bool {
+    let base = std::env::var("LLM_BASE_URL").unwrap_or_default();
+    let key = std::env::var("LLM_API_KEY").unwrap_or_default();
+    !base.trim().is_empty() && !key.trim().is_empty()
+}
+
+/// 供 AI Agent 等模块复用的 OpenAI 兼容对话调用。
+pub(crate) async fn llm_complete(system_prompt: &str, user_message: &str) -> Result<(String, String), LlmError> {
+    let base = std::env::var("LLM_BASE_URL").unwrap_or_default();
+    let key = std::env::var("LLM_API_KEY").unwrap_or_default();
+    let model = std::env::var("LLM_MODEL").unwrap_or_else(|_| "deepseek-chat".to_string());
+    if base.trim().is_empty() || key.trim().is_empty() {
+        return Err(LlmError::NotConfigured);
+    }
+    let url = format!("{}/chat/completions", base.trim().trim_end_matches('/'));
+    let client = reqwest::Client::new();
+    let response = client
+        .post(&url)
+        .bearer_auth(key.trim())
+        .json(&json!({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_message},
+            ],
+            "stream": false,
+        }))
+        .send()
+        .await
+        .map_err(|err| LlmError::Call(err.to_string()))?;
+    if !response.status().is_success() {
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap_or_default();
+        return Err(LlmError::Http(status, text));
+    }
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|err| LlmError::Parse(err.to_string()))?;
+    let answer = body["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    Ok((answer, model))
+}
+
 async fn chat(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     Json(payload): Json<ChatRequest>,
 ) -> ApiResult<Value> {
+    let loc = locale::resolve(&headers, params.get("lang").map(String::as_str));
     let message = payload.message.trim().to_string();
     if message.is_empty() {
-        return Err(AppError::BadRequest("message 不能为空".into()).into());
+        return Err(AppError::BadRequest(t(loc, "integration.msg_required").to_string()).into());
     }
 
     let mut docs = repo::search_knowledge(&state.pool, &message, 3)
@@ -254,14 +321,9 @@ async fn chat(
             .collect();
     }
 
-    let base = std::env::var("LLM_BASE_URL").unwrap_or_default();
-    let key = std::env::var("LLM_API_KEY").unwrap_or_default();
     let model = std::env::var("LLM_MODEL").unwrap_or_else(|_| "deepseek-chat".to_string());
-    if base.trim().is_empty() || key.trim().is_empty() {
-        return Err(AppError::Unavailable(
-            "LLM 未配置：请设置 LLM_BASE_URL、LLM_API_KEY、LLM_MODEL".into(),
-        )
-        .into());
+    if !llm_configured() {
+        return Err(AppError::Unavailable(t(loc, "integration.llm_not_configured").to_string()).into());
     }
 
     let context = docs
@@ -274,47 +336,31 @@ async fn chat(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or("你是 hede_ERP 助手。优先依据以下企业知识库回答；资料不足时直接说明。");
+        .unwrap_or_else(|| t(loc, "integration.default_prompt"));
     let system = format!(
         "{base_prompt}\n{}",
         if context.is_empty() {
-            "（暂无知识库内容）".to_string()
+            t(loc, "integration.no_knowledge").to_string()
         } else {
             context
         }
     );
 
-    let url = format!("{}/chat/completions", base.trim().trim_end_matches('/'));
-    let client = reqwest::Client::new();
-    let response = client
-        .post(&url)
-        .bearer_auth(key.trim())
-        .json(&json!({
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": message},
-            ],
-            "stream": false,
-        }))
-        .send()
-        .await
-        .map_err(|err| AppError::Unavailable(format!("LLM 调用失败: {err}")))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        return Err(AppError::Unavailable(format!("LLM 返回 {status}: {text}")).into());
-    }
-
-    let body: Value = response
-        .json()
-        .await
-        .map_err(|err| AppError::Unavailable(format!("LLM 响应解析失败: {err}")))?;
-    let answer = body["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
+    let (answer, used_model) = match llm_complete(&system, &message).await {
+        Ok(result) => result,
+        Err(LlmError::NotConfigured) => {
+            return Err(AppError::Unavailable(t(loc, "integration.llm_not_configured").to_string()).into());
+        }
+        Err(LlmError::Call(detail)) => {
+            return Err(AppError::Unavailable(format!("{}: {detail}", t(loc, "integration.llm_call_failed"))).into());
+        }
+        Err(LlmError::Http(status, text)) => {
+            return Err(AppError::Unavailable(format!("{} {status}: {text}", t(loc, "integration.llm_http_error"))).into());
+        }
+        Err(LlmError::Parse(detail)) => {
+            return Err(AppError::Unavailable(format!("{}: {detail}", t(loc, "integration.llm_parse_failed"))).into());
+        }
+    };
     let references: Vec<Value> = docs
         .iter()
         .map(|doc| json!({"id": doc.id, "title": doc.title}))
@@ -322,7 +368,7 @@ async fn chat(
 
     Ok(Json(ApiEnvelope::ok(json!({
         "answer": answer,
-        "model": model,
+        "model": if used_model.is_empty() { model } else { used_model },
         "references": references,
     }))))
 }
@@ -334,13 +380,22 @@ async fn list_mcp_tools(State(state): State<AppState>) -> ApiResult<Vec<repo::Mc
 
 async fn create_mcp_tool(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     Json(payload): Json<repo::McpToolCreate>,
 ) -> Result<(StatusCode, Json<ApiEnvelope<repo::McpTool>>), ApiError> {
-    let item = repo::create_mcp_tool(&state.pool, payload).await?;
+    let loc: Locale = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let item = repo::create_mcp_tool(&state.pool, payload, loc).await?;
     Ok((StatusCode::CREATED, Json(ApiEnvelope::ok(item))))
 }
 
-async fn mcp_rpc(State(state): State<AppState>, Json(body): Json<Value>) -> Json<Value> {
+async fn mcp_rpc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(qparams): Query<HashMap<String, String>>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let loc = locale::resolve(&headers, qparams.get("lang").map(String::as_str));
     let id = body.get("id").cloned().unwrap_or(Value::Null);
     let method = body.get("method").and_then(Value::as_str).unwrap_or("");
     let params = body.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -377,9 +432,9 @@ async fn mcp_rpc(State(state): State<AppState>, Json(body): Json<Value>) -> Json
                     Some(endpoint) => {
                         call_mcp_tool(&endpoint, &arguments).await.map_err(|err| (-32603, err))
                     }
-                    None => Err((-32602, "该工具未配置 endpoint".into())),
+                    None => Err((-32602, t(loc, "integration.tool_endpoint_missing").to_string())),
                 },
-                Ok(None) => Err((-32602, format!("工具不存在: {name}"))),
+                Ok(None) => Err((-32602, format!("{}: {name}", t(loc, "integration.tool_not_found")))),
                 Err(err) => Err((-32603, err.to_string())),
             }
         }

@@ -131,7 +131,7 @@ async fn order_list(
 }
 
 async fn order_get(State(state): State<AppState>, Path(so_id): Path<i64>) -> Json<Value> {
-    match sales_order::detail(&state.pool, so_id).await {
+    match sales_order::detail(&state.pool, so_id, Locale::Zh).await {
         Ok(detail) => ok(detail),
         Err(err) => fail(err),
     }
@@ -141,7 +141,7 @@ async fn order_add(
     State(state): State<AppState>,
     Json(payload): Json<SalesOrderCreate>,
 ) -> Json<Value> {
-    match sales_order::create_order(&state.pool, payload).await {
+    match sales_order::create_order(&state.pool, payload, Locale::Zh).await {
         Ok(detail) => ok(detail),
         Err(err) => fail(err),
     }
@@ -151,14 +151,14 @@ async fn order_edit(
     State(state): State<AppState>,
     Json(payload): Json<SalesOrderUpdate>,
 ) -> Json<Value> {
-    match sales_order::update_order(&state.pool, payload).await {
+    match sales_order::update_order(&state.pool, payload, Locale::Zh).await {
         Ok(detail) => ok(detail),
         Err(err) => fail(err),
     }
 }
 
 async fn order_confirm(State(state): State<AppState>, Path(so_id): Path<i64>) -> Json<Value> {
-    match sales_order::confirm_order(&state.pool, so_id).await {
+    match sales_order::confirm_order(&state.pool, so_id, Locale::Zh).await {
         Ok(detail) => ok(detail),
         Err(err) => fail(err),
     }
@@ -169,7 +169,7 @@ async fn order_cancel(
     Path(so_id): Path<i64>,
     Query(query): Query<ActionQuery>,
 ) -> Json<Value> {
-    match sales_order::cancel_order(&state.pool, so_id, query.reason).await {
+    match sales_order::cancel_order(&state.pool, so_id, query.reason, Locale::Zh).await {
         Ok(detail) => ok(detail),
         Err(err) => fail(err),
     }
@@ -180,7 +180,7 @@ async fn order_close(
     Path(so_id): Path<i64>,
     Query(query): Query<ActionQuery>,
 ) -> Json<Value> {
-    match sales_order::close_order(&state.pool, so_id, query.reason).await {
+    match sales_order::close_order(&state.pool, so_id, query.reason, Locale::Zh).await {
         Ok(detail) => ok(detail),
         Err(err) => fail(err),
     }
@@ -190,7 +190,7 @@ async fn order_list_lines(
     State(state): State<AppState>,
     Path(so_no): Path<String>,
 ) -> Json<Value> {
-    match sales_order::list_lines_by_so_no(&state.pool, &so_no).await {
+    match sales_order::list_lines_by_so_no(&state.pool, &so_no, Locale::Zh).await {
         Ok(lines) => ok(lines),
         Err(err) => fail(err),
     }
@@ -202,7 +202,7 @@ async fn order_get_line(
 ) -> Json<Value> {
     match sales_order::get_line(&state.pool, line_id).await {
         Ok(Some(line)) => ok(line),
-        Ok(None) => fail(AppError::NotFound(format!("销售订单行 {line_id} 不存在"))),
+        Ok(None) => fail(AppError::NotFound(t(Locale::Zh, "so.not_found").to_string())),
         Err(err) => fail(AppError::from(err)),
     }
 }

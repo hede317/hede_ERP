@@ -241,7 +241,7 @@ def main():
         page.locator(".page tbody tr").first.locator('[data-action="issue"]').click()
         confirm_ok(page)
         wait_toast(page, "操作成功")
-        page.wait_for_selector('.page tbody tr:has-text("已出库")', timeout=8000)
+        page.wait_for_selector('.page tbody tr:first-child:has-text("已出库")', timeout=8000)
         check("serial issued -> 已出库 tag & issue button gone", page.locator('.page tbody tr').first.locator('[data-action="issue"]').count() == 0, page.locator(".page tbody tr").first.inner_text()[:160])
         page.screenshot(path=str(SHOTS / "zh_serial.png"))
 

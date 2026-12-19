@@ -16,6 +16,17 @@ pub enum AmountError {
     Overflow,
 }
 
+impl AmountError {
+    pub fn key(&self) -> &'static str {
+        match self {
+            AmountError::PercentageOutOfRange => "amount.percent_range",
+            AmountError::NegativeQuantityOrPrice => "amount.negative",
+            AmountError::PartitionOutOfRange => "amount.partition",
+            AmountError::Overflow => "amount.overflow",
+        }
+    }
+}
+
 /// 成交行的计价依据。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

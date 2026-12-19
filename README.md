@@ -3,7 +3,7 @@
 `hede_ERP` 是对 Gitee 开源项目 [NexusERP/nexus-erp](https://gitee.com/NexusERP/nexus-erp) 的 **Rust + PostgreSQL 复刻工程（国际版 POC）**，仓库地址：<https://github.com/hede317/hede_ERP>。
 
 > **状态声明：这是国际版 POC，不是全量等价复刻，也不是可直接投产的完整 ERP。**
-> 目前已完成：六语言国际化底座（zh-CN / en-US / pt-BR / fr-FR / ur-PK（RTL）/ bn-BD）、财务总账闭环、**采购完整版（采购申请→审批→转订单、采购合同、采购发票、采购退货、供应商评价）**、采购订单（含收货入库）、**仓储完整版（库存台账/库存流水/销售出库、其他入库、其他出库、库存调拨、库存盘点、库存预警、批次管理，统一走库存流水过账）**、**销售完整版（销售报价单、销售合同、价格表、信用额度、销售退货、销售发票核销）**、**生产完整版（生产计划、物料需求 MRP、生产报工、生产领料、生产退料、委外加工、BOM 管理）**、**系统管理补充（部门、岗位、通知公告、文件存储 OSS、租户管理）**、**财务深化（汇率管理、固定资产、期间关账、应收应付账龄分析、现金流量表）**、**排程计划 / MES 派工（Wave 2 轻量）**、**集成开放平台（Webhook/IoT 遥测/AI 知识库与对话/MCP，既有对接层）**、**部署脚本与性能索引（Wave 4 收尾）**、**配置驱动的通用单据引擎**（抬头+明细+金额税额计算+状态机+库存过账）、生产工单（含 BOM 明细）、RBAC 系统管理（用户/角色/菜单/**字典管理/参数管理**）、**全局 JWT 鉴权与模块级 + 按钮级 RBAC（后端强制校验写操作的按钮权限点）**、**登录失败临时锁定**、**多语言特色**（用户语言偏好持久化、翻译工作台：六语言覆盖率/缺失检测/在线编辑/删除）、操作日志与登录日志审计、元数据驱动的全库通用数据访问（646 张表）、原版 25 张业务表的真实数据迁移、六语言静态前端（登录页 + 工作台 + 财务 + 采购 + 仓储 + 生产 + 系统管理 + 翻译工作台 + 日志审计 + 数据表浏览器，含 RTL）。
+> 目前已完成：六语言国际化底座（zh-CN / en-US / pt-BR / fr-FR / ur-PK（RTL）/ bn-BD）、财务总账闭环、**采购完整版（采购申请→审批→转订单、采购合同、采购发票、采购退货、供应商评价）**、采购订单（含收货入库）、**仓储完整版（库存台账/库存流水/销售出库、其他入库、其他出库、库存调拨、库存盘点、库存预警、批次管理，统一走库存流水过账）**、**销售完整版（销售报价单、销售合同、价格表、信用额度、销售退货、销售发票核销）**、**生产完整版（生产计划、物料需求 MRP、生产报工、生产领料、生产退料、委外加工、BOM 管理）**、**系统管理补充（部门、岗位、通知公告、文件存储 OSS、租户管理）**、**财务深化（汇率管理、固定资产、期间关账、应收应付账龄分析、现金流量表）**、**排程计划 / MES 派工（Wave 2 轻量）**、**集成开放平台（Webhook/IoT 遥测/AI 知识库与对话/MCP，既有对接层）**、**部署脚本与性能索引（Wave 4 收尾）**、**Day 6 安全收口（唯一冲突本地化、Webhook SSRF 防护、CORS 白名单）+ 单据联动（销售/采购退货库存回写、发票核定自动凭证、报工/领料回写工单触发器）+ 报表中心（SQL 数据集报表运行与 CSV 导出）**、**配置驱动的通用单据引擎**（抬头+明细+金额税额计算+状态机+库存过账）、生产工单（含 BOM 明细）、RBAC 系统管理（用户/角色/菜单/**字典管理/参数管理**）、**全局 JWT 鉴权与模块级 + 按钮级 RBAC（后端强制校验写操作的按钮权限点）**、**登录失败临时锁定**、**多语言特色**（用户语言偏好持久化、翻译工作台：六语言覆盖率/缺失检测/在线编辑/删除）、操作日志与登录日志审计、元数据驱动的全库通用数据访问（646 张表）、原版 25 张业务表的真实数据迁移、六语言静态前端（登录页 + 工作台 + 财务 + 采购 + 仓储 + 生产 + 系统管理 + 翻译工作台 + 日志审计 + 数据表浏览器，含 RTL）。
 > 尚未完成：排程 / MES / IoT 平台 / AI 平台 / 工作流 / 报表设计器 / IM / 支付 / 成本 / 固定资产 / 关账等模块的业务逻辑与页面；租户数据隔离、字段级/数据级权限、部门/岗位/公告/OSS 专用页面、验证码 Redis 化、CORS/SSRF 收紧尚未实现。完整差距核对见 [docs/GAP-ANALYSIS.md](docs/GAP-ANALYSIS.md)；逐模块复刻计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 命名规范（统一标识 `hede_ERP`）
@@ -48,7 +48,7 @@ hede_ERP/
 │   │   ├── src/generic.rs            # 元数据 + 通用 CRUD + i18n 词条接口
 │   │   └── src/locale.rs             # 请求语言解析（?lang > X-Locale > Accept-Language > zh）
 │   ├── apps/server                   # hede_ERP_server：服务入口、Webhook worker、MQTT worker
-│   ├── migrations/                   # 001~015：骨架、全库 636 表 DDL、对接表、种子；007 业务菜单/RBAC、008 按钮权限+翻译工作台/日志+语言偏好列、009 字典/参数菜单与种子、010 采购申请、011 采购合同/发票/退货/评价 + 仓储其他出入库/调拨/盘点/预警/批次、012 销售完整版、013 生产完整版 + 部门/岗位/公告/OSS/租户、014 财务深化、015 排程/MES 菜单词条 + 9 个高频查询索引
+│   ├── migrations/                   # 001~016：骨架、全库 636 表 DDL、对接表、种子；007 业务菜单/RBAC、008 按钮权限+翻译工作台/日志+语言偏好列、009 字典/参数菜单与种子、010 采购申请、011 采购合同/发票/退货/评价 + 仓储其他出入库/调拨/盘点/预警/批次、012 销售完整版、013 生产完整版 + 部门/岗位/公告/OSS/租户、014 财务深化、015 排程/MES + 9 个性能索引、016 报表中心 + 报工/领料回写工单触发器
 │   └── tools/
 │       ├── mysql_to_pg.py            # 原版 MySQL DDL -> PostgreSQL DDL 转换
 │       ├── migrate_mysql_data.py     # 原版 MySQL 真实业务数据 -> hede_ERP PostgreSQL（25 张表，幂等）
@@ -61,7 +61,8 @@ hede_ERP/
 │       ├── phase7_test.py            # 后端销售完整版测试（71 项）
 │       ├── phase8_test.py            # 后端生产完整版 + 部门/岗位/公告/OSS/租户测试（61 项）
 │       ├── phase9_test.py            # 后端财务深化测试：汇率/固定资产/期间关账/账龄/现金流量表（39 项）
-│       └── phase10_test.py           # 后端排程计划 / MES 派工测试（31 项）
+│       ├── phase10_test.py           # 后端排程计划 / MES 派工测试（31 项）
+│       └── phase11_test.py           # Day 6 安全收口 / 单据联动 / 报表中心测试（44 项）
 ├── poc/
 │   ├── login-app/                    # 六语言静态前端（登录页 + 工作台 + 财务 + 数据表浏览器）
 │   │   ├── index.html / app.js / styles.css
@@ -82,6 +83,7 @@ hede_ERP/
 │   ├── e2e_phase8.py                 # 前端端到端验收脚本（生产完整版 7 个页面 + 部门/岗位/公告/OSS/租户，22 项）
 │   ├── e2e_phase9.py                 # 前端端到端验收脚本（汇率/固定资产/期间关账/账龄/现金流量表，12 项）
 │   ├── e2e_phase10.py                # 前端端到端验收脚本（排程计划 / MES 派工流转与英文，7 项）
+│   ├── e2e_phase11.py                # 前端端到端验收脚本（报表中心：新建/运行/导出 CSV/删除，6 项）
 │   ├── intl-shots/                   # 六语言 / RTL / 移动端验收截图
 │   ├── original-capture/             # 原版登录页取证（原版截图与设计令牌，历史证据）
 │   ├── rebuilt-screenshot-*.png / e2e-*.png  # 首版登录页与工作台截图
@@ -297,15 +299,25 @@ hede_ERP/
 
 **迁移与词条**：迁移 `015_schedule_mes_seed.sql` 新增 2 个页面（750 排程计划、751 MES 派工，在生产管理 600 下）与 12 个按钮（760~771），授予管理员与仓管员；六语言词条 204 条（菜单 14、表 2、列 14、状态 8 键 × 6；`sys_i18n_entry` 合计 4,662 条 / 777 键零缺失）；前端新增 `DICT11` 23 键（合计 913 键 × 6 语言）。
 
+### 4.13 Day 6：安全收口 + 单据联动 + 报表中心
+
+| 块 | 内容 |
+| --- | --- |
+| ① 安全收口 | **唯一冲突本地化**：通用单据引擎 create/update 捕获数据库唯一约束冲突并返回 `bill.duplicate`（400，六语言），不再返回 500；**Webhook SSRF 防护**：`POST /api/v1/integration/webhooks` 只允许 http/https 公网地址，默认拒绝回环/私网/链路本地/非 http 协议（`integration.url_blocked` 六语言），可信内网可设 `HEDE_ERP_WEBHOOK_ALLOW_PRIVATE=true`；**CORS 白名单**：默认宽松（本地开发），设置 `HEDE_ERP_CORS_ORIGINS`（逗号分隔来源）后仅允许列出来源（methods/headers 限定）；其余安全项（验证码 Redis 化、关闭调试开关、替换演示账号/密钥）仍为部署侧注意事项 |
+| ② 单据联动 | **销售退货确认** → 指定仓库库存增加并写 `SALES_RETURN` 流水（`Effect::InQty`，数量列 `return_quantity`）；**采购退货确认** → 跨仓 FIFO 扣减库存并写 `PURCHASE_RETURN` 流水（`Effect::OutQty`，仓库为 0 时遍历全部仓库并按库存行回填仓库信息）；**发票核定/核销自动凭证**：采购发票 `verify` 自动生成并过账「借 1403 原材料 + 借 2221.02 进项税额 / 贷 2202 应付账款」凭证、销售发票 `verify` 生成「借 1122 应收账款 / 贷 6001 主营业务收入 + 贷 2221.01 销项税额」凭证，同时回写 `verified_amount = total_amount` 并重算科目余额（期间不存在/已关账时跳过凭证不阻断核定）；**报工审核 → 工单**：触发器回写 `prd_work_order.completed_qty/scrap_qty`；**领料确认 → 工单**：触发器回写 `issued_qty`（工单列表/详情新增 `issued_qty` 字段） |
+| ③ 报表中心 | `rpt_definition`（迁移 016 补 `del_flag` 软删列）+ `/api/v1/erp/rpt/definitions` 增删改查（`rpt:def:add/edit/delete`，读按 `rpt:` 前缀，授予管理员与财务专员）；`GET /{id}/run` 运行 SQL 数据集（仅允许单条 SELECT/WITH，拒绝写操作关键字与多语句 `rpt.invalid_sql`，最多 500 行，列按字母序）；`?format=csv` 返回 CSV 文本供前端 Blob 下载；页面「系统工具 → 报表中心」支持新建/编辑/运行/导出 CSV/删除 |
+
+**迁移与词条**：迁移 `016_report_center_triggers_seed.sql` 新增菜单 415 报表中心（系统工具下）+ 按钮 772~774，以及 2 个触发器（`hederp_work_report_audit`、`hederp_prd_issue_confirm`）；六语言词条 52 条（菜单 4、表 1、列 4、状态 0；`sys_i18n_entry` 合计 4,716 条 / 786 键零缺失）；`i18n.rs` 新增 `bill.duplicate`、`integration.url_blocked`、`rpt.invalid_sql`（合计 124 个静态词条）；前端新增 `DICT12` 12 键（合计 925 键 × 6 语言）。
+
 ### 5. 六语言前端（`poc/login-app/`，零依赖静态页面）
 
 - **登录页**：品牌 `hede_ERP`，右上方语言下拉（六语言 native 名称）；租户/用户名/密码/图形验证码/记住我/密码显隐；全部静态文案与校验提示走 `window.hede_ERP.i18n`，请求带 `?lang=` 与 `X-Locale`；`ur` 时 `document.documentElement.dir="rtl"`。
-- **工作台外壳**：`workspace.js` 负责登录态、`GET /getRouters` 动态分组菜单（7 组 / 64 个页面，按角色裁剪）、hash 路由、语言切换（切换后重新拉取本地化菜单与状态字典并重渲染当前页）、通用弹窗 / 确认框 / Toast、`window.hede_ERP.registerPage` 页面注册机制、图标库（dashboard/material/order/user/warehouse/finance/system/cart/factory/stock/flow/invoice/users/shield/menu 等）。
+- **工作台外壳**：`workspace.js` 负责登录态、`GET /getRouters` 动态分组菜单（7 组 / 65 个页面，按角色裁剪）、hash 路由、语言切换（切换后重新拉取本地化菜单与状态字典并重渲染当前页）、通用弹窗 / 确认框 / Toast、`window.hede_ERP.registerPage` 页面注册机制、图标库（dashboard/material/order/user/warehouse/finance/system/cart/factory/stock/flow/invoice/users/shield/menu 等）。
 - **页面**：
   - 仪表盘（物料、销售订单、记账凭证、收付款单统计与快捷入口）、物料管理、销售订单、系统管理（系统信息）；
   - 财务中心：会计科目（增改删）、记账凭证（新增/编辑草稿、分录编辑、自动合计与借贷平衡提示、详情、过账、反过账、删除）、收付款单（新建时按方向选择客户/供应商并自动生成凭证、方向筛选）、试算平衡、资产负债表、利润表（期间切换）；
   - 采购管理：**采购申请**、采购订单（分页/筛选、新增/编辑明细行并自动计算金额、确认、收货入库弹窗、关闭、取消、删除、详情）、**采购合同**（草稿→生效→完成/终止/取消）、**采购发票**（含税计算、核定/取消）、**采购退货**（确认/完成/取消）、**供应商评价**（评分与等级维护）；
-  - 销售管理/仓储：销售出库（新增/编辑、确认出库并扣减库存、完成、取消、删除、详情）、库存台账、库存流水、销售发票（通用浏览页）、**其他入库**（确认过账入库）、**其他出库**（确认扣减库存）、**库存调拨**（执行过账源仓→目标仓）、**库存盘点**（载入库存/保存实盘/过账调整）、**库存预警**（当前库存、处理）、**批次管理**、**销售报价单**（发送/接受/拒绝/取消）、**销售合同**（生效/完成/终止/取消）、**价格表**（激活/取消）、**信用额度**（冻结→使用/释放）、**销售退货**（确认/完成/取消）、**销售发票核销**（核销/取消）、**生产计划/物料需求/生产报工/生产领料/生产退料/委外加工/BOM 管理**、**部门管理/岗位管理/通知公告/文件存储/租户管理**、**汇率管理/固定资产/期间关账/账龄分析/现金流量表**、**排程计划**、**MES 派工**；
+  - 销售管理/仓储：销售出库（新增/编辑、确认出库并扣减库存、完成、取消、删除、详情）、库存台账、库存流水、销售发票（通用浏览页）、**其他入库**（确认过账入库）、**其他出库**（确认扣减库存）、**库存调拨**（执行过账源仓→目标仓）、**库存盘点**（载入库存/保存实盘/过账调整）、**库存预警**（当前库存、处理）、**批次管理**、**销售报价单**（发送/接受/拒绝/取消）、**销售合同**（生效/完成/终止/取消）、**价格表**（激活/取消）、**信用额度**（冻结→使用/释放）、**销售退货**（确认/完成/取消）、**销售发票核销**（核销/取消）、**生产计划/物料需求/生产报工/生产领料/生产退料/委外加工/BOM 管理**、**部门管理/岗位管理/通知公告/文件存储/租户管理**、**汇率管理/固定资产/期间关账/账龄分析/现金流量表**、**排程计划**、**MES 派工**、**报表中心**（SQL 数据集报表运行 + CSV 导出）；
   - 生产管理：生产工单（新增/编辑、下达、开工、完工弹窗、关闭、取消、删除、详情含 BOM 明细）、物料清单（通用浏览页）；
   - 系统工具：用户管理（角色勾选、重置密码）、角色管理（菜单权限树勾选）、菜单管理（树形列表、增改删）、系统信息、**翻译工作台**、**日志审计**、**字典管理**（类型 + 数据分栏）、**参数管理**；
   - 数据表浏览器：646 张表搜索与模块筛选 → 单表分页/搜索/新增/编辑/删除（按元数据生成表单，软删表对应软删除）；基础数据中的通用菜单页（客户、供应商、仓库）复用同一页面。
@@ -313,10 +325,10 @@ hede_ERP/
 - **大整数主键**：财务与通用表的主键为 19 位雪花 ID（超过 JS 安全整数），`workspace.js` 的 `api()` 在 `JSON.parse` 前把字符串外的长整数转为字符串，避免编辑/过账/删除时 ID 被舍入；凭证分录与收付款单以字符串回传 ID。
 - **构建**：`node build.mjs` 把 9 个文件复制到 `dist/`。
 
-- **词典规模**：`i18n.js` 共 913 个界面键 × 6 语言（`DICT` 255 + `DICT2` 167 + `DICT3` 1 + `DICT4` 33 + `DICT5` 46 + `DICT6` 42 + `DICT7` 122 + `DICT8` 56 + `DICT9` 111 + `DICT10` 57 + `DICT11` 23），覆盖登录、财务、采购（申请/订单/合同/发票/退货/评价）、仓储（出入库/调拨/盘点/预警/批次）、销售（报价/合同/价格表/信用额度/退货/发票核销）、生产、系统管理、翻译工作台、日志审计、字典/参数管理与公共组件。
+- **词典规模**：`i18n.js` 共 925 个界面键 × 6 语言（`DICT` 255 + `DICT2` 167 + `DICT3` 1 + `DICT4` 33 + `DICT5` 46 + `DICT6` 42 + `DICT7` 122 + `DICT8` 56 + `DICT9` 111 + `DICT10` 57 + `DICT11` 23 + `DICT12` 12），覆盖登录、财务、采购（申请/订单/合同/发票/退货/评价）、仓储（出入库/调拨/盘点/预警/批次）、销售（报价/合同/价格表/信用额度/退货/发票核销）、生产、系统管理、翻译工作台、日志审计、字典/参数管理与公共组件。
 - **按钮级权限**：操作按钮按 `hede_ERP.can(perm)` 显隐（如只读角色在采购订单页只看到「详情」，看不到新增/确认/编辑/删除）。
 
-验收截图见 `poc/intl-shots/`（zh / en / fr / ur RTL / 移动端，含 Phase 2/3 的采购、出库、工单、用户/角色/菜单、翻译工作台、日志审计与 RBAC 截图）；自动化验收脚本见 `poc/e2e_intl.py`（87 项）、`poc/e2e_phase2.py`（42 项）、`poc/e2e_phase3.py`（27 项）、`poc/e2e_phase4.py`（18 项）、`poc/e2e_phase5.py`（12 项）、`poc/e2e_phase6.py`（20 项）、`poc/e2e_phase7.py`（18 项）、`poc/e2e_phase8.py`（22 项）、`poc/e2e_phase9.py`（12 项）与 `poc/e2e_phase10.py`（7 项）。
+验收截图见 `poc/intl-shots/`（zh / en / fr / ur RTL / 移动端，含 Phase 2/3 的采购、出库、工单、用户/角色/菜单、翻译工作台、日志审计与 RBAC 截图）；自动化验收脚本见 `poc/e2e_intl.py`（87 项）、`poc/e2e_phase2.py`（42 项）、`poc/e2e_phase3.py`（27 项）、`poc/e2e_phase4.py`（18 项）、`poc/e2e_phase5.py`（12 项）、`poc/e2e_phase6.py`（20 项）、`poc/e2e_phase7.py`（18 项）、`poc/e2e_phase8.py`（22 项）、`poc/e2e_phase9.py`（12 项）、`poc/e2e_phase10.py`（7 项）与 `poc/e2e_phase11.py`（6 项）。
 
 ## 运行方式
 
@@ -335,7 +347,7 @@ CREATE DATABASE "hede_ERP" OWNER "hede_ERP" ENCODING 'UTF8' TEMPLATE template0;
 cd backend
 cp .env.example .env        # 默认 DATABASE_URL=postgres://hede_ERP:hede_ERP_dev@127.0.0.1:5432/hede_ERP，BIND_ADDR=127.0.0.1:8082
 cargo run -p hede_ERP_server
-# 迁移 001~015 在启动时自动执行
+# 迁移 001~016 在启动时自动执行
 curl http://127.0.0.1:8082/health
 # {"locales":["zh-CN","en-US","pt-BR","fr-FR","ur-PK","bn-BD"],"service":"hede_ERP","status":"ok"}
 ```
@@ -348,6 +360,8 @@ python3 tools/migrate_mysql_data.py
 ```
 
 仅自动化测试时可在后端设置 `HEDE_ERP_CAPTCHA_DEBUG=true` 让 `/auth/code` 返回 `debugCode`，生产必须关闭。
+
+安全相关环境变量：`HEDE_ERP_CORS_ORIGINS`（逗号分隔允许的前端来源；未设置时开发态宽松）、`HEDE_ERP_WEBHOOK_ALLOW_PRIVATE=true`（允许 Webhook 访问内网地址；默认拒绝回环/私网/非 http 协议）、`HEDE_ERP_JWT_SECRET`（生产必须替换）。
 
 ### 3. 前端
 
@@ -430,6 +444,12 @@ python3 backend/tools/phase10_test.py
 # Day 5 排程计划 / MES 派工前端端到端（7 项）
 python3 poc/e2e_phase10.py poc/intl-shots
 
+# Day 6 安全收口 / 单据联动 / 报表中心后端测试（44 项）
+python3 backend/tools/phase11_test.py
+
+# Day 6 报表中心前端端到端（6 项）
+python3 poc/e2e_phase11.py poc/intl-shots
+
 # Rust 单元测试（销售金额 HALF_UP 计算 2 项）
 cd backend && cargo test
 ```
@@ -451,6 +471,7 @@ cd backend && cargo test
 | 系统补充 | `/api/v1/system/depts`、`/tenants`（引擎 CRUD）；`/posts`、`/notices`、`/oss-files`（admin） |
 | 财务深化 | `/api/v1/erp/fin/currency-rates`、`/fin/assets`（`/{id}`、`/actions/dispose`）；`/fin/period-closes`、`/fin/periods/{id}/actions/close|open`、`/fin/aging`、`/fin/cash-flow` |
 | 排程 / MES | `/api/v1/erp/prd/schedule-plans`（`/{id}`、`/{id}/actions/{action}`）；`/api/v1/erp/mes/dispatches`（`/{id}`、`/{id}/actions/{action}`） |
+| 报表中心 | `/api/v1/erp/rpt/definitions`（`/{id}`、`/{id}/run?format=csv`，仅 SELECT/WITH，最多 500 行） |
 | 仓储 | `/api/v1/erp/wm/stock`、`/wm/stock-tx`、`/wm/sales-issues`、`/wm/sales-issues/{id}`、`/confirm`、`/complete`、`/cancel` |
 | 生产 | `/api/v1/erp/prd/work-orders`、`/work-orders/{id}`、`/release`、`/start`、`/complete`、`/close`、`/cancel` |
 | 翻译工作台 | `GET /api/v1/system/i18n/coverage`、`GET/PUT/DELETE /api/v1/system/i18n/entries`（admin 或 `system:translation:manage`） |
@@ -466,5 +487,5 @@ cd backend && cargo test
 2. **权限与租户隔离**：全局 JWT 鉴权、模块级 RBAC、**按钮权限后端强制校验**（业务写接口按 `add/edit/delete/confirm/...` 权限点校验）与前端按钮显隐、登录失败 5 次锁定 5 分钟均已落地；`/api/v1/system/*` 中用户/角色/菜单/日志仅 admin，翻译工作台需 `system:translation:manage`，字典/参数读按 `system:dict:`/`system:config:`、写按按钮权限点。**仍缺**：字段级/数据级权限、租户数据隔离（当前所有数据在默认租户 `000000`）、验证码 Redis 化（内存 + 限流为单实例）、CORS/Webhook SSRF/MCP 回调收紧；通用数据接口未登记表仅 admin。
 3. **外部依赖为简化替代**：Flowable、LangChain4j、RocketMQ、MinIO、JimuReport、内置 MQTT Broker 均未迁移；验证码存单实例内存；JWT 登出仅清前端 token。
 4. **演示账号与默认密钥**：`admin/admin123` 与 `hede_ERP-dev-secret-change-me` 仅用于本地演示，生产必须替换；生产必须关闭 `HEDE_ERP_CAPTCHA_DEBUG`。
-5. **前端覆盖范围**：覆盖登录、工作台、财务、采购（申请/订单/合同/发票/退货/评价）、仓储（出入库/调拨/盘点/预警/批次）、销售（报价/合同/价格表/信用额度/退货/发票核销）、生产、系统管理与数据表浏览器（7 组 / 64 个路由页面）；排程、MES、IoT、AI、工作流、报表设计器、IM、支付等模块尚未迁移，原版 679 个 Vue 页面未逐一迁移（以六语言静态页面 + 元数据驱动浏览器替代）。
+5. **前端覆盖范围**：覆盖登录、工作台、财务、采购（申请/订单/合同/发票/退货/评价）、仓储（出入库/调拨/盘点/预警/批次）、销售（报价/合同/价格表/信用额度/退货/发票核销）、生产、系统管理与数据表浏览器（7 组 / 65 个路由页面）；排程、MES、IoT、AI、工作流、报表设计器、IM、支付等模块尚未迁移，原版 679 个 Vue 页面未逐一迁移（以六语言静态页面 + 元数据驱动浏览器替代）。
 6. **许可与归属**：原项目 MIT；本仓库保留原 `LICENSE` / `NOTICE`；`hede_ERP` 为独立复刻工程名称，与原作者无关。

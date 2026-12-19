@@ -3,11 +3,12 @@
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
+use hede_ERP_common::i18n::Locale;
 use hede_ERP_common::ApiEnvelope;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::locale;
 use crate::routes::AppState;
 
@@ -262,4 +263,206 @@ pub async fn cash_flow(
             "net": util::format_scaled(total_in - total_out, 6),
         },
     }))))
+}
+
+
+// ---------------------------------------------------------------------------
+// Block ② 单据联动：发票核定/核销 → 自动生成并过账凭证（借/贷：应收或应付 + 收入/原材料 + 销项/进项税）
+// ---------------------------------------------------------------------------
+
+fn value_micro(v: &Value) -> i128 {
+    match v {
+        Value::String(s) => util::parse_scaled(s, 6).unwrap_or(0),
+        Value::Number(n) => util::parse_scaled(&n.to_string(), 6).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn micro_to_2dp(micro: i128) -> String {
+    util::cents_str((micro / 10_000) as i64)
+}
+
+async fn account_by_code(conn: &mut sqlx::PgConnection, code: &str) -> Result<Option<(i64, String, String)>, sqlx::Error> {
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT account_id, account_code, account_name FROM gl_account WHERE account_code = $1 LIMIT 1) t",
+        &[util::opt(code)],
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((
+        row.get("account_id").and_then(util::value_as_i64).unwrap_or(0),
+        row.get("account_code").and_then(Value::as_str).unwrap_or("").to_string(),
+        row.get("account_name").and_then(Value::as_str).unwrap_or("").to_string(),
+    )))
+}
+
+async fn recalc_account(conn: &mut sqlx::PgConnection, period_id: i64, account_id: i64) -> Result<(), sqlx::Error> {
+    let sums = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT COALESCE(SUM(l.debit), 0)::text AS d, COALESCE(SUM(l.credit), 0)::text AS c \
+         FROM gl_voucher_line l JOIN gl_voucher v ON v.voucher_id = l.voucher_id \
+         WHERE v.period_id = CAST($1 AS bigint) AND v.status = 'POSTED' AND v.del_flag = '0' AND l.account_id = CAST($2 AS bigint) AND l.del_flag = '0') t",
+        &[util::opt(period_id), util::opt(account_id)],
+    )
+    .await?;
+    let Some(row) = sums else { return Ok(()); };
+    let d = micro_to_2dp(util::parse_scaled(row.get("d").and_then(Value::as_str).unwrap_or("0"), 6).unwrap_or(0));
+    let c = micro_to_2dp(util::parse_scaled(row.get("c").and_then(Value::as_str).unwrap_or("0"), 6).unwrap_or(0));
+    let existing = util::scalar(
+        conn,
+        "SELECT balance_id::text FROM gl_account_balance WHERE period_id = CAST($1 AS bigint) AND account_id = CAST($2 AS bigint) AND del_flag = '0' LIMIT 1",
+        &[util::opt(period_id), util::opt(account_id)],
+    )
+    .await?;
+    match existing {
+        Some(balance_id) => {
+            util::exec(
+                conn,
+                "UPDATE gl_account_balance SET period_debit = CAST($2 AS numeric), period_credit = CAST($3 AS numeric), \
+                     closing_debit = GREATEST(opening_debit - opening_credit + CAST($2 AS numeric) - CAST($3 AS numeric), 0), \
+                     closing_credit = GREATEST(opening_credit - opening_debit - CAST($2 AS numeric) + CAST($3 AS numeric), 0), \
+                     version = version + 1, update_time = now() WHERE balance_id = CAST($1 AS bigint)",
+                &[util::opt(&balance_id), util::opt(&d), util::opt(&c)],
+            )
+            .await?;
+        }
+        None => {
+            let balance_id = util::next_id(conn, "gl_account_balance", "balance_id").await?;
+            util::exec(
+                conn,
+                "INSERT INTO gl_account_balance (balance_id, tenant_id, period_id, account_id, opening_debit, opening_credit, \
+                     period_debit, period_credit, closing_debit, closing_credit, year_opening_debit, year_opening_credit, create_time, update_time) \
+                 VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS bigint), 0, 0, CAST($4 AS numeric), CAST($5 AS numeric), \
+                     GREATEST(CAST($4 AS numeric) - CAST($5 AS numeric), 0), GREATEST(CAST($5 AS numeric) - CAST($4 AS numeric), 0), 0, 0, now(), now())",
+                &[util::opt(balance_id), util::opt(period_id), util::opt(account_id), util::opt(&d), util::opt(&c)],
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// 采购发票核定（pu_invoice）/ 销售发票核销（so_invoice）后自动生成并过账凭证：
+/// - 采购：借 1403 原材料（不含税）+ 借 2221.02 进项税额 / 贷 2202 应付账款（价税合计）
+/// - 销售：借 1122 应收账款（价税合计）/ 贷 6001 主营业务收入（不含税）+ 贷 2221.01 销项税额
+/// 同时回写 verified_amount = total_amount；期间不存在或已关账时跳过自动凭证（不阻断核定）。
+pub async fn auto_invoice_voucher(
+    conn: &mut sqlx::PgConnection,
+    _locale: Locale,
+    table: &str,
+    invoice: &Value,
+) -> Result<(), ApiError> {
+    let id = invoice.get("invoice_id").and_then(util::value_as_i64).unwrap_or(0);
+    let no = invoice.get("invoice_no").and_then(Value::as_str).unwrap_or("").to_string();
+    let date_raw = invoice.get("invoice_date").and_then(Value::as_str).unwrap_or("").to_string();
+    let date: String = date_raw.chars().take(10).collect();
+    if id <= 0 || no.is_empty() || date.len() != 10 {
+        return Ok(());
+    }
+    let target_table = if table == "pu_invoice" { "pu_invoice" } else { "so_invoice" };
+    let update_sql = format!(
+        "UPDATE {target_table} SET verified_amount = total_amount, update_time = now() WHERE invoice_id = CAST($1 AS bigint)"
+    );
+    util::exec(conn, &update_sql, &[util::opt(id)]).await?;
+    let net = value_micro(invoice.get("amount").unwrap_or(&Value::Null));
+    let tax = value_micro(invoice.get("tax_amount").unwrap_or(&Value::Null));
+    let total = net + tax;
+    if net <= 0 || tax <= 0 {
+        return Ok(());
+    }
+    let Some(period) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT period_id, status FROM gl_period WHERE del_flag = '0' \
+         AND start_date <= CAST($1 AS date) AND end_date >= CAST($1 AS date) LIMIT 1) t",
+        &[util::opt(&date)],
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    if period.get("status").and_then(Value::as_str) != Some("OPEN") {
+        return Ok(());
+    }
+    let period_id = period.get("period_id").and_then(util::value_as_i64).unwrap_or(0);
+    let plan: Vec<(&str, i128, i128)> = if table == "pu_invoice" {
+        vec![("1403", net, 0), ("2221.02", tax, 0), ("2202", 0, total)]
+    } else {
+        vec![("1122", total, 0), ("6001", 0, net), ("2221.01", 0, tax)]
+    };
+    let mut lines = Vec::new();
+    for (code, debit, credit) in &plan {
+        let Some(acc) = account_by_code(conn, code).await? else {
+            return Ok(());
+        };
+        lines.push((acc, *debit, *credit));
+    }
+    let voucher_id = util::next_id(conn, "gl_voucher", "voucher_id").await?;
+    let compact: String = date.chars().filter(|c| *c != '-').collect();
+    let prefix = format!("记-{compact}-");
+    let seq_text = util::scalar(
+        conn,
+        "SELECT (COALESCE(MAX(CAST(SUBSTRING(voucher_no FROM '([0-9]+)$') AS bigint)), 0) + 1)::text \
+         FROM gl_voucher WHERE voucher_no LIKE $1 || '%'",
+        &[util::opt(&prefix)],
+    )
+    .await?
+    .unwrap_or_else(|| "1".to_string());
+    let seq: i64 = seq_text.parse().unwrap_or(1);
+    let voucher_no = format!("记-{compact}-{seq:06}");
+    let total_text = micro_to_2dp(total);
+    let source = if table == "pu_invoice" { "PU_INVOICE" } else { "SO_INVOICE" };
+    let remark = format!("自动凭证（{}）{no}", if table == "pu_invoice" { "采购发票核定" } else { "销售发票核销" });
+    util::exec(
+        conn,
+        "INSERT INTO gl_voucher (voucher_id, tenant_id, voucher_no, voucher_word, voucher_date, period_id, voucher_source, source_id, source_no, \
+             total_debit, total_credit, currency, status, posted_by, posted_time, remark, create_by, create_time, update_time) \
+         VALUES (CAST($1 AS bigint), '000000', $2, '记', CAST($3 AS date), CAST($4 AS bigint), $5, CAST($6 AS bigint), $7, \
+             CAST($8 AS numeric), CAST($8 AS numeric), 'CNY', 'POSTED', 1, now(), $9, 1, now(), now())",
+        &[
+            util::opt(voucher_id),
+            util::opt(&voucher_no),
+            util::opt(&date),
+            util::opt(period_id),
+            util::opt(source),
+            util::opt(id),
+            util::opt(&no),
+            util::opt(&total_text),
+            util::opt(&remark),
+        ],
+    )
+    .await?;
+    let mut line_id = util::next_id(conn, "gl_voucher_line", "line_id").await?;
+    for (index, (acc, debit, credit)) in lines.iter().enumerate() {
+        let line_no = ((index as i64) + 1) * 10;
+        let amount = if *debit > 0 { *debit } else { *credit };
+        let amount_text = micro_to_2dp(amount);
+        util::exec(
+            conn,
+            "INSERT INTO gl_voucher_line (line_id, tenant_id, voucher_id, line_no, account_id, account_code, account_name, \
+                 summary, debit, credit, currency, amount_currency, exchange_rate, open_item, cleared, sort_order, create_time, update_time) \
+             VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, $7, \
+                 CAST($8 AS numeric), CAST($9 AS numeric), 'CNY', CAST($10 AS numeric), 1, '0', '0', CAST($3 AS int), now(), now())",
+            &[
+                util::opt(line_id),
+                util::opt(voucher_id),
+                util::opt(line_no),
+                util::opt(acc.0),
+                util::opt(&acc.1),
+                util::opt(&acc.2),
+                util::opt(&remark),
+                util::opt(micro_to_2dp(*debit)),
+                util::opt(micro_to_2dp(*credit)),
+                util::opt(&amount_text),
+            ],
+        )
+        .await?;
+        line_id += 1;
+    }
+    for (acc, _, _) in &lines {
+        recalc_account(conn, period_id, acc.0).await?;
+    }
+    Ok(())
 }

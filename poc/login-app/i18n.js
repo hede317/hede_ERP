@@ -5699,6 +5699,97 @@
     Object.keys(DICT11[code]).forEach(function (key) { DICT[code][key] = DICT11[code][key]; });
   });
 
+  var DICT12 = {
+    zh: {
+      "rptTitle": "报表中心",
+      "rptDesc": "报表中心（SQL 数据集报表）：维护报表编码/名称/类型与单条 SELECT 查询，一键运行查看结果并导出 CSV（最多 500 行；仅允许 SELECT/WITH 查询）。",
+      "newRpt": "新增报表",
+      "editRpt": "编辑报表",
+      "rptRun": "运行",
+      "rptRunTitle": "报表结果",
+      "rptExport": "导出 CSV",
+      "rptExported": "CSV 已导出",
+      "colRptCode": "报表编码",
+      "colRptName": "报表名称",
+      "colRptKind": "类型",
+      "colRptSql": "报表 SQL"
+    },
+    en: {
+      "rptTitle": "Report Center",
+      "rptDesc": "Report center (SQL dataset reports): maintain code/name/kind and a single SELECT query, run to view results and export CSV (max 500 rows; SELECT/WITH only).",
+      "newRpt": "New Report",
+      "editRpt": "Edit Report",
+      "rptRun": "Run",
+      "rptRunTitle": "Report Result",
+      "rptExport": "Export CSV",
+      "rptExported": "CSV exported",
+      "colRptCode": "Report Code",
+      "colRptName": "Report Name",
+      "colRptKind": "Kind",
+      "colRptSql": "Report SQL"
+    },
+    pt: {
+      "rptTitle": "Central de Relatórios",
+      "rptDesc": "Central de relatórios: código/nome/tipo e consulta SELECT única; executar e exportar CSV.",
+      "newRpt": "Novo Relatório",
+      "editRpt": "Editar Relatório",
+      "rptRun": "Executar",
+      "rptRunTitle": "Resultado do Relatório",
+      "rptExport": "Exportar CSV",
+      "rptExported": "CSV exportado",
+      "colRptCode": "Código",
+      "colRptName": "Nome",
+      "colRptKind": "Tipo",
+      "colRptSql": "SQL do Relatório"
+    },
+    fr: {
+      "rptTitle": "Centre de rapports",
+      "rptDesc": "Centre de rapports : code/nom/type et requête SELECT unique ; exécuter et exporter en CSV.",
+      "newRpt": "Nouveau rapport",
+      "editRpt": "Modifier le rapport",
+      "rptRun": "Exécuter",
+      "rptRunTitle": "Résultat du rapport",
+      "rptExport": "Exporter CSV",
+      "rptExported": "CSV exporté",
+      "colRptCode": "Code",
+      "colRptName": "Nom",
+      "colRptKind": "Type",
+      "colRptSql": "SQL du rapport"
+    },
+    ur: {
+      "rptTitle": "رپورٹ سینٹر",
+      "rptDesc": "رپورٹ سینٹر: کوڈ/نام/قسم اور ایک SELECT استفسار؛ چلائیں اور CSV برآمد کریں۔",
+      "newRpt": "نئی رپورٹ",
+      "editRpt": "رپورٹ میں ترمیم",
+      "rptRun": "چلائیں",
+      "rptRunTitle": "رپورٹ کا نتیجہ",
+      "rptExport": "CSV برآمد کریں",
+      "rptExported": "CSV برآمد ہو گیا",
+      "colRptCode": "کوڈ",
+      "colRptName": "نام",
+      "colRptKind": "قسم",
+      "colRptSql": "رپورٹ SQL"
+    },
+    bn: {
+      "rptTitle": "রিপোর্ট কেন্দ্র",
+      "rptDesc": "রিপোর্ট কেন্দ্র: কোড/নাম/ধরন ও একটি SELECT কোয়েরি; চালান ও CSV রপ্তানি করুন।",
+      "newRpt": "নতুন রিপোর্ট",
+      "editRpt": "রিপোর্ট সম্পাদনা",
+      "rptRun": "চালান",
+      "rptRunTitle": "রিপোর্ট ফলাফল",
+      "rptExport": "CSV রপ্তানি করুন",
+      "rptExported": "CSV রপ্তানি হয়েছে",
+      "colRptCode": "কোড",
+      "colRptName": "নাম",
+      "colRptKind": "ধরন",
+      "colRptSql": "রিপোর্ট SQL"
+    }
+  };
+  Object.keys(DICT12).forEach(function (code) {
+    if (!DICT[code]) return;
+    Object.keys(DICT12[code]).forEach(function (key) { DICT[code][key] = DICT12[code][key]; });
+  });
+
   var LS_KEY = "hede_ERP_locale";
   var current = "zh";
   var extra = {}; // 运行时从后端 /api/v1/i18n/entries 合并的词条

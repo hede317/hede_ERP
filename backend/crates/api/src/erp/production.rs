@@ -17,7 +17,7 @@ use super::util::{self, ListQuery};
 
 const WO_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
     SELECT w.wo_id, w.wo_no, w.material_id, w.material_code, w.material_name, w.material_spec, \
-           w.planned_qty, w.completed_qty, w.scrap_qty, w.unit_name, w.wo_status, w.workshop_name, \
+           w.planned_qty, w.completed_qty, w.scrap_qty, COALESCE(w.issued_qty, 0) AS issued_qty, w.unit_name, w.wo_status, w.workshop_name, \
            w.plan_start_date, w.plan_end_date, w.actual_start_date, w.actual_end_date, \
            w.bom_id, w.bom_name, w.bom_version, w.source_no, w.priority, w.remark, w.create_time \
     FROM prd_work_order w WHERE w.del_flag = '0' \

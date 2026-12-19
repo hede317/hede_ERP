@@ -99,6 +99,8 @@ pub enum Effect {
         tx_type: &'static str,
     },
     Transfer,
+    InQty { doc_type: &'static str, tx_type: &'static str, qty_col: &'static str },
+    OutQty { doc_type: &'static str, tx_type: &'static str, qty_col: &'static str },
 }
 
 #[derive(Clone, Copy)]
@@ -605,6 +607,7 @@ async fn apply_stock(
     incoming: bool,
     doc_type: &str,
     tx_type: &str,
+    qty_col: &str,
 ) -> Result<(), ApiError> {
     let lines = header
         .get("lines")
@@ -621,7 +624,7 @@ async fn apply_stock(
         header.get(spec.no_col).and_then(Value::as_str).unwrap_or("").to_string()
     };
     for line in &lines {
-        let qty = line.get("quantity").and_then(util::parse_qty).unwrap_or(0);
+        let qty = line.get(qty_col).and_then(util::parse_qty).unwrap_or(0);
         if qty <= 0 {
             return Err(util::bad(locale, "bill.line_invalid"));
         }
@@ -719,7 +722,7 @@ async fn apply_stock(
             let available_text = util::scalar(
                 conn,
                 "SELECT COALESCE(SUM(stock_quantity - COALESCE(reserved_quantity, 0)), 0)::text \
-                 FROM wm_material_stock WHERE del_flag = '0' AND material_id = CAST($1 AS bigint) AND warehouse_id = CAST($2 AS bigint)",
+                 FROM wm_material_stock WHERE del_flag = '0' AND material_id = CAST($1 AS bigint) AND (CAST($2 AS bigint) = 0 OR warehouse_id = CAST($2 AS bigint))",
                 &[util::opt(material_id), util::opt(warehouse_id)],
             )
             .await?
@@ -736,9 +739,10 @@ async fn apply_stock(
                 conn,
                 "SELECT row_to_json(t)::text FROM ( \
                     SELECT stock_id, COALESCE(stock_quantity, 0)::text AS stock_quantity, \
-                           COALESCE(reserved_quantity, 0)::text AS reserved_quantity \
+                           COALESCE(reserved_quantity, 0)::text AS reserved_quantity, \
+                           warehouse_id, COALESCE(warehouse_code, '') AS warehouse_code, COALESCE(warehouse_name, '') AS warehouse_name \
                     FROM wm_material_stock WHERE del_flag = '0' AND material_id = CAST($1 AS bigint) \
-                      AND warehouse_id = CAST($2 AS bigint) AND stock_quantity > 0 ORDER BY stock_id) t",
+                      AND (CAST($2 AS bigint) = 0 OR warehouse_id = CAST($2 AS bigint)) AND stock_quantity > 0 ORDER BY stock_id) t",
                 &[util::opt(material_id), util::opt(warehouse_id)],
             )
             .await?;
@@ -770,6 +774,15 @@ async fn apply_stock(
                     &[util::opt(stock_id), util::opt(util::format_scaled(after, 6))],
                 )
                 .await?;
+                let (tx_wh_id, tx_wh_code, tx_wh_name) = if warehouse_id > 0 {
+                    (warehouse_id, warehouse_code.clone(), warehouse_name.clone())
+                } else {
+                    (
+                        stock.get("warehouse_id").and_then(util::value_as_i64).unwrap_or(0),
+                        stock.get("warehouse_code").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string),
+                        stock.get("warehouse_name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string),
+                    )
+                };
                 let tx_id = util::next_id(conn, "wm_material_stock_tx", "tx_id").await?;
                 util::exec(
                     conn,
@@ -789,9 +802,9 @@ async fn apply_stock(
                         material_name.clone(),
                         material_spec.clone(),
                         base_uom_name.clone(),
-                        util::opt(warehouse_id),
-                        warehouse_code.clone(),
-                        warehouse_name.clone(),
+                        util::opt(tx_wh_id),
+                        tx_wh_code.clone(),
+                        tx_wh_name.clone(),
                         util::opt(doc_type),
                         util::opt(doc_id),
                         util::opt(&doc_no),
@@ -823,10 +836,10 @@ async fn apply_effect(
     match effect {
         Effect::None => Ok(()),
         Effect::In { doc_type, tx_type } => {
-            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, true, doc_type, tx_type).await
+            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, true, doc_type, tx_type, "quantity").await
         }
         Effect::Out { doc_type, tx_type } => {
-            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, false, doc_type, tx_type).await
+            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, false, doc_type, tx_type, "quantity").await
         }
         Effect::Transfer => {
             let from_id = header.get("from_warehouse_id").and_then(util::value_as_i64).unwrap_or(0);
@@ -835,9 +848,24 @@ async fn apply_effect(
             let to_id = header.get("to_warehouse_id").and_then(util::value_as_i64).unwrap_or(0);
             let to_code = line_text(header, "to_warehouse_code");
             let to_name = line_text(header, "to_warehouse_name");
-            apply_stock(conn, locale, spec, header, from_id, from_code, from_name, false, "WM_TRANSFER", "TRANSFER_OUT").await?;
-            apply_stock(conn, locale, spec, header, to_id, to_code, to_name, true, "WM_TRANSFER", "TRANSFER_IN").await
+            apply_stock(conn, locale, spec, header, from_id, from_code, from_name, false, "WM_TRANSFER", "TRANSFER_OUT", "quantity").await?;
+            apply_stock(conn, locale, spec, header, to_id, to_code, to_name, true, "WM_TRANSFER", "TRANSFER_IN", "quantity").await
         }
+        Effect::InQty { doc_type, tx_type, qty_col } => {
+            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, true, doc_type, tx_type, qty_col).await
+        }
+        Effect::OutQty { doc_type, tx_type, qty_col } => {
+            apply_stock(conn, locale, spec, header, h_warehouse_id, h_warehouse_code, h_warehouse_name, false, doc_type, tx_type, qty_col).await
+        }
+    }
+}
+
+fn duplicate_or(err: ApiError, locale: Locale) -> ApiError {
+    let text = crate::error::error_message(&err.0).to_lowercase();
+    if text.contains("duplicate key") || text.contains("unique constraint") {
+        util::bad(locale, "bill.duplicate")
+    } else {
+        err
     }
 }
 
@@ -919,8 +947,8 @@ pub async fn create(
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
-    let id = insert_header(conn, locale, spec, &body).await?;
-    save_lines(conn, locale, spec, id, &body).await?;
+    let id = insert_header(conn, locale, spec, &body).await.map_err(|err| duplicate_or(err, locale))?;
+    save_lines(conn, locale, spec, id, &body).await.map_err(|err| duplicate_or(err, locale))?;
     let row = detail(conn, locale, spec, id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(row)))
@@ -938,9 +966,9 @@ pub async fn update(
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     ensure_editable(conn, locale, spec, id).await?;
-    update_header(conn, locale, spec, id, &body).await?;
+    update_header(conn, locale, spec, id, &body).await.map_err(|err| duplicate_or(err, locale))?;
     if spec.lines.is_some() && body.get("lines").is_some() {
-        save_lines(conn, locale, spec, id, &body).await?;
+        save_lines(conn, locale, spec, id, &body).await.map_err(|err| duplicate_or(err, locale))?;
     }
     let row = detail(conn, locale, spec, id).await?;
     tx.commit().await?;
@@ -1008,6 +1036,9 @@ pub async fn action(
         spec.table, sets, spec.pk
     );
     util::exec(conn, &sql, &[util::opt(id), util::opt(action.to)]).await?;
+    if action.name == "verify" && (spec.table == "pu_invoice" || spec.table == "so_invoice") {
+        super::finance_extra::auto_invoice_voucher(conn, locale, spec.table, &current).await?;
+    }
     let row = detail(conn, locale, spec, id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(row)))

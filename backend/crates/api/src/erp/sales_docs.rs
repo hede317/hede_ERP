@@ -204,7 +204,7 @@ static SRETURN_SUMS: &[SumRule] = &[
     SumRule { header_col: "tax_amount", line_col: "tax_amount" },
 ];
 static SRETURN_ACTIONS: &[Action] = &[
-    Action { name: "confirm", from: &["DRAFT"], to: "CONFIRMED", effect: Effect::None, stamp_now: &[] },
+    Action { name: "confirm", from: &["DRAFT"], to: "CONFIRMED", effect: Effect::InQty { doc_type: "SO_RETURN", tx_type: "SALES_RETURN", qty_col: "return_quantity" }, stamp_now: &[] },
     Action { name: "complete", from: &["CONFIRMED"], to: "COMPLETED", effect: Effect::None, stamp_now: &[] },
     Action { name: "cancel", from: &["DRAFT", "CONFIRMED"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];

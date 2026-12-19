@@ -49,10 +49,71 @@ async fn require_api_key(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
+/// Webhook 目标地址 SSRF 防护：只允许 http/https 公网地址；回环/私网/链路本地默认拒绝，
+/// 可用 HEDE_ERP_WEBHOOK_ALLOW_PRIVATE=true 在可信内网放开。
+fn webhook_url_allowed(url: &str) -> bool {
+    if std::env::var("HEDE_ERP_WEBHOOK_ALLOW_PRIVATE").as_deref() == Ok("true") {
+        return true;
+    }
+    let lower = url.trim().to_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("http://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("https://") {
+        r
+    } else {
+        return false;
+    };
+    let host = rest
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('[')
+        .split(']')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("");
+    if host.is_empty()
+        || host == "localhost"
+        || host == "::1"
+        || host == "0.0.0.0"
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        return false;
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() == 4 && parts.iter().all(|p| p.parse::<u8>().is_ok()) {
+        let a: u8 = parts[0].parse().unwrap_or(0);
+        let b: u8 = parts[1].parse().unwrap_or(0);
+        if a == 10
+            || a == 127
+            || a == 0
+            || (a == 192 && b == 168)
+            || (a == 172 && (16..=31).contains(&b))
+            || (a == 169 && b == 254)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 async fn create_webhook(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(payload): Json<repo::WebhookCreate>,
 ) -> Result<(StatusCode, Json<ApiEnvelope<repo::WebhookSubscription>>), ApiError> {
+    if !webhook_url_allowed(&payload.target_url) {
+        let locale = crate::locale::resolve(&headers, None);
+        return Err(ApiError::from(AppError::BadRequest(
+            hede_ERP_common::i18n::t(locale, "integration.url_blocked").to_string(),
+        )));
+    }
     let item = repo::create_webhook(&state.pool, payload).await?;
     Ok((StatusCode::CREATED, Json(ApiEnvelope::ok(item))))
 }

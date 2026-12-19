@@ -159,7 +159,7 @@ static RETURN_SUMS: &[SumRule] = &[
     SumRule { header_col: "amount_excluding_tax", line_col: "amount_excluding_tax" },
 ];
 static RETURN_ACTIONS: &[Action] = &[
-    Action { name: "confirm", from: &["DRAFT"], to: "CONFIRMED", effect: Effect::None, stamp_now: &[] },
+    Action { name: "confirm", from: &["DRAFT"], to: "CONFIRMED", effect: Effect::OutQty { doc_type: "PU_RETURN", tx_type: "PURCHASE_RETURN", qty_col: "return_quantity" }, stamp_now: &[] },
     Action { name: "complete", from: &["CONFIRMED"], to: "COMPLETED", effect: Effect::None, stamp_now: &[] },
     Action { name: "cancel", from: &["DRAFT", "CONFIRMED"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];

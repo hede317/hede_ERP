@@ -1,4 +1,5 @@
 use axum::extract::State;
+use axum::http::{header, HeaderName, HeaderValue, Method};
 use axum::middleware;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -57,7 +58,26 @@ pub fn build_router(state: AppState) -> Router {
         .with_state(state)
         .layer(middleware::from_fn_with_state(guard_state, rbac::guard))
         .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
+        .layer(cors_layer())
+}
+
+/// CORS：默认宽松（本地开发）；设置 HEDE_ERP_CORS_ORIGINS（逗号分隔）后仅允许列出的来源。
+fn cors_layer() -> CorsLayer {
+    let list = std::env::var("HEDE_ERP_CORS_ORIGINS").unwrap_or_default();
+    let origins: Vec<HeaderValue> = list.split(',').filter(|s| !s.trim().is_empty()).filter_map(|s| s.trim().parse().ok()).collect();
+    if origins.is_empty() {
+        return CorsLayer::permissive();
+    }
+    CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::PATCH, Method::OPTIONS])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            HeaderName::from_static("x-locale"),
+            HeaderName::from_static("x-api-key"),
+        ])
 }
 
 async fn health() -> Json<serde_json::Value> {

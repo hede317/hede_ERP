@@ -11,6 +11,7 @@ pub mod system_docs;
 pub mod system_extra;
 pub mod purchase;
 pub mod purchase_docs;
+pub mod report_extra;
 pub mod requisition;
 pub mod sales_docs;
 pub mod schedule_mes;
@@ -88,6 +89,10 @@ pub fn router() -> Router<AppState> {
         )
         // ---- 业务单据公共下拉选项 ----
         .route("/common/options", get(options::list))
+        // ---- 报表中心（SQL 数据集报表 CRUD + 运行 + CSV 导出） ----
+        .route("/rpt/definitions", get(report_extra::report_list).post(report_extra::report_create))
+        .route("/rpt/definitions/{id}", get(report_extra::report_get).put(report_extra::report_update).delete(report_extra::report_remove))
+        .route("/rpt/definitions/{id}/run", get(report_extra::report_run))
         // ---- Day 5：排程计划 / MES 派工 ----
         .route("/prd/schedule-plans", get(schedule_mes::schedule_list).post(schedule_mes::schedule_create))
         .route("/prd/schedule-plans/{id}", get(schedule_mes::schedule_get).put(schedule_mes::schedule_update).delete(schedule_mes::schedule_remove))

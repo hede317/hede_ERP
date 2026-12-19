@@ -4103,6 +4103,104 @@
     ],
   });
 
+  // ==================== 报表中心（SQL 数据集报表：运行 + CSV 导出） ====================
+  var rptState = { page: 1, keyword: "" };
+  async function renderReports(container) {
+    var body = await api("GET", "/api/v1/erp/rpt/definitions?page=" + rptState.page + "&pageSize=10&keyword=" + encodeURIComponent(rptState.keyword));
+    var data = body.data || {}; var items = Array.isArray(data.items) ? data.items : []; var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    var reload = function () { return renderReports(container); };
+    var rows = items.map(function (r) {
+      var base = ' data-id="' + esc(r.report_id) + '">';
+      var actions = '<button type="button" class="btn-link btn-link--ok" data-act="run"' + base + esc(t("rptRun")) + "</button>";
+      if (can("rpt:def:edit")) actions += '<button type="button" class="btn-link" data-act="edit"' + base + esc(t("edit")) + "</button>";
+      if (can("rpt:def:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete"' + base + esc(t("delete")) + "</button>";
+      return "<tr><td class=\"mono\">" + esc(r.code) + "</td><td>" + esc(r.name) + "</td><td>" + esc(r.kind || "SQL") + "</td><td>" + esc(root.formatDateTime(r.create_time)) + '</td><td class="actions-cell">' + actions + "</td></tr>";
+    }).join("");
+    container.innerHTML = pageHead(t("rptTitle"), t("rptDesc"), can("rpt:def:add") ? '<button type="button" class="btn btn--primary" id="rpt-new-btn">' + esc(t("newRpt")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group"><input class="input input--search" id="rpt-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(rptState.keyword) + '"><button type="button" class="btn" id="rpt-search-btn">' + esc(t("search")) + "</button></div><span class=\"panel-note\">" + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colRptCode")) + "</th><th>" + esc(t("colRptName")) + "</th><th>" + esc(t("colRptKind")) + "</th><th>" + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="5" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" + pagerHtml("rpt", rptState.page, pages, total) + "</section>";
+    var newBtn = container.querySelector("#rpt-new-btn"); if (newBtn) newBtn.addEventListener("click", function () { openRptEditor(null, reload); });
+    var input = container.querySelector("#rpt-search");
+    var go = function () { rptState.keyword = input.value.trim(); rptState.page = 1; reload(); };
+    container.querySelector("#rpt-search-btn").addEventListener("click", go);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
+    container.querySelector("#rpt-prev").addEventListener("click", function () { if (rptState.page > 1) { rptState.page -= 1; reload(); } });
+    container.querySelector("#rpt-next").addEventListener("click", function () { if (rptState.page < pages) { rptState.page += 1; reload(); } });
+    var byId = {}; items.forEach(function (r) { byId[String(r.report_id)] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id"); var act = button.getAttribute("data-act"); var row = byId[String(id)];
+        try {
+          if (act === "run") { await openRptResult(id, row); return; }
+          if (act === "edit") { openRptEditor(row, reload); return; }
+          if (act === "delete") {
+            if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+            await api("DELETE", "/api/v1/erp/rpt/definitions/" + id);
+            root.toast(t("deletedOk"), "success"); await reload();
+          }
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+  function openRptEditor(row, onDone) {
+    var isEdit = !!row;
+    root.openModal({
+      title: isEdit ? t("editRpt") : t("newRpt"), size: "lg",
+      body: '<div class="form-grid">' +
+        fieldHtml(t("colRptCode"), '<input class="input" id="rpt-code" value="' + esc(isEdit ? row.code : "") + '" placeholder="INVOICE_LIST">', { required: true }) +
+        fieldHtml(t("colRptName"), '<input class="input" id="rpt-name" value="' + esc(isEdit ? row.name : "") + '">', { required: true }) +
+        fieldHtml(t("colRptKind"), '<input class="input" id="rpt-kind" value="' + esc(isEdit ? row.kind || "SQL" : "SQL") + '">') +
+        fieldHtml(t("colRptSql"), '<textarea class="input" id="rpt-sql" rows="5" placeholder="SELECT ...">' + esc(isEdit ? row.draft_json || "" : "") + "</textarea>", { full: true, required: true }) +
+        '</div><p class="modal-error" id="rpt-error"></p>',
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        { label: t("save"), kind: "primary", id: "rpt-save", onClick: async function (h, btn) {
+          var errEl = h.body.querySelector("#rpt-error"); errEl.textContent = "";
+          var payload = { code: h.body.querySelector("#rpt-code").value.trim(), name: h.body.querySelector("#rpt-name").value.trim(), kind: h.body.querySelector("#rpt-kind").value.trim() || "SQL", draftJson: h.body.querySelector("#rpt-sql").value.trim() };
+          if (!payload.code || !payload.name || !payload.draftJson) { errEl.textContent = t("billRequired"); return; }
+          btn.disabled = true;
+          try {
+            if (isEdit) await api("PUT", "/api/v1/erp/rpt/definitions/" + row.report_id, payload);
+            else await api("POST", "/api/v1/erp/rpt/definitions", payload);
+            root.toast(t("savedOk"), "success"); h.close(); await onDone();
+          } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+        } },
+      ],
+    });
+  }
+  async function openRptResult(reportId, row) {
+    var res = await api("GET", "/api/v1/erp/rpt/definitions/" + reportId + "/run");
+    var data = res.data || {}; var cols = data.columns || []; var rows = data.rows || [];
+    var html = '<div id="rpt-result">';
+    if (!rows.length) html += '<p class="empty">' + esc(t("noData")) + "</p>";
+    else {
+      html += '<div class="table-wrap"><table><thead><tr>' + cols.map(function (c) { return "<th>" + esc(c) + "</th>"; }).join("") + "</tr></thead><tbody>" +
+        rows.map(function (r) { return "<tr>" + cols.map(function (c) { var v = r[c]; return "<td>" + esc(v === null || v === undefined ? "" : String(v)) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div>";
+    }
+    html += '</div><p class="modal-error" id="rpt-run-error"></p>';
+    root.openModal({
+      title: t("rptRunTitle") + " · " + (row && row.name ? row.name : ""), size: "xl", body: html,
+      footer: [
+        { label: t("rptExport"), id: "rpt-export", onClick: async function (h, btn) {
+          btn.disabled = true;
+          try {
+            var csvRes = await api("GET", "/api/v1/erp/rpt/definitions/" + reportId + "/run?format=csv");
+            var csv = (csvRes.data && csvRes.data.csv) || "";
+            var blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement("a"); a.href = url; a.download = ((row && row.code) || "report") + ".csv"; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            root.toast(t("rptExported"), "success");
+          } catch (error) { h.body.querySelector("#rpt-run-error").textContent = error.message; } finally { btn.disabled = false; }
+        } },
+        { label: t("close"), onClick: function (h) { h.close(); } },
+      ],
+    });
+  }
+  root.registerPage("erp/report/index", renderReports);
+
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);
   root.registerPage("erp/sales-issue/index", renderSalesIssue);

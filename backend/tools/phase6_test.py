@@ -307,15 +307,16 @@ def main():
     st, r = call(f"/api/v1/erp/wm/counts/{ct_id}/actions/load", "POST", token=keeper)
     lines = (r.get("data") or {}).get("lines") or []
     check("count load generates lines from stock with book=actual", st == 200 and len(lines) > 0 and all(abs(float(l.get("book_quantity") or 0) - float(l.get("actual_quantity") or 0)) < 1e-6 for l in lines), (st, len(lines)))
-    target = next((l for l in lines if l.get("material_id") == 1), None)
+    target = lines[0]
+    tmid = target.get("material_id")
     st, r = call(f"/api/v1/erp/wm/counts/{ct_id}/lines", "PUT", {"lines": [{"lineId": target["line_id"], "actualQuantity": str(float(target["book_quantity"]) + 5)}]}, token=keeper)
-    updated = next((l for l in ((r.get("data") or {}).get("lines") or []) if l.get("material_id") == 1), {})
+    updated = next((l for l in ((r.get("data") or {}).get("lines") or []) if l.get("material_id") == tmid), {})
     check("count save lines computes difference +5", st == 200 and abs(float(updated.get("difference_quantity") or 0) - 5.0) < 1e-6, updated)
-    s2 = stock_qty(1, 1)
+    s2 = stock_qty(tmid, 1)
     st, r = call(f"/api/v1/erp/wm/counts/{ct_id}/actions/post", "POST", token=keeper)
     d = r.get("data") or {}
     check("count post -> COMPLETED, line ADJUSTED", st == 200 and d.get("status") == "COMPLETED" and any(l.get("status") == "ADJUSTED" for l in (d.get("lines") or [])), (st, err(r)))
-    check("count post increases stock by 5", abs(stock_qty(1, 1) - (s2 + 5)) < 1e-6, (s2, stock_qty(1, 1)))
+    check("count post increases stock by 5", abs(stock_qty(tmid, 1) - (s2 + 5)) < 1e-6, (s2, stock_qty(tmid, 1)))
     txs = [t for t in tx_rows(ct_code) if t.get("tx_type") == "STOCK_ADJUST"]
     check("STOCK_ADJUST +5 tx written", len(txs) == 1 and txs[0].get("tx_flag") == 1 and abs(float(txs[0].get("tx_quantity") or 0) - 5.0) < 1e-6, txs)
     st, r = call(f"/api/v1/erp/wm/counts/{ct_id}/actions/post", "POST", token=keeper)
@@ -326,11 +327,12 @@ def main():
     ct2 = (r.get("data") or {}).get("plan_id")
     st, r = call(f"/api/v1/erp/wm/counts/{ct2}/actions/load", "POST", token=keeper)
     lines = (r.get("data") or {}).get("lines") or []
-    t2 = next((l for l in lines if l.get("material_id") == 1 and float(l.get("book_quantity") or 0) > 1), None)
-    s3 = stock_qty(1, 1)
+    t2 = next((l for l in lines if l.get("material_id") == tmid and float(l.get("book_quantity") or 0) > 1), None) or next((l for l in lines if float(l.get("book_quantity") or 0) > 1), None)
+    t2mid = t2.get("material_id")
+    s3 = stock_qty(t2mid, 1)
     st, r = call(f"/api/v1/erp/wm/counts/{ct2}/lines", "PUT", {"lines": [{"lineId": t2["line_id"], "actualQuantity": str(float(t2["book_quantity"]) - 1)}]}, token=keeper)
     st, r = call(f"/api/v1/erp/wm/counts/{ct2}/actions/post", "POST", token=keeper)
-    check("count post with shortfall -1 reduces stock", st == 200 and abs(stock_qty(1, 1) - (s3 - 1)) < 1e-6, (st, s3, stock_qty(1, 1)))
+    check("count post with shortfall -1 reduces stock", st == 200 and abs(stock_qty(t2mid, 1) - (s3 - 1)) < 1e-6, (st, s3, stock_qty(t2mid, 1)))
     st, r = call("/api/v1/erp/wm/counts", "POST", {"planName": "T6盘点三", "warehouseId": "1", "plannedDate": "2026-12-18"}, token=keeper)
     ct3 = (r.get("data") or {}).get("plan_id")
     st, r = call(f"/api/v1/erp/wm/counts/{ct3}/actions/cancel", "POST", token=keeper)
@@ -390,7 +392,7 @@ def main():
             leaf += len(top["children"])
         else:
             leaf += 1
-    check("admin routers 7 groups / 64 pages", st == 200 and len(data) == 7 and leaf == 64, (len(data), leaf))
+    check("admin routers 7 groups / 65 pages", st == 200 and len(data) == 7 and leaf == 65, (len(data), leaf))
     texts = json.dumps(data, ensure_ascii=False)
     check("routers localized (Purchase Contracts / Stock Taking)", "Purchase Contracts" in texts and "Stock Taking" in texts, texts[:120])
     st, rb = call("/getRouters", token=buyer, lang="zh")
@@ -402,8 +404,8 @@ def main():
     st, cov = call("/api/v1/system/i18n/coverage", token=ADMIN_TOKEN)
     d = cov.get("data") or {}
     ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
-    check("i18n coverage: 777 keys x 6 zero missing", st == 200 and d.get("keyCount") == 777 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
-    check("i18n coverage: menu 279 keys, status 144 keys", ns.get("menu", {}).get("keys") == 279 and ns.get("status", {}).get("keys") == 144, (ns.get("menu", {}).get("keys"), ns.get("status", {}).get("keys")))
+    check("i18n coverage: 786 keys x 6 zero missing", st == 200 and d.get("keyCount") == 786 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
+    check("i18n coverage: menu 283 / status 144 / table 81 / column 225", ns.get("menu", {}).get("keys") == 283 and ns.get("status", {}).get("keys") == 144 and ns.get("table", {}).get("keys") == 81 and ns.get("column", {}).get("keys") == 225, {k: v.get("keys") for k, v in ns.items()})
 
     print(f"\nRESULT: {P} passed, {F} failed")
     return 0 if F == 0 else 1

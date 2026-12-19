@@ -117,6 +117,7 @@ pub fn router() -> Router<AppState> {
         .route("/im/messages/{id}", get(day7_docs::im_get).put(day7_docs::im_update).delete(day7_docs::im_remove))
         .route("/im/messages/{id}/actions/{action}", post(day7_docs::im_action))
         .route("/pay/orders", get(day7_docs::pay_list).post(day7_docs::pay_create))
+        .route("/pay/orders/summary", get(day7_extra::pay_summary))
         .route("/pay/orders/{id}", get(day7_docs::pay_get).put(day7_docs::pay_update).delete(day7_docs::pay_remove))
         .route("/pay/orders/{id}/actions/{action}", post(day7_docs::pay_action))
         // ---- 报表中心（SQL 数据集报表 CRUD + 运行 + CSV 导出） ----
@@ -178,6 +179,9 @@ pub fn router() -> Router<AppState> {
         .route("/prd/subcontracts/{id}/actions/{action}", post(production_docs::subcontract_action))
         .route("/prd/boms", get(production_docs::bom_list).post(production_docs::bom_create))
         .route("/prd/boms/{id}", get(production_docs::bom_get).put(production_docs::bom_update).delete(production_docs::bom_remove))
+        .route("/prd/boms/{id}/activate", post(production_extra::bom_activate))
+        .route("/prd/boms/{id}/alternatives", get(production_extra::bom_alternatives).post(production_extra::bom_alternative_create))
+        .route("/prd/bom-alternatives/{id}", axum::routing::delete(production_extra::bom_alternative_remove))
         .route("/wm/prd-issues", get(production_docs::prdissue_list).post(production_docs::prdissue_create))
         .route("/wm/prd-issues/{id}", get(production_docs::prdissue_get).put(production_docs::prdissue_update).delete(production_docs::prdissue_remove))
         .route("/wm/prd-issues/{id}/actions/{action}", post(production_docs::prdissue_action))

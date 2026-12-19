@@ -1,3 +1,4 @@
+use hede_ERP_common::i18n::{t, Locale};
 use hede_ERP_common::AppError;
 use hede_ERP_domain::erp::{Material, MaterialCreate, MaterialUpdate};
 use rust_decimal::Decimal;
@@ -5,7 +6,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 const COLS: &str = "material_id, tenant_id, material_code, material_name, material_spec, material_desc, category_id, base_uom_id, purchase_uom_id, inventory_uom_id, sale_uom_id, material_type, source_type, is_batch_manage, is_serial_manage, safety_stock, min_stock, max_stock, standard_cost, reference_price, status, quality_status, shelf_life, weight, volume, remark, create_time, update_time, del_flag, inspection_required, allow_mixed_lot, tracking_version, tracking_stage, sn_rule_id, batch_rule_id";
 
-const LIST_FILTER: &str = "del_flag = '0' \
+const LIST_FILTER: &str = "del_flag = '0' AND tenant_id = $3 \
     AND ($1::text IS NULL OR material_code ILIKE '%' || $1 || '%' OR material_name ILIKE '%' || $1 || '%') \
     AND ($2::smallint IS NULL OR status = $2)";
 
@@ -15,14 +16,16 @@ pub async fn list(
     status: Option<i16>,
     page: i64,
     page_size: i64,
+    tenant: &str,
 ) -> Result<(Vec<Material>, i64), sqlx::Error> {
     let offset = (page - 1) * page_size;
     let sql = format!(
-        "SELECT {COLS} FROM bd_material WHERE {LIST_FILTER} ORDER BY material_id DESC LIMIT $3 OFFSET $4"
+        "SELECT {COLS} FROM bd_material WHERE {LIST_FILTER} ORDER BY material_id DESC LIMIT $4 OFFSET $5"
     );
     let items = sqlx::query_as::<_, Material>(sqlx::AssertSqlSafe(sql))
         .bind(keyword.clone())
         .bind(status)
+        .bind(tenant)
         .bind(page_size)
         .bind(offset)
         .fetch_all(pool)
@@ -32,33 +35,42 @@ pub async fn list(
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql))
         .bind(keyword)
         .bind(status)
+        .bind(tenant)
         .fetch_one(pool)
         .await?;
     Ok((items, total))
 }
 
-pub async fn get(pool: &PgPool, id: i64) -> Result<Option<Material>, sqlx::Error> {
-    let sql = format!("SELECT {COLS} FROM bd_material WHERE material_id = $1 AND del_flag = '0'");
+pub async fn get(pool: &PgPool, id: i64, tenant: &str) -> Result<Option<Material>, sqlx::Error> {
+    let sql = format!("SELECT {COLS} FROM bd_material WHERE material_id = $1 AND tenant_id = $2 AND del_flag = '0'");
     sqlx::query_as::<_, Material>(sqlx::AssertSqlSafe(sql))
         .bind(id)
+        .bind(tenant)
         .fetch_optional(pool)
         .await
 }
 
-pub async fn create(pool: &PgPool, input: MaterialCreate) -> Result<Material, AppError> {
+pub async fn create(pool: &PgPool, input: MaterialCreate, tenant: &str, locale: Locale) -> Result<Material, AppError> {
     let name = input.material_name.trim().to_string();
     if name.is_empty() {
-        return Err(AppError::BadRequest("物料名称不能为空".into()));
+        return Err(AppError::BadRequest(t(locale, "material.name_required").to_string()));
     }
     let material_type = input.material_type.unwrap_or(1);
     if !(1..=4).contains(&material_type) {
-        return Err(AppError::BadRequest("物料类型必须为 1-4".into()));
+        return Err(AppError::BadRequest(t(locale, "material.type_invalid").to_string()));
     }
     if input.category_id <= 0 {
-        return Err(AppError::BadRequest("物料分类不能为空".into()));
+        return Err(AppError::BadRequest(t(locale, "material.category_required").to_string()));
     }
 
     let mut tx: Transaction<'_, Postgres> = pool.begin().await?;
+    // 迁移数据中的物料主键为雪花 ID，先把序列对齐到当前最大值再取下一个，避免主键冲突
+    let _ = sqlx::query(
+        "SELECT setval(pg_get_serial_sequence('bd_material','material_id'), \
+         GREATEST((SELECT COALESCE(MAX(material_id), 0) FROM bd_material), 1), true)",
+    )
+    .execute(&mut *tx)
+    .await?;
     let id: i64 = sqlx::query_scalar(
         "SELECT nextval(pg_get_serial_sequence('bd_material','material_id'))",
     )
@@ -80,7 +92,7 @@ pub async fn create(pool: &PgPool, input: MaterialCreate) -> Result<Material, Ap
 
     let result = sqlx::query(sql)
         .bind(id)
-        .bind("000000")
+        .bind(tenant)
         .bind(&code)
         .bind(&name)
         .bind(&input.material_spec)
@@ -115,40 +127,41 @@ pub async fn create(pool: &PgPool, input: MaterialCreate) -> Result<Material, Ap
     match result {
         Ok(_) => {}
         Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23505") => {
-            return Err(AppError::BadRequest("物料编码已存在".into()));
+            return Err(AppError::BadRequest(t(locale, "material.code_exists").to_string()));
         }
         Err(err) => return Err(err.into()),
     }
 
     tx.commit().await?;
-    get(pool, id)
+    get(pool, id, tenant)
         .await?
-        .ok_or_else(|| AppError::Internal("物料创建后未找到".into()))
+        .ok_or_else(|| AppError::Internal(t(locale, "material.create_missing").to_string()))
 }
 
-pub async fn update(pool: &PgPool, input: MaterialUpdate) -> Result<Material, AppError> {
+pub async fn update(pool: &PgPool, input: MaterialUpdate, tenant: &str, locale: Locale) -> Result<Material, AppError> {
     let mut tx = pool.begin().await?;
     let sql = format!(
-        "SELECT {COLS} FROM bd_material WHERE material_id = $1 AND del_flag = '0' FOR UPDATE"
+        "SELECT {COLS} FROM bd_material WHERE material_id = $1 AND tenant_id = $2 AND del_flag = '0' FOR UPDATE"
     );
     let existing = sqlx::query_as::<_, Material>(sqlx::AssertSqlSafe(sql))
         .bind(input.material_id)
+        .bind(tenant)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or_else(|| AppError::NotFound(format!("物料 {} 不存在", input.material_id)))?;
+        .ok_or_else(|| AppError::NotFound(t(locale, "material.not_found").to_string()))?;
 
     let material_name = input
         .material_name
         .unwrap_or_else(|| existing.material_name.clone());
     if material_name.trim().is_empty() {
-        return Err(AppError::BadRequest("物料名称不能为空".into()));
+        return Err(AppError::BadRequest(t(locale, "material.name_required").to_string()));
     }
     let material_code = input
         .material_code
         .unwrap_or_else(|| existing.material_code.clone());
     let material_type = input.material_type.unwrap_or(existing.material_type);
     if !(1..=4).contains(&material_type) {
-        return Err(AppError::BadRequest("物料类型必须为 1-4".into()));
+        return Err(AppError::BadRequest(t(locale, "material.type_invalid").to_string()));
     }
 
     let sql = "UPDATE bd_material SET \
@@ -159,7 +172,7 @@ pub async fn update(pool: &PgPool, input: MaterialUpdate) -> Result<Material, Ap
         status=$21, quality_status=$22, shelf_life=$23, weight=$24, volume=$25, remark=$26, \
         inspection_required=$27, allow_mixed_lot=$28, sn_rule_id=$29, batch_rule_id=$30, \
         tracking_version = tracking_version + 1, update_time = now() \
-        WHERE material_id=$1 AND tracking_version=$31 AND del_flag='0'";
+        WHERE material_id=$1 AND tracking_version=$31 AND del_flag='0' AND tenant_id=$32";
 
     let result = sqlx::query(sql)
         .bind(input.material_id)
@@ -193,34 +206,34 @@ pub async fn update(pool: &PgPool, input: MaterialUpdate) -> Result<Material, Ap
         .bind(input.sn_rule_id.or(existing.sn_rule_id))
         .bind(input.batch_rule_id.or(existing.batch_rule_id))
         .bind(existing.tracking_version)
+        .bind(tenant)
         .execute(&mut *tx)
         .await;
 
     match result {
         Ok(done) if done.rows_affected() == 0 => {
-            return Err(AppError::Conflict(
-                "物料已被其他操作修改，请刷新后重试".into(),
-            ));
+            return Err(AppError::Conflict(t(locale, "material.concurrent").to_string()));
         }
         Ok(_) => {}
         Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23505") => {
-            return Err(AppError::BadRequest("物料编码已存在".into()));
+            return Err(AppError::BadRequest(t(locale, "material.code_exists").to_string()));
         }
         Err(err) => return Err(err.into()),
     }
 
     tx.commit().await?;
-    get(pool, input.material_id)
+    get(pool, input.material_id, tenant)
         .await?
-        .ok_or_else(|| AppError::Internal("物料更新后未找到".into()))
+        .ok_or_else(|| AppError::Internal(t(locale, "material.update_missing").to_string()))
 }
 
-pub async fn soft_delete(pool: &PgPool, ids: &[i64]) -> Result<u64, sqlx::Error> {
+pub async fn soft_delete(pool: &PgPool, ids: &[i64], tenant: &str) -> Result<u64, sqlx::Error> {
     let done = sqlx::query(
         "UPDATE bd_material SET del_flag = '1', update_time = now() \
-         WHERE material_id = ANY($1) AND del_flag = '0'",
+         WHERE material_id = ANY($1) AND tenant_id = $2 AND del_flag = '0'",
     )
     .bind(ids)
+    .bind(tenant)
     .execute(pool)
     .await?;
     Ok(done.rows_affected())

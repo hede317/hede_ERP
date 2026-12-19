@@ -249,7 +249,7 @@ static BOM: BillSpec = BillSpec {
     status_col: "",
     initial_status: "",
     editable: &[],
-    select: "bom_id, parent_material_id, (SELECT m.material_code FROM bd_material m WHERE m.material_id = bd_bom.parent_material_id) AS material_code, (SELECT m.material_name FROM bd_material m WHERE m.material_id = bd_bom.parent_material_id) AS material_name, bom_version, bom_name, bom_type, effective_date, expiry_date, remark, create_time",
+    select: "bom_id, parent_material_id, (SELECT m.material_code FROM bd_material m WHERE m.material_id = bd_bom.parent_material_id) AS material_code, (SELECT m.material_name FROM bd_material m WHERE m.material_id = bd_bom.parent_material_id) AS material_name, bom_version, bom_name, bom_type, COALESCE(is_current, 0) AS is_current, effective_date, expiry_date, remark, create_time",
     extra_select: "(SELECT COUNT(*) FROM bd_bom_detail l WHERE l.bom_id = bd_bom.bom_id AND l.del_flag = '0') AS line_count",
     search: "(CAST($1 AS text) IS NULL OR bom_name ILIKE '%' || $1 || '%' OR bom_version ILIKE '%' || $1 || '%' OR bom_type ILIKE '%' || $1 || '%' OR remark ILIKE '%' || $1 || '%')",
     lookups: &[],

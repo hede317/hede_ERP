@@ -79,7 +79,7 @@ pub fn router() -> Router<AppState> {
 }
 
 fn ok(data: Value) -> Json<Value> {
-    Json(json!({"code": 200, "msg": "操作成功", "data": data}))
+    Json(json!({"code": 200, "msg": t(Locale::Zh, "ok"), "data": data}))
 }
 
 fn ok_l(locale: Locale, data: Value) -> Json<Value> {

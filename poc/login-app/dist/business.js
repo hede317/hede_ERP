@@ -1996,6 +1996,11 @@
         if (!can(spec.perm + ":" + a.name)) return;
         actions += '<button type="button" class="btn-link' + (a.kind ? " btn-link--" + a.kind : "") + '" data-act="action" data-action="' + esc(a.name) + '"' + base + esc(t(a.label)) + "</button>";
       });
+      (spec.rowActions || []).forEach(function (ra) {
+        if (ra.when && !ra.when(r)) return;
+        if (ra.perm && !can(ra.perm)) return;
+        actions += '<button type="button" class="btn-link' + (ra.kind ? " btn-link--" + ra.kind : "") + '" data-act="row-action" data-row-action="' + esc(ra.name) + '"' + base + esc(t(ra.labelKey)) + "</button>";
+      });
       var cells = columns.map(function (c) { return '<td class="' + (c.mono ? "mono" : c.kind === "money" || c.kind === "qty" || c.kind === "number" || c.kind === "rate" ? "num" : "") + '">' + esc(docFmt(r[c.col], c.kind)) + "</td>"; }).join("");
       if (spec.statuses) cells += '<td><span class="tag ' + (spec.tag[status] || "tag--muted") + '">' + esc(tEnum(spec.statusPrefix, status)) + "</span></td>";
       return "<tr>" + cells + '<td class="actions-cell">' + actions + "</td></tr>";
@@ -2064,6 +2069,11 @@
             await api("POST", spec.api + "/" + id + "/actions/" + actionName);
             root.toast(t("docActionDone"), "success");
             await reload();
+          }
+          if (act === "row-action") {
+            var rowActionName = button.getAttribute("data-row-action");
+            var rowAction = (spec.rowActions || []).filter(function (ra) { return ra.name === rowActionName; })[0];
+            if (rowAction && rowAction.onClick) await rowAction.onClick(row, reload);
           }
         } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
       });
@@ -3406,14 +3416,24 @@
   registerDoc({
     route: "erp/bom/index", api: "/api/v1/erp/prd/boms", perm: "prd:bom", pk: "bom_id",
     titleKey: "bomTitle", descKey: "bomDesc", newKey: "newBom", editKey: "editBom",
-    labels: { bom_name: "colBomName", bom_version: "colBomVersion", bom_type: "colBomType", source_type: "colType", parent_material_id: "colParentMaterial", effective_date: "colEffectiveDate", expiry_date: "colExpiryDate", material_code: "colMaterialCode", material_name: "colMaterialName", child_material_id: "colChildMaterial", quantity_per_parent: "colQtyPerParent", loss_rate: "colLossRate", line_count: "colLines", remark: "colRemark" },
+    labels: { bom_name: "colBomName", bom_version: "colBomVersion", bom_type: "colBomType", source_type: "colType", parent_material_id: "colParentMaterial", effective_date: "colEffectiveDate", expiry_date: "colExpiryDate", material_code: "colMaterialCode", material_name: "colMaterialName", child_material_id: "colChildMaterial", quantity_per_parent: "colQtyPerParent", loss_rate: "colLossRate", line_count: "colLines", is_current: "bomIsCurrent", remark: "colRemark" },
     columns: [
       { col: "bom_name", label: "colBomName" },
       { col: "material_code", label: "colMaterialCode" },
       { col: "material_name", label: "colMaterialName" },
       { col: "bom_version", label: "colBomVersion" },
       { col: "bom_type", label: "colBomType" },
+      { col: "is_current", kind: "flag", label: "bomIsCurrent" },
       { col: "line_count", kind: "qty", label: "colLines" },
+    ],
+    rowActions: [
+      { name: "activate", labelKey: "bomActivate", perm: "prd:bom:activate", kind: "ok", when: function (r) { return String(r.is_current) !== "1"; }, onClick: async function (row, reload) {
+        if (!(await root.confirm(t("docActionConfirm", { action: t("bomActivate") }), t("bomActivate")))) return;
+        await api("POST", "/api/v1/erp/prd/boms/" + row.bom_id + "/activate");
+        root.toast(t("docActionDone"), "success");
+        await reload();
+      } },
+      { name: "alternatives", labelKey: "bomAlternatives", perm: "prd:bom:alternate", onClick: function (row) { return openBomAlternatives(row); } },
     ],
     fields: [
       { col: "bom_name", kind: "text", required: true },
@@ -4256,6 +4276,18 @@
     root.openModal({
       title: t("rptRunTitle") + " · " + (row && row.name ? row.name : ""), size: "xl", body: html,
       footer: [
+        { label: t("rptExportExcel"), id: "rpt-export-excel", onClick: async function (h, btn) {
+          btn.disabled = true;
+          try {
+            var xlsRes = await api("GET", "/api/v1/erp/rpt/definitions/" + reportId + "/run?format=excel");
+            var xml = (xlsRes.data && xlsRes.data.excel) || "";
+            var blob = new Blob([xml], { type: "application/vnd.ms-excel;charset=utf-8" });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement("a"); a.href = url; a.download = ((row && row.code) || "report") + ".xls"; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            root.toast(t("rptExported"), "success");
+          } catch (error) { h.body.querySelector("#rpt-run-error").textContent = error.message; } finally { btn.disabled = false; }
+        } },
         { label: t("rptExport"), id: "rpt-export", onClick: async function (h, btn) {
           btn.disabled = true;
           try {
@@ -4406,8 +4438,9 @@
   registerDoc({
     route: "erp/pay_order/index", api: "/api/v1/erp/pay/orders", perm: "pay:order", pk: "order_id", noCol: "order_number",
     titleKey: "payTitle", descKey: "payDesc", newKey: "newPay", editKey: "editPay",
-    statusCol: "order_status", statusPrefix: "pay", statuses: ["UNPAID", "PAID", "CANCELLED"], editable: ["UNPAID"], filterable: true,
-    tag: { UNPAID: "tag--warn", PAID: "tag--ok", CANCELLED: "tag--muted" },
+    statusCol: "order_status", statusPrefix: "pay", statuses: ["UNPAID", "PAID", "REFUNDED", "CANCELLED"], editable: ["UNPAID"], filterable: true,
+    extraButtons: [{ id: "pay-summary-btn", labelKey: "paySummary", perm: "pay:order:list", onClick: function () { openPaySummary(); } }],
+    tag: { UNPAID: "tag--warn", PAID: "tag--ok", REFUNDED: "tag--warn", CANCELLED: "tag--muted" },
     labels: { order_number: "colOrderNumber", third_number: "colThirdNumber", order_status: "colOrderStatus", biz_type: "colBizType", biz_id: "colBizId", client_id: "colClientName", total_amount: "colTotalAmount", actual_amount: "colActualAmount", order_content: "colOrderContent", pay_type: "colPayType", pay_time: "colPayTime" },
     columns: [
       { col: "order_number", mono: true, label: "colOrderNumber" },
@@ -4428,6 +4461,7 @@
     ],
     actions: [
       { name: "pay", from: ["UNPAID"], label: "docPay", kind: "ok" },
+      { name: "refund", from: ["PAID"], label: "payRefund", kind: "warn" },
       { name: "cancel", from: ["UNPAID"], label: "docCancel", kind: "warn" },
     ],
   });
@@ -5208,6 +5242,87 @@
     });
   }
   root.registerPage("system/cache", renderCacheMonitor);
+
+  // ==================== Day 10：BOM 替代料弹窗 / 支付对账汇总 ====================
+  async function openBomAlternatives(bomRow) {
+    var options = await fetchOptions(true);
+    var detail = (await api("GET", "/api/v1/erp/prd/boms/" + bomRow.bom_id)).data || {};
+    var altRes = await api("GET", "/api/v1/erp/prd/boms/" + bomRow.bom_id + "/alternatives");
+    var items = (altRes.data && altRes.data.items) || [];
+    var lines = detail.lines || [];
+    var detailOptions = [{ value: "", label: "—" }].concat(lines.map(function (l) {
+      return { value: String(l.detail_id), label: (l.material_code || "") + " · " + (l.material_name || "") + " × " + l.quantity_per_parent };
+    }));
+    var rows = items.map(function (r) {
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc((r.detail_material_code || "") + " " + (r.detail_material_name || "")) + "</td>" +
+        '<td class="mono">' + esc((r.alt_material_code || "") + " " + (r.alt_material_name || "")) + "</td>" +
+        '<td class="num">' + esc(formatQty(r.alt_quantity)) + "</td>" +
+        '<td class="num">' + esc(r.priority) + "</td>" +
+        "<td>" + esc(r.substitution_type || "—") + "</td>" +
+        "<td>" + esc(r.remark || "—") + "</td>" +
+        '<td class="actions-cell">' + (can("prd:bom:alternate") ? '<button type="button" class="btn-link btn-link--danger" data-alt-del="' + esc(r.alternative_id) + '">' + esc(t("delete")) + "</button>" : "—") + "</td></tr>"
+      );
+    }).join("");
+    var body = '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colBomDetailMaterial")) + "</th><th>" + esc(t("colAltMaterial")) + '</th><th class="num">' + esc(t("colAltQty")) + '</th><th class="num">' + esc(t("colPriority")) + "</th><th>" + esc(t("colSubstitutionType")) + "</th><th>" + esc(t("colRemark")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>";
+    var footer = [];
+    if (can("prd:bom:alternate")) {
+      body += '<div class="modal-subhead"><h4 class="panel-title">' + esc(t("bomAltAdd")) + '</h4></div><div class="form-grid">' +
+        fieldHtml(t("colBomDetailMaterial"), selectHtml("alt-detail", detailOptions, ""), { required: true }) +
+        fieldHtml(t("colAltMaterial"), selectHtml("alt-material", docOptions(options, "material"), ""), { required: true }) +
+        fieldHtml(t("colAltQty"), '<input class="input input--num" id="alt-qty" inputmode="decimal" value="1">', { required: true }) +
+        fieldHtml(t("colPriority"), '<input class="input input--num" id="alt-priority" inputmode="numeric" value="1">') +
+        fieldHtml(t("colSubstitutionType"), selectHtml("alt-type", [{ value: "FULL", label: "FULL" }, { value: "PARTIAL", label: "PARTIAL" }], "FULL")) +
+        fieldHtml(t("colRemark"), '<input class="input" id="alt-remark">', { full: true }) +
+        '</div><p class="modal-error" id="alt-error"></p>';
+      footer.push({ label: t("bomAltAdd"), kind: "primary", id: "alt-add", onClick: async function (h, btn) {
+        var errEl = h.body.querySelector("#alt-error"); errEl.textContent = "";
+        var detailId = h.body.querySelector("#alt-detail").value;
+        var altMaterialId = h.body.querySelector("#alt-material").value;
+        var qty = h.body.querySelector("#alt-qty").value.trim();
+        if (!detailId || !altMaterialId || !qty) { errEl.textContent = t("billRequired"); return; }
+        btn.disabled = true;
+        try {
+          await api("POST", "/api/v1/erp/prd/boms/" + bomRow.bom_id + "/alternatives", { detailId: detailId, altMaterialId: altMaterialId, altQuantity: qty, priority: h.body.querySelector("#alt-priority").value.trim() || "1", substitutionType: h.body.querySelector("#alt-type").value, remark: h.body.querySelector("#alt-remark").value.trim() });
+          root.toast(t("savedOk"), "success");
+          h.close();
+          await openBomAlternatives(bomRow);
+        } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+      } });
+    }
+    footer.push({ label: t("close"), onClick: function (h) { h.close(); } });
+    var modal = root.openModal({ title: t("bomAlternativesTitle") + (bomRow.bom_version ? " · " + bomRow.bom_version : ""), size: "xl", body: body, footer: footer });
+    Array.prototype.forEach.call(modal.body.querySelectorAll("[data-alt-del]"), function (button) {
+      button.addEventListener("click", async function () {
+        try {
+          if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+          await api("DELETE", "/api/v1/erp/prd/bom-alternatives/" + button.getAttribute("data-alt-del"));
+          root.toast(t("deletedOk"), "success");
+          modal.close();
+          await openBomAlternatives(bomRow);
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  async function openPaySummary() {
+    var res = await api("GET", "/api/v1/erp/pay/orders/summary");
+    var data = res.data || {};
+    var items = data.items || [];
+    var total = data.total || {};
+    var rows = items.map(function (r) {
+      return "<tr><td>" + esc(tEnum("pay", r.status)) + '</td><td class="num">' + esc(r.cnt) + '</td><td class="num">' + esc(root.formatMoney(r.total_amount)) + '</td><td class="num">' + esc(root.formatMoney(r.actual_amount)) + "</td></tr>";
+    }).join("");
+    rows += '<tr style="font-weight:600"><td>' + esc(t("totalRow")) + '</td><td class="num">' + esc(total.cnt || 0) + '</td><td class="num">' + esc(root.formatMoney(total.total_amount || 0)) + '</td><td class="num">' + esc(root.formatMoney(total.actual_amount || 0)) + "</td></tr>";
+    root.openModal({
+      title: t("paySummaryTitle"),
+      size: "lg",
+      body: '<div id="pay-summary-panel"><div class="table-wrap"><table><thead><tr><th>' + esc(t("paySummaryStatus")) + '</th><th class="num">' + esc(t("paySummaryCount")) + '</th><th class="num">' + esc(t("paySummaryTotal")) + '</th><th class="num">' + esc(t("paySummaryActual")) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div></div>",
+      footer: [{ label: t("close"), onClick: function (h) { h.close(); } }],
+    });
+  }
 
   root.registerPage("erp/requisition/index", renderRequisitions);
   root.registerPage("erp/purchase/index", renderPurchase);

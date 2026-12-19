@@ -2,7 +2,7 @@
 //! 表无 del_flag：草稿删除为物理删除；确认退料（CONFIRMED）时按明细增加库存并写 PRD_RETURN 流水。
 //! 草稿可取消（CANCELLED）；已确认不可再改。
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::bill::camel;
@@ -593,4 +594,182 @@ pub async fn mrp_explode(
     row["lines"] = Value::Array(lines);
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(row)))
+}
+
+
+// ---------------------------------------------------------------------------
+// Day 10：BOM 多版本生效切换 + 替代料
+// ---------------------------------------------------------------------------
+
+async fn bom_exists(conn: &mut sqlx::PgConnection, bom_id: i64, tenant: &str) -> Result<bool, sqlx::Error> {
+    Ok(util::scalar(
+        conn,
+        "SELECT 1::text FROM bd_bom WHERE bom_id = CAST($1 AS bigint) AND del_flag = '0' AND tenant_id = $2",
+        &[util::opt(bom_id), util::opt(tenant)],
+    )
+    .await?
+    .is_some())
+}
+
+const BOM_ALT_SELECT: &str = "SELECT row_to_json(t)::text FROM (     SELECT a.alternative_id, a.bom_id, a.detail_id,            (SELECT m.material_code FROM bd_bom_detail d JOIN bd_material m ON m.material_id = d.child_material_id WHERE d.detail_id = a.detail_id) AS detail_material_code,            (SELECT m.material_name FROM bd_bom_detail d JOIN bd_material m ON m.material_id = d.child_material_id WHERE d.detail_id = a.detail_id) AS detail_material_name,            a.alt_material_id, a.alt_material_code, a.alt_material_name, a.alt_quantity, a.priority, a.substitution_type,            a.effective_date, a.expiry_date, a.remark     FROM bd_bom_alternative a WHERE a.alternative_id = CAST($1 AS bigint) AND a.tenant_id = $2 AND a.del_flag = '0') t";
+
+pub async fn bom_activate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(bom_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT bom_id, parent_material_id, COALESCE(is_current, 0) AS is_current          FROM bd_bom WHERE bom_id = CAST($1 AS bigint) AND del_flag = '0' AND tenant_id = $2) t",
+        &[util::opt(bom_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    let parent = row.get("parent_material_id").and_then(util::value_as_i64).unwrap_or(0);
+    util::exec(
+        conn,
+        "UPDATE bd_bom SET is_current = CASE WHEN bom_id = CAST($1 AS bigint) THEN 1 ELSE 0 END, update_time = now() \
+         WHERE parent_material_id = CAST($2 AS bigint) AND del_flag = '0' AND tenant_id = $3",
+        &[util::opt(bom_id), util::opt(parent), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "bomId": bom_id,
+        "parentMaterialId": parent,
+        "isCurrent": 1,
+    }))))
+}
+
+pub async fn bom_alternatives(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(bom_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    if !bom_exists(&mut conn, bom_id, &auth.tenant_id).await? {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    let kw = query.kw();
+    let sql = "SELECT row_to_json(t)::text FROM (         SELECT a.alternative_id, a.bom_id, a.detail_id,                (SELECT m.material_code FROM bd_bom_detail d JOIN bd_material m ON m.material_id = d.child_material_id WHERE d.detail_id = a.detail_id) AS detail_material_code,                (SELECT m.material_name FROM bd_bom_detail d JOIN bd_material m ON m.material_id = d.child_material_id WHERE d.detail_id = a.detail_id) AS detail_material_name,                a.alt_material_id, a.alt_material_code, a.alt_material_name, a.alt_quantity, a.priority, a.substitution_type,                a.effective_date, a.expiry_date, a.remark         FROM bd_bom_alternative a         WHERE a.bom_id = CAST($1 AS bigint) AND a.tenant_id = $2 AND a.del_flag = '0'           AND (CAST($3 AS text) IS NULL OR COALESCE(a.alt_material_code, '') ILIKE '%' || $3 || '%'                OR COALESCE(a.alt_material_name, '') ILIKE '%' || $3 || '%' OR COALESCE(a.remark, '') ILIKE '%' || $3 || '%')         ORDER BY a.priority, a.alternative_id) t";
+    let items = util::rows(&mut conn, sql, &[util::opt(bom_id), util::opt(&auth.tenant_id), kw]).await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": items.len() as i64,
+        "bomId": bom_id,
+    }))))
+}
+
+pub async fn bom_alternative_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(bom_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let Some(detail_id) = body_text(&body, "detail_id").and_then(|v| v.parse::<i64>().ok()) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let Some(alt_material_id) = body_text(&body, "alt_material_id").and_then(|v| v.parse::<i64>().ok()) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let Some(alt_qty_micro) = body.get("altQuantity").or_else(|| body.get("alt_quantity")).and_then(util::parse_qty) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    if alt_qty_micro <= 0 {
+        return Err(util::bad(locale, "bill.line_invalid"));
+    }
+    let priority = body_text(&body, "priority").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1);
+    let substitution_type = body_text(&body, "substitution_type").unwrap_or_else(|| "FULL".to_string());
+    let effective_date = util::optional_date(locale, body_text(&body, "effective_date").as_deref())?;
+    let expiry_date = util::optional_date(locale, body_text(&body, "expiry_date").as_deref())?;
+    let remark = body_text(&body, "remark");
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    if !bom_exists(conn, bom_id, &auth.tenant_id).await? {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    let detail_ok = util::scalar(
+        conn,
+        "SELECT 1::text FROM bd_bom_detail WHERE detail_id = CAST($1 AS bigint) AND bom_id = CAST($2 AS bigint) AND del_flag = '0' AND tenant_id = $3",
+        &[util::opt(detail_id), util::opt(bom_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if detail_ok.is_none() {
+        return Err(util::bad(locale, "bill.lookup_invalid"));
+    }
+    let Some(material) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT material_id, material_code, material_name FROM bd_material \
+         WHERE material_id = CAST($1 AS bigint) AND del_flag = '0' AND tenant_id = $2) t",
+        &[util::opt(alt_material_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::bad(locale, "bill.lookup_invalid"));
+    };
+    let alternative_id = util::next_id(conn, "bd_bom_alternative", "alternative_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO bd_bom_alternative (alternative_id, tenant_id, detail_id, bom_id, alt_material_id, alt_material_code, alt_material_name, \
+             alt_quantity, priority, substitution_type, effective_date, expiry_date, status, remark, create_dept, create_by, create_time, update_time, del_flag) \
+         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS bigint), CAST($5 AS bigint), $6, $7, \
+             CAST($8 AS numeric), CAST($9 AS int), $10, CAST($11 AS date), CAST($12 AS date), 1, $13, 103, CAST($14 AS bigint), now(), now(), '0')",
+        &[
+            util::opt(alternative_id),
+            util::opt(&auth.tenant_id),
+            util::opt(detail_id),
+            util::opt(bom_id),
+            util::opt(alt_material_id),
+            material.get("material_code").and_then(Value::as_str).map(str::to_string),
+            material.get("material_name").and_then(Value::as_str).map(str::to_string),
+            util::opt(util::format_scaled(alt_qty_micro, 6)),
+            util::opt(priority),
+            util::opt(&substitution_type),
+            effective_date,
+            expiry_date,
+            remark,
+            util::opt(auth.user_id),
+        ],
+    )
+    .await?;
+    let row = util::one(conn, BOM_ALT_SELECT, &[util::opt(alternative_id), util::opt(&auth.tenant_id)])
+        .await?
+        .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn bom_alternative_remove(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(alternative_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "UPDATE bd_bom_alternative SET del_flag = '1', update_time = now() \
+         WHERE alternative_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'",
+        &[util::opt(alternative_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if affected == 0 {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    Ok(Json(ApiEnvelope::ok(json!({ "deleted": 1 }))))
 }

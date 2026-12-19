@@ -3,7 +3,7 @@
 //! 列表（分页/关键字/状态筛选）、详情（含明细）、新增、修改、删除（软删）、状态动作（`/{id}/actions/{action}`）。
 //! 金额规则：数量 6 位小数微单位、单价按分，行金额/税额四舍五入 half-up 后写回明细行并汇总到抬头。
 
-use axum::extract::{Extension, Query, State};
+use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -13,7 +13,6 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
-use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::util::{self, ListQuery};

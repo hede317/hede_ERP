@@ -4,6 +4,7 @@
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use hede_ERP_common::i18n::{t, Locale};
 use hede_ERP_common::AppError;
 use hede_ERP_domain::erp::{
     MaterialCreate, MaterialUpdate, SalesOrderCreate, SalesOrderUpdate,
@@ -55,7 +56,7 @@ async fn material_list(
     Query(query): Query<MaterialListQuery>,
 ) -> Json<Value> {
     let (page, page_size) = page_params(query.page, query.page_size);
-    match material::list(&state.pool, query.keyword, query.status, page, page_size).await {
+    match material::list(&state.pool, query.keyword, query.status, page, page_size, "000000").await {
         Ok((items, total)) => table(items, total),
         Err(err) => fail(AppError::from(err)),
     }
@@ -65,9 +66,9 @@ async fn material_get(
     State(state): State<AppState>,
     Path(material_id): Path<i64>,
 ) -> Json<Value> {
-    match material::get(&state.pool, material_id).await {
+    match material::get(&state.pool, material_id, "000000").await {
         Ok(Some(item)) => ok(item),
-        Ok(None) => fail(AppError::NotFound(format!("物料 {material_id} 不存在"))),
+        Ok(None) => fail(AppError::NotFound(t(Locale::Zh, "material.not_found").to_string())),
         Err(err) => fail(AppError::from(err)),
     }
 }
@@ -76,7 +77,7 @@ async fn material_add(
     State(state): State<AppState>,
     Json(payload): Json<MaterialCreate>,
 ) -> Json<Value> {
-    match material::create(&state.pool, payload).await {
+    match material::create(&state.pool, payload, "000000", Locale::Zh).await {
         Ok(item) => ok(item),
         Err(err) => fail(err),
     }
@@ -86,7 +87,7 @@ async fn material_edit(
     State(state): State<AppState>,
     Json(payload): Json<MaterialUpdate>,
 ) -> Json<Value> {
-    match material::update(&state.pool, payload).await {
+    match material::update(&state.pool, payload, "000000", Locale::Zh).await {
         Ok(item) => ok(item),
         Err(err) => fail(err),
     }
@@ -102,11 +103,11 @@ async fn material_remove(
         .map(|value| value.trim().parse::<i64>())
         .collect();
     match parsed {
-        Ok(ids) if !ids.is_empty() => match material::soft_delete(&state.pool, &ids).await {
+        Ok(ids) if !ids.is_empty() => match material::soft_delete(&state.pool, &ids, "000000").await {
             Ok(deleted) => ok(json!({"deleted": deleted})),
             Err(err) => fail(AppError::from(err)),
         },
-        _ => fail(AppError::BadRequest("物料ID格式不正确".into())),
+        _ => fail(AppError::BadRequest(t(Locale::Zh, "material.id_invalid").to_string())),
     }
 }
 

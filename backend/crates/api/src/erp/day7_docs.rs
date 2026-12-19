@@ -169,6 +169,7 @@ static PAY_FIELDS: &[Field] = &[
 static PAY_ACTIONS: &[Action] = &[
     Action { name: "pay", from: &["UNPAID"], to: "PAID", effect: Effect::None, stamp_now: &["pay_time"] },
     Action { name: "cancel", from: &["UNPAID"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
+    Action { name: "refund", from: &["PAID"], to: "REFUNDED", effect: Effect::None, stamp_now: &[] },
 ];
 static PAY_ORDER: BillSpec = BillSpec {
     table: "pay_order",

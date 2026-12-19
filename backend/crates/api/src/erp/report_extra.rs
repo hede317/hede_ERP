@@ -49,6 +49,13 @@ pub struct RunQuery {
     pub format: Option<String>,
 }
 
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 fn csv_escape(text: &str) -> String {
     if text.contains(',') || text.contains('"') || text.contains('\n') || text.contains('\r') {
         format!("\"{}\"", text.replace('"', "\"\""))
@@ -107,6 +114,48 @@ pub async fn report_run(
             "columns": columns,
             "rowCount": rows.len(),
             "csv": out,
+        }))));
+    }
+    if query.format.as_deref() == Some("excel") {
+        // Excel 兼容 SpreadsheetML 2003 XML（.xls），无需新增依赖
+        let mut xml = String::from(
+            "<?xml version=\"1.0\"?>\n<?mso-application progid=\"Excel.Sheet\"?>\n<Workbook xmlns=\"urn:schemas-microsoft-com:office:spreadsheet\" xmlns:ss=\"urn:schemas-microsoft-com:office:spreadsheet\"><Worksheet ss:Name=\"Report\"><Table>",
+        );
+        xml.push_str("<Row>");
+        for column in &columns {
+            xml.push_str(&format!(
+                "<Cell><Data ss:Type=\"String\">{}</Data></Cell>",
+                xml_escape(column)
+            ));
+        }
+        xml.push_str("</Row>");
+        for row in &rows {
+            xml.push_str("<Row>");
+            for column in &columns {
+                let cell = row.get(column);
+                match cell {
+                    Some(Value::Number(number)) => {
+                        xml.push_str(&format!("<Cell><Data ss:Type=\"Number\">{number}</Data></Cell>"));
+                    }
+                    Some(Value::Null) | None => {
+                        xml.push_str("<Cell><Data ss:Type=\"String\"></Data></Cell>");
+                    }
+                    Some(other) => {
+                        xml.push_str(&format!(
+                            "<Cell><Data ss:Type=\"String\">{}</Data></Cell>",
+                            xml_escape(&cell_text(Some(other)))
+                        ));
+                    }
+                }
+            }
+            xml.push_str("</Row>");
+        }
+        xml.push_str("</Table></Worksheet></Workbook>");
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "columns": columns,
+            "rowCount": rows.len(),
+            "format": "excel",
+            "excel": xml,
         }))));
     }
     Ok(Json(ApiEnvelope::ok(json!({

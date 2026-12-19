@@ -140,7 +140,7 @@ def main():
 
     print("== System: menus CRUD ==")
     _, r = call("/api/v1/system/menus?lang=en", token=admin)
-    check("menus list 350 localized (pages + buttons)", len(r["data"]) == 350 and any(m["menu_id"] == 501 and m["title"] == "Purchase Orders" for m in r["data"]) and any(m["menu_id"] == 511 and m["perms"] == "pu:order:add" for m in r["data"]), len(r["data"]))
+    check("menus list 353 localized (pages + buttons)", len(r["data"]) == 353 and any(m["menu_id"] == 501 and m["title"] == "Purchase Orders" for m in r["data"]) and any(m["menu_id"] == 511 and m["perms"] == "pu:order:add" for m in r["data"]), len(r["data"]))
     st, r = call("/api/v1/system/menus?lang=zh", "POST", {"menuName": "测试页面", "parentId": 400, "orderNum": 9, "path": "/system/test", "component": "system/test", "menuType": "C", "icon": "system", "perms": "system:test:list"}, token=admin)
     check("create menu", st == 200 and r["data"]["menu_name"] == "测试页面", r)
     test_menu = r["data"]["menu_id"] if st == 200 else 0

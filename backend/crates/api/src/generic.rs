@@ -272,12 +272,12 @@ async fn fetch_row_by_pk(
     }))
 }
 
-fn tenant_scoped(meta: &TableMeta) -> bool {
+pub(crate) fn tenant_scoped(meta: &TableMeta) -> bool {
     meta.name != "sys_tenant" && meta.column("tenant_id").is_some()
 }
 
 /// 读取当前用户角色在目标表上的字段级权限配置（HIDDEN / READONLY）；admin 不受限。
-async fn load_field_perms(pool: &PgPool, auth: &AuthContext, table: &str) -> HashMap<String, String> {
+pub(crate) async fn load_field_perms(pool: &PgPool, auth: &AuthContext, table: &str) -> HashMap<String, String> {
     if auth.is_admin {
         return HashMap::new();
     }
@@ -309,12 +309,21 @@ async fn load_field_perms(pool: &PgPool, auth: &AuthContext, table: &str) -> Has
     map
 }
 
-fn strip_response_fields(row: &mut Value, perms: &HashMap<String, String>) {
+pub(crate) fn strip_response_fields(row: &mut Value, perms: &HashMap<String, String>) {
     if let Value::Object(map) = row {
         for (field, perm_type) in perms {
             if perm_type == "HIDDEN" {
                 map.remove(field);
             }
+        }
+    }
+}
+
+/// 写请求字段级权限：HIDDEN 与 READONLY 字段一律从提交体中剔除（由既有值保持不变）。
+pub(crate) fn strip_write_fields(payload: &mut Value, perms: &HashMap<String, String>) {
+    if let Value::Object(map) = payload {
+        for field in perms.keys() {
+            map.remove(field);
         }
     }
 }

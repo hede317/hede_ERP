@@ -1,7 +1,7 @@
 //! 仓储：库存台账（wm_material_stock）、库存流水（wm_material_stock_tx）与
 //! 销售出库单（wm_sales_issue / wm_sales_issue_line）：草稿、修改、确认出库（扣减库存并写流水）、完成、取消、删除。
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -12,6 +12,7 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::util::{self, ListQuery};
@@ -57,14 +58,20 @@ fn clean(value: Option<String>) -> Option<String> {
 // 库存台账
 // ---------------------------------------------------------------------------
 
-const STOCK_WHERE: &str = "FROM wm_material_stock s WHERE s.del_flag = '0' \
+fn stock_where(tenant: &str) -> String {
+    let tenant = tenant.replace('\'', "''");
+    format!(
+        "FROM wm_material_stock s WHERE s.del_flag = '0' AND s.tenant_id = '{tenant}' \
     AND (CAST($1 AS text) IS NULL OR s.material_code ILIKE '%' || $1 || '%' OR s.material_name ILIKE '%' || $1 || '%' OR s.warehouse_name ILIKE '%' || $1 || '%') \
     AND (CAST($2 AS text) IS NULL OR s.warehouse_id = CAST(CAST($2 AS text) AS bigint)) \
-    AND (CAST($3 AS text) IS NULL OR s.stock_quantity > 0)";
+    AND (CAST($3 AS text) IS NULL OR s.stock_quantity > 0)"
+    )
+}
 
 pub async fn stock_list(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<StockQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
@@ -78,29 +85,27 @@ pub async fn stock_list(
         None
     };
     let mut conn = state.pool.acquire().await?;
+    let where_sql = stock_where(&auth.tenant_id);
     let total = util::scalar(
         &mut conn,
-        &format!("SELECT COUNT(*)::text {STOCK_WHERE}"),
+        &format!("SELECT COUNT(*)::text {where_sql}"),
         &[kw.clone(), warehouse.clone(), in_stock.clone()],
     )
     .await?
     .unwrap_or_else(|| "0".to_string())
     .parse::<i64>()
     .unwrap_or(0);
-    let sql = "SELECT row_to_json(t)::text FROM ( \
+    let sql = format!("SELECT row_to_json(t)::text FROM ( \
         SELECT s.stock_id, s.material_id, s.material_code, s.material_name, s.material_spec, s.base_uom_name, \
                s.warehouse_id, s.warehouse_name, s.location_code, s.location_name, s.batch_code, \
                s.stock_quantity, COALESCE(s.reserved_quantity, 0) AS reserved_quantity, \
                (s.stock_quantity - COALESCE(s.reserved_quantity, 0)) AS available_quantity, s.frozen_flag \
-        FROM wm_material_stock s WHERE s.del_flag = '0' \
-          AND (CAST($1 AS text) IS NULL OR s.material_code ILIKE '%' || $1 || '%' OR s.material_name ILIKE '%' || $1 || '%' OR s.warehouse_name ILIKE '%' || $1 || '%') \
-          AND (CAST($2 AS text) IS NULL OR s.warehouse_id = CAST(CAST($2 AS text) AS bigint)) \
-          AND (CAST($3 AS text) IS NULL OR s.stock_quantity > 0) \
+        {where_sql} \
         ORDER BY s.stock_quantity DESC, s.stock_id \
-        LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t";
+        LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t");
     let items = util::rows(
         &mut conn,
-        sql,
+        &sql,
         &[
             kw,
             warehouse,

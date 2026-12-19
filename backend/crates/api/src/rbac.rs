@@ -267,6 +267,16 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
     if path == "/api/v1/erp/wm/sns/generate" && is_post {
         return Some(&["wm:sn:generate"]);
     }
+    // Day 10：BOM 多版本生效切换 / 替代料维护
+    if path.starts_with("/api/v1/erp/prd/boms/") && path.ends_with("/activate") && is_post {
+        return Some(&["prd:bom:activate"]);
+    }
+    if path.starts_with("/api/v1/erp/prd/boms/") && path.ends_with("/alternatives") && is_post {
+        return Some(&["prd:bom:alternate"]);
+    }
+    if path.starts_with("/api/v1/erp/prd/bom-alternatives/") && is_del {
+        return Some(&["prd:bom:alternate"]);
+    }
     None
 }
 

@@ -145,8 +145,8 @@ check("routers localized (Schedule Plans / MES Dispatch)", "Schedule Plans" in a
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)
 d = cov.get("data") or {}
 ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
-check("i18n coverage: 952 keys x 6 zero missing", st == 200 and d.get("keyCount") == 952 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
-check("i18n coverage: menu 350 / status 162 / table 94 / column 293", ns.get("menu", {}).get("keys") == 350 and ns.get("status", {}).get("keys") == 162 and ns.get("table", {}).get("keys") == 94 and ns.get("column", {}).get("keys") == 293, {k: v.get("keys") for k, v in ns.items()})
+check("i18n coverage: 957 keys x 6 zero missing", st == 200 and d.get("keyCount") == 957 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
+check("i18n coverage: menu 353 / status 163 / table 95 / column 293", ns.get("menu", {}).get("keys") == 353 and ns.get("status", {}).get("keys") == 163 and ns.get("table", {}).get("keys") == 95 and ns.get("column", {}).get("keys") == 293, {k: v.get("keys") for k, v in ns.items()})
 st, entries = call("/api/v1/i18n/entries?namespace=status&locale=ur-PK")
 val = (entries.get("data") or {}).get("entries", {}).get("dispatch.IN_PROGRESS")
 check("status dict dispatch.IN_PROGRESS localized in ur", bool(val) and val != "dispatch.IN_PROGRESS", val)

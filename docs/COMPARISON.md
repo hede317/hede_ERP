@@ -395,3 +395,17 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 踩坑记录 | ① Axum 处理函数中 `Extension`（FromRequestParts）必须位于 `Json` 等 body 提取器之前，`bill_api!` 宏的 create/update 顺序放错导致全量 Handler 不满足；② 通用数据接口写入需显式跳过伪造 `tenant_id` 并用当前租户覆盖，跨租户 update/delete 需 SQL 层带 tenant 条件而不能只查后改；③ 角色列表/创建/改删也需按租户过滤，否则旧测试「5 个角色」与隔离口径不一致；④ 测试 raw Redis GET 解析不要用响应中不存在的 `AUTH` 字符串定位；⑤ e2e_phase4 参数更新等待选择器 `:has-text("2")` 会命中日期 `2026/12/19` 导致读到旧行，改为等待「是」；⑥ `wm_batch` 唯一键含 `tenant_id`，同编码跨租户可共存，正好用于验证租户唯一性 |
 | 仍未做 | 通用 BPMN 引擎、MES IPQC/OQC / 点检 / OEE / SPC、标准成本与差异、APS 高级排程、IoT 告警规则、AI 文档解析与向量检索、IM 会话推送、支付对账/退款、报表设计器、MinIO 对象存储、字段级权限覆盖全部专用业务接口、在线用户分页大数据量、验证码图形混淆增强；生产部署仍需关闭 `HEDE_ERP_CAPTCHA_DEBUG`、替换演示账号/密钥、配置 `HEDE_ERP_CORS_ORIGINS`、仅可信内网开启 `HEDE_ERP_WEBHOOK_ALLOW_PRIVATE` |
 
+## 22. Day 10：多语言收尾 + 剩余业务项补齐（BOM 多版本/替代料、报表 Excel、支付退款与对账、物料字段权限与租户隔离延伸）（2026-12-20）
+
+| 块 | 状态 |
+| --- | --- |
+| 多语言收尾 | `material.*` 10 个错误键（六语言，物料专用接口按 `?lang=`/头返回）；`auth::get_info` 成功文案本地化；`DICT16` 20 键（补齐 `colPlanType/colPlanDate/colReportDate` 等 3 个历史规格标签 + BOM 替代料/当前版本 + 支付退款/对账 + Excel 导出）；静态词典 6 语言唯一键 1,113 对齐、`t()` 与规格键 0 缺失、en 无中文残留；DB `sys_i18n_entry` 5,742 条 / 957 键零缺失（menu 353、status 163、table 95、column 293、account 32、module 21） |
+| BOM 多版本 + 替代料 | BOM `select` 增加 `is_current`；`POST /api/v1/erp/prd/boms/{id}/activate`（同父件仅当前版本 `is_current=1`，租户内）；`GET/POST /prd/boms/{id}/alternatives`、`DELETE /prd/bom-alternatives/{id}`（校验 BOM/明细/物料归属租户，回填 alt 物料编码名称）；MRP 展开自动选当前版本；页面 BOM 管理新增「当前版本」列、行内「设为当前版本」「替代料」弹窗（新增/删除）；按钮 826/827，权限 `prd:bom:activate`、`prd:bom:alternate` 授予管理员与仓管员 |
+| 报表 Excel | `GET /rpt/definitions/{id}/run?format=excel` 返回 `format=excel` + SpreadsheetML 2003 XML（`<Workbook>`，数字/字符串单元格，xml_escape）；页面报表运行弹窗新增「导出 Excel」下载 `.xls`；CSV 保留 |
+| 支付退款 + 对账 | `pay_order` 新增 `refund` 动作 `PAID → REFUNDED`（按钮 828 `pay:order:refund` 授予管理员与财务，状态词条 `pay.REFUNDED` 六语言）；`GET /api/v1/erp/pay/orders/summary` 按状态聚合笔数/应付/实付 + 合计（租户隔离）；支付页新增「对账汇总」弹窗、退款动作、状态标签/筛选已退款 |
+| 物料字段权限/租户延伸 | 字段级权限（HIDDEN/READONLY）作用于物料专用 API 列表/详情/新增/修改（响应 camelCase 与规则 snake_case 双向映射，写请求剔除受限字段）；物料仓储层 list/get/create/update/soft_delete 加 `tenant_id` 条件；库存列表按租户过滤；修复 `bd_material` 创建主键冲突（迁移雪花 ID 后 `setval` 对齐序列再 `nextval`） |
+| 词条与迁移 | 迁移 `020_day10_bom_pay_i18n_seed.sql`：按钮 826/827/828 + 授权 + 30 条词条（菜单 3、状态 1、表 1 键 × 6）；`i18n.rs` 133→143；菜单 353（6 目录 + 81 页 + 266 按钮）；表 648 不变 |
+| 验收 | 后端 `phase15_test.py` 49/49；前端 `e2e_phase15.py` 11/11；干净库 30 套全绿共 1,310 项（后端 15 套 953 + 前端 15 套 357）；截图 118 张；静态词典 1,113 键 × 6 对齐 |
+| 踩坑记录 | ① 物料响应为 camelCase 而字段权限按数据库列名配置，需同时剥离 snake_case 与 camelCase 键；② `bd_material` 迁移数据主键为雪花 ID，创建前需 `setval(pg_get_serial_sequence(...), MAX(material_id))` 否则 nextval=1 直接主键冲突（被误判成编码重复）；③ 物料 handler 仅从 Header 解析语言会忽略 `?lang=`，需补 `Query<ListQuery>`；④ `renderDocPage` 行内动作需新增 `rowActions` 回调并确保在 try/catch 内；⑤ e2e 支付行定位不能用 `order_content`（列表列未展示），应使用 `order_number`；⑥ e2e 创建字段权限规则前要清理历史残留，避免唯一约束 400 |
+| 仍未做 | 通用 BPMN 引擎、MES IPQC/OQC/点检/OEE/SPC/安灯/追溯、标准成本与差异、APS 高级排程（甘特/能力日历）、IoT 物模型/告警规则/固件/视频、AI 文档解析/分段/向量检索、IM 会话群聊与推送、支付多渠道网关/对账深化、Station/Campus、报表设计器/打印模板、BOM 替代料自动带入 MRP/领料、字段级权限覆盖全部其余专用接口、MinIO 对象存储、生产部署开关（关闭验证码 DEBUG、替换演示账号/JWT 密钥、CORS 白名单、Webhook 私网开关） |
+

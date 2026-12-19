@@ -3,7 +3,7 @@
 //! - 成本核算：库存移动加权成本汇总（wm_material_stock）+ 生产领料成本（wm_production_issue_line）
 //! - 排程求解：solve_schedule 为排程计划贪心生成 prd_schedule_task（按工单顺序串行排入每日 8 小时）+ 任务查询
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -13,6 +13,7 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::bill::camel;
@@ -346,4 +347,36 @@ pub async fn schedule_tasks(State(state): State<AppState>, headers: HeaderMap, P
     )
     .await?;
     Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": items.len() }))))
+}
+
+
+// ---------------------------------------------------------------------------
+// Day 10：支付对账汇总（按状态/支付方式聚合，租户隔离）
+// ---------------------------------------------------------------------------
+
+pub async fn pay_summary(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (             SELECT COALESCE(order_status, 'UNKNOWN') AS status, COUNT(*)::text AS cnt,                    COALESCE(SUM(COALESCE(total_amount, 0)), 0)::text AS total_amount,                    COALESCE(SUM(COALESCE(actual_amount, 0)), 0)::text AS actual_amount             FROM pay_order WHERE del_flag = '0' AND tenant_id = $1             GROUP BY COALESCE(order_status, 'UNKNOWN') ORDER BY status) t",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let totals = util::one(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (             SELECT COUNT(*)::text AS cnt, COALESCE(SUM(COALESCE(total_amount, 0)), 0)::text AS total_amount,                    COALESCE(SUM(COALESCE(actual_amount, 0)), 0)::text AS actual_amount             FROM pay_order WHERE del_flag = '0' AND tenant_id = $1) t",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": totals,
+    }))))
 }

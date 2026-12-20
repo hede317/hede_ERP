@@ -3,7 +3,9 @@
 //! → 过账（按差异调整 wm_material_stock 并写 STOCK_ADJUST 流水，计划置 COMPLETED）；草稿可取消/修改/删除。
 //! 预警：手工维护安全库存/上下限与类型级别；处理动作置 handled_flag=1；可删除。
 
-use axum::extract::{Path, Query, State};
+use std::collections::HashMap;
+
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -13,6 +15,7 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::bill::{camel, Kind};
@@ -886,4 +889,138 @@ pub async fn alert_remove(
         return Err(util::not_found(locale, "bill.not_found"));
     }
     Ok(Json(ApiEnvelope::ok(json!({ "deleted": 1 }))))
+}
+
+// ---------------------------------------------------------------------------
+// Day 13：批次效期预警 / 安全库存补货建议
+// ---------------------------------------------------------------------------
+
+/// 批次效期预警：GET /api/v1/erp/wm/batches/expiry-alert?days=30&keyword=
+/// 返回未来 days 天内到期（含已过期）且有剩余数量的批次，附剩余天数与预警级别（EXPIRED / CRITICAL <=7 天 / WARNING）。
+pub async fn batch_expiry_alert(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let days = params
+        .get("days")
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(30)
+        .clamp(1, 3650);
+    let keyword = params
+        .get("keyword")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let mut conn = state.pool.acquire().await?;
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT b.batch_id, b.batch_code, b.material_id, b.material_code, b.material_name, b.material_spec, \
+            b.warehouse_id, b.warehouse_code, b.warehouse_name, b.production_date, b.expiry_date, b.quantity, b.received_qty, b.issued_qty, \
+            b.status, b.qc_status, b.remark, (b.expiry_date::date - CURRENT_DATE)::int AS days_to_expiry, \
+            CASE WHEN b.expiry_date::date < CURRENT_DATE THEN 'EXPIRED' \
+                 WHEN b.expiry_date::date <= CURRENT_DATE + 7 THEN 'CRITICAL' ELSE 'WARNING' END AS alert_level \
+         FROM wm_batch b \
+         WHERE b.tenant_id = $1 AND b.del_flag = '0' AND b.expiry_date IS NOT NULL AND COALESCE(b.quantity, 0) > 0 \
+           AND COALESCE(b.status, '') NOT IN ('EXPIRED', 'SCRAPPED', 'CANCELLED', 'CONSUMED') \
+           AND b.expiry_date::date <= CURRENT_DATE + CAST($2 AS integer) \
+           AND (CAST($3 AS text) IS NULL OR b.batch_code ILIKE '%' || $3 || '%' OR COALESCE(b.material_code, '') ILIKE '%' || $3 || '%' \
+                OR COALESCE(b.material_name, '') ILIKE '%' || $3 || '%' OR COALESCE(b.warehouse_name, '') ILIKE '%' || $3 || '%') \
+         ORDER BY b.expiry_date ASC, b.batch_id ASC LIMIT 500) t",
+        &[util::opt(&auth.tenant_id), util::opt(days), keyword],
+    )
+    .await?;
+    let mut expired = 0i64;
+    let mut critical = 0i64;
+    let mut warning = 0i64;
+    let mut total_quantity = 0.0f64;
+    for row in &items {
+        match row.get("alert_level").and_then(Value::as_str) {
+            Some("EXPIRED") => expired += 1,
+            Some("CRITICAL") => critical += 1,
+            _ => warning += 1,
+        }
+        total_quantity += match row.get("quantity") {
+            Some(Value::Number(number)) => number.as_f64().unwrap_or(0.0),
+            Some(Value::String(text)) => text.parse::<f64>().unwrap_or(0.0),
+            _ => 0.0,
+        };
+    }
+    Ok(Json(ApiEnvelope::ok(json!({
+        "days": days,
+        "items": items,
+        "total": items.len(),
+        "summary": {
+            "expired": expired,
+            "critical": critical,
+            "warning": warning,
+            "totalQuantity": (total_quantity * 10000.0).round() / 10000.0,
+        },
+    }))))
+}
+
+/// 安全库存补货建议：GET /api/v1/erp/wm/stock/replenishment?keyword=&warehouseId=
+/// 按物料汇总现有库存（扣除已预留），低于 bd_material.safety_stock 的物料给出缺口建议量。
+pub async fn stock_replenishment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let keyword = params
+        .get("keyword")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let warehouse_id = params
+        .get("warehouseId")
+        .or_else(|| params.get("warehouse_id"))
+        .and_then(|value| value.trim().parse::<i64>().ok());
+    let mut conn = state.pool.acquire().await?;
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM ( \
+           WITH stock AS ( \
+             SELECT s.material_id, \
+                    SUM(COALESCE(s.stock_quantity, 0)) AS on_hand_qty, \
+                    SUM(COALESCE(s.stock_quantity, 0) - COALESCE(s.reserved_quantity, 0)) AS available_qty \
+             FROM wm_material_stock s \
+             WHERE s.tenant_id = $1 AND s.del_flag = '0' \
+               AND (CAST($2 AS bigint) IS NULL OR s.warehouse_id = CAST($2 AS bigint)) \
+             GROUP BY s.material_id \
+           ) \
+           SELECT m.material_id, m.material_code, m.material_name, m.material_spec, m.material_type, m.safety_stock, \
+                  COALESCE(st.on_hand_qty, 0) AS on_hand_qty, COALESCE(st.available_qty, 0) AS available_qty, \
+                  GREATEST(m.safety_stock - COALESCE(st.available_qty, 0), 0) AS shortage_qty, \
+                  CASE WHEN COALESCE(st.available_qty, 0) <= 0 THEN 'OUT_OF_STOCK' ELSE 'LOW_STOCK' END AS shortage_level \
+           FROM bd_material m LEFT JOIN stock st ON st.material_id = m.material_id \
+           WHERE m.tenant_id = $1 AND m.del_flag = '0' AND m.safety_stock IS NOT NULL AND m.safety_stock > 0 \
+             AND COALESCE(st.available_qty, 0) < m.safety_stock \
+             AND (CAST($3 AS text) IS NULL OR m.material_code ILIKE '%' || $3 || '%' OR m.material_name ILIKE '%' || $3 || '%') \
+           ORDER BY (m.safety_stock - COALESCE(st.available_qty, 0)) DESC, m.material_code ASC LIMIT 500 \
+         ) t",
+        &[
+            util::opt(&auth.tenant_id),
+            warehouse_id.map(|value| value.to_string()),
+            keyword,
+        ],
+    )
+    .await?;
+    let mut total_shortage = 0.0f64;
+    for row in &items {
+        total_shortage += match row.get("shortage_qty") {
+            Some(Value::Number(number)) => number.as_f64().unwrap_or(0.0),
+            Some(Value::String(text)) => text.parse::<f64>().unwrap_or(0.0),
+            _ => 0.0,
+        };
+    }
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": items.len(),
+        "summary": {
+            "itemCount": items.len(),
+            "totalShortage": (total_shortage * 10000.0).round() / 10000.0,
+        },
+    }))))
 }

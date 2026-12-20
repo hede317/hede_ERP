@@ -127,6 +127,7 @@ pub fn router() -> Router<AppState> {
         .route("/rpt/definitions", get(report_extra::report_list).post(report_extra::report_create))
         .route("/rpt/definitions/{id}", get(report_extra::report_get).put(report_extra::report_update).delete(report_extra::report_remove))
         .route("/rpt/definitions/{id}/run", get(report_extra::report_run))
+        .route("/rpt/definitions/{id}/export", get(report_extra::report_export))
         // ---- Day 5：排程计划 / MES 派工 ----
         .route("/prd/schedule-plans", get(schedule_mes::schedule_list).post(schedule_mes::schedule_create))
         .route("/prd/schedule-plans/{id}", get(schedule_mes::schedule_get).put(schedule_mes::schedule_update).delete(schedule_mes::schedule_remove))
@@ -147,6 +148,7 @@ pub fn router() -> Router<AppState> {
         .route("/qc/oqc/{id}", get(mes_ext::oqc_get).put(mes_ext::oqc_update).delete(mes_ext::oqc_remove))
         .route("/qc/oqc/{id}/actions/{action}", post(mes_ext::oqc_action))
         .route("/eq/inspections", get(mes_ext::eqinspection_list).post(mes_ext::eqinspection_create))
+        .route("/eq/inspections/auto-generate", post(mes_ext::eqinspection_auto_generate))
         .route("/eq/inspections/{id}", get(mes_ext::eqinspection_get).put(mes_ext::eqinspection_update).delete(mes_ext::eqinspection_remove))
         .route("/eq/inspections/{id}/actions/{action}", post(mes_ext::eqinspection_action))
         .route("/mes/andon", get(mes_ext::andon_list).post(mes_ext::andon_create))
@@ -274,6 +276,9 @@ pub fn router() -> Router<AppState> {
         .route("/so/credits", get(sales_extra::credit_list).post(sales_extra::credit_create))
         .route("/so/credits/{id}", put(sales_extra::credit_update).delete(sales_extra::credit_remove))
         .route("/so/credits/{id}/actions/{action}", post(sales_extra::credit_action))
+        .route("/so/credit-limits", get(sales_extra::credit_limit_list).post(sales_extra::credit_limit_create))
+        .route("/so/credit-limits/{id}", put(sales_extra::credit_limit_update).delete(sales_extra::credit_limit_remove))
+        .route("/so/credit-summary", get(sales_extra::credit_summary))
         .route("/so/returns", get(sales_docs::sreturn_list).post(sales_docs::sreturn_create))
         .route("/so/returns/{id}", get(sales_docs::sreturn_get).put(sales_docs::sreturn_update).delete(sales_docs::sreturn_remove))
         .route("/so/returns/{id}/actions/{action}", post(sales_docs::sreturn_action))
@@ -344,6 +349,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/wm/transfers/{id}/actions/{action}", post(warehouse_docs::transfer_action))
         .route("/wm/batches", get(warehouse_docs::batch_list).post(warehouse_docs::batch_create))
+        .route("/wm/batches/expiry-alert", get(warehouse_extra::batch_expiry_alert))
         .route(
             "/wm/batches/{id}",
             get(warehouse_docs::batch_get).put(warehouse_docs::batch_update).delete(warehouse_docs::batch_remove),
@@ -390,6 +396,7 @@ pub fn router() -> Router<AppState> {
         .route("/pu/orders/{order_id}/receive", post(purchase::receive))
         // ---- 库存与销售出库 ----
         .route("/wm/stock", get(warehouse::stock_list))
+        .route("/wm/stock/replenishment", get(warehouse_extra::stock_replenishment))
         .route("/wm/stock-tx", get(warehouse::stock_tx_list))
         .route(
             "/wm/sales-issues",

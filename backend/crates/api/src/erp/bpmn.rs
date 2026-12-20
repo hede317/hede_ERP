@@ -1,7 +1,8 @@
 //! Day 11：通用 BPMN 轻量流程引擎
 //! - 流程定义部署（JSON：nodes/edges）、挂起/激活
 //! - 发起实例：顺序多节点、exclusiveGateway 条件分支、userTask（含 countersign 会签：按 assigneeRoles 生成多条任务，全部完成后流转）
-//! - 任务列表 / 完成任务（APPROVE / REJECT，可带变量）/ 终止实例 / 实例详情（含任务历史）
+//! - Day 13：多令牌引擎 —— parallelGateway 并行分支（fork 生成多令牌）与汇聚（join 等待全部令牌到达后继续）
+//! - 任务列表 / 完成任务（APPROVE / REJECT，可带变量）/ 终止实例 / 实例详情（含任务历史与活跃令牌）
 
 use std::collections::HashMap;
 
@@ -138,6 +139,7 @@ async fn create_user_task(
     node_id: &str,
     node: &Value,
     tenant: &str,
+    token_id: Option<i64>,
 ) -> Result<i64, ApiError> {
     let task_name = node
         .get("name")
@@ -154,19 +156,21 @@ async fn create_user_task(
                 .collect()
         })
         .unwrap_or_default();
+    let token_param = token_id.map(|v| v.to_string());
     let mut next_task_id = util::next_id(conn, "wf_bpmn_task", "task_id").await?;
     let mut created = 0i64;
     if countersign && !roles.is_empty() {
         for role in roles {
             util::exec(
                 conn,
-                "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, task_name, assignee_role, assignee_name, status, create_time) \
-                 VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, $7, 'PENDING', now())",
+                "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, token_id, task_name, assignee_role, assignee_name, status, create_time) \
+                 VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, CAST($5 AS bigint), $6, $7, $8, 'PENDING', now())",
                 &[
                     util::opt(next_task_id),
                     util::opt(tenant),
                     util::opt(instance_id),
                     util::opt(node_id),
+                    token_param.clone(),
                     util::opt(&task_name),
                     util::opt(&role),
                     util::opt(&format!("role:{role}")),
@@ -186,13 +190,14 @@ async fn create_user_task(
             .or_else(|| role.as_ref().map(|r| format!("role:{r}")));
         util::exec(
             conn,
-            "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, task_name, assignee_id, assignee_role, assignee_name, status, create_time) \
-             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, CAST($6 AS bigint), $7, $8, 'PENDING', now())",
+            "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, token_id, task_name, assignee_id, assignee_role, assignee_name, status, create_time) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, $9, 'PENDING', now())",
             &[
                 util::opt(next_task_id),
                 util::opt(tenant),
                 util::opt(instance_id),
                 util::opt(node_id),
+                token_param.clone(),
                 util::opt(&task_name),
                 assignee_id.map(|v| v.to_string()),
                 role.clone(),
@@ -205,11 +210,167 @@ async fn create_user_task(
     Ok(created)
 }
 
-/// 推进实例：从 start_node 开始自动经过 start / gateway，直到 userTask 等待或 end 完成。
-pub async fn advance_instance(
+// ---------------------------------------------------------------------------
+// Day 13：多令牌（token）辅助函数
+// ---------------------------------------------------------------------------
+
+async fn create_token(
+    conn: &mut sqlx::PgConnection,
+    tenant: &str,
+    instance_id: i64,
+    node_id: &str,
+) -> Result<i64, sqlx::Error> {
+    let token_id = util::next_id(conn, "wf_bpmn_token", "token_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO wf_bpmn_token (token_id, tenant_id, instance_id, node_id, status, create_time, update_time) \
+         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, 'ACTIVE', now(), now())",
+        &[
+            util::opt(token_id),
+            util::opt(tenant),
+            util::opt(instance_id),
+            util::opt(node_id),
+        ],
+    )
+    .await?;
+    Ok(token_id)
+}
+
+async fn move_token(
+    conn: &mut sqlx::PgConnection,
+    token_id: i64,
+    node_id: &str,
+) -> Result<(), sqlx::Error> {
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_token SET node_id = $2, update_time = now() WHERE token_id = CAST($1 AS bigint) AND status = 'ACTIVE'",
+        &[util::opt(token_id), util::opt(node_id)],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn complete_token(conn: &mut sqlx::PgConnection, token_id: i64) -> Result<(), sqlx::Error> {
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_token SET status = 'COMPLETED', update_time = now() WHERE token_id = CAST($1 AS bigint) AND status = 'ACTIVE'",
+        &[util::opt(token_id)],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn complete_instance_tokens(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    tenant: &str,
+) -> Result<(), sqlx::Error> {
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_token SET status = 'COMPLETED', update_time = now() \
+         WHERE instance_id = CAST($1 AS bigint) AND tenant_id = $2 AND status = 'ACTIVE'",
+        &[util::opt(instance_id), util::opt(tenant)],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn count_active_tokens(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    tenant: &str,
+) -> Result<i64, sqlx::Error> {
+    Ok(util::scalar(
+        conn,
+        "SELECT COUNT(*)::text FROM wf_bpmn_token WHERE instance_id = CAST($1 AS bigint) AND tenant_id = $2 AND status = 'ACTIVE'",
+        &[util::opt(instance_id), util::opt(tenant)],
+    )
+    .await?
+    .and_then(|text| text.parse::<i64>().ok())
+    .unwrap_or(0))
+}
+
+async fn count_tokens_at_node(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    node_id: &str,
+    tenant: &str,
+) -> Result<i64, sqlx::Error> {
+    Ok(util::scalar(
+        conn,
+        "SELECT COUNT(*)::text FROM wf_bpmn_token WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 AND tenant_id = $3 AND status = 'ACTIVE'",
+        &[util::opt(instance_id), util::opt(node_id), util::opt(tenant)],
+    )
+    .await?
+    .and_then(|text| text.parse::<i64>().ok())
+    .unwrap_or(0))
+}
+
+async fn complete_tokens_at_node(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    node_id: &str,
+    tenant: &str,
+) -> Result<(), sqlx::Error> {
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_token SET status = 'COMPLETED', update_time = now() \
+         WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 AND tenant_id = $3 AND status = 'ACTIVE'",
+        &[util::opt(instance_id), util::opt(node_id), util::opt(tenant)],
+    )
+    .await?;
+    Ok(())
+}
+
+/// 令牌结束后结算实例：无活跃令牌且无待办任务时置 COMPLETED 并记录结束时间。
+async fn settle_instance(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    node_id: &str,
+    tenant: &str,
+) -> Result<String, sqlx::Error> {
+    let active = count_active_tokens(conn, instance_id, tenant).await?;
+    if active > 0 {
+        return Ok("RUNNING".to_string());
+    }
+    let pending = util::scalar(
+        conn,
+        "SELECT COUNT(*)::text FROM wf_bpmn_task WHERE instance_id = CAST($1 AS bigint) AND tenant_id = $2 AND status = 'PENDING'",
+        &[util::opt(instance_id), util::opt(tenant)],
+    )
+    .await?
+    .and_then(|text| text.parse::<i64>().ok())
+    .unwrap_or(0);
+    if pending > 0 {
+        return Ok("RUNNING".to_string());
+    }
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_instance SET current_node_id = $2, status = 'COMPLETED', end_time = now() WHERE instance_id = CAST($1 AS bigint)",
+        &[util::opt(instance_id), util::opt(node_id)],
+    )
+    .await?;
+    Ok("COMPLETED".to_string())
+}
+
+fn edges_to<'a>(def: &'a Value, target: &str) -> Vec<&'a Value> {
+    def.get("edges")
+        .and_then(Value::as_array)
+        .map(|edges| {
+            edges
+                .iter()
+                .filter(|edge| edge.get("target").and_then(Value::as_str) == Some(target))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 驱动单个令牌：自动经过 start / 网关，直到 userTask 等待、join 等待或 end 结束。
+async fn run_token(
     conn: &mut sqlx::PgConnection,
     instance_id: i64,
     def: &Value,
+    token_id: i64,
     start_node: &str,
     vars: &Value,
     tenant: &str,
@@ -222,13 +383,15 @@ pub async fn advance_instance(
         let node_type = node.get("type").and_then(Value::as_str).unwrap_or("");
         let edges = edges_from(def, &node_id);
         match node_type {
-            "start" | "parallelGateway" => {
+            "start" => {
                 if let Some(edge) = edges.first() {
                     node_id = edge_target(edge);
+                    move_token(conn, token_id, &node_id).await?;
                     continue;
                 }
-                finish_instance(conn, instance_id, "COMPLETED").await?;
-                return Ok(json!({"status": "COMPLETED", "nodeId": node_id}));
+                complete_token(conn, token_id).await?;
+                let status = settle_instance(conn, instance_id, &node_id, tenant).await?;
+                return Ok(json!({"status": status, "nodeId": node_id}));
             }
             "exclusiveGateway" => {
                 let Some(edge) = pick_edge(&edges, vars) else {
@@ -238,17 +401,74 @@ pub async fn advance_instance(
                     ));
                 };
                 node_id = edge_target(edge);
+                move_token(conn, token_id, &node_id).await?;
                 continue;
+            }
+            "parallelGateway" => {
+                let incoming = edges_to(def, &node_id);
+                if edges.len() > 1 {
+                    // 并行分支（fork）：结束当前令牌，为每条出边生成新令牌并行推进
+                    complete_token(conn, token_id).await?;
+                    let mut branches: Vec<Value> = Vec::new();
+                    let mut any_waiting = false;
+                    for edge in &edges {
+                        let target = edge_target(edge);
+                        let new_token = create_token(conn, tenant, instance_id, &target).await?;
+                        let result = Box::pin(run_token(
+                            conn, instance_id, def, new_token, &target, vars, tenant,
+                        ))
+                        .await?;
+                        if result.get("status").and_then(Value::as_str) == Some("WAITING") {
+                            any_waiting = true;
+                        }
+                        branches.push(result);
+                    }
+                    let active = count_active_tokens(conn, instance_id, tenant).await?;
+                    let status = if any_waiting || active > 0 { "WAITING" } else { "COMPLETED" };
+                    return Ok(json!({"status": status, "nodeId": node_id, "branches": branches}));
+                }
+                if incoming.len() > 1 {
+                    // 并行汇聚（join）：等待全部入边令牌到达后合并为单令牌继续
+                    let arrived = count_tokens_at_node(conn, instance_id, &node_id, tenant).await?;
+                    if arrived < incoming.len() as i64 {
+                        return Ok(json!({"status": "WAITING", "nodeId": node_id, "arrived": arrived, "expected": incoming.len()}));
+                    }
+                    complete_tokens_at_node(conn, instance_id, &node_id, tenant).await?;
+                    if let Some(edge) = edges.first() {
+                        let target = edge_target(edge);
+                        let new_token = create_token(conn, tenant, instance_id, &target).await?;
+                        return Box::pin(run_token(
+                            conn, instance_id, def, new_token, &target, vars, tenant,
+                        ))
+                        .await;
+                    }
+                    let status = settle_instance(conn, instance_id, &node_id, tenant).await?;
+                    return Ok(json!({"status": status, "nodeId": node_id}));
+                }
+                if let Some(edge) = edges.first() {
+                    node_id = edge_target(edge);
+                    move_token(conn, token_id, &node_id).await?;
+                    continue;
+                }
+                complete_token(conn, token_id).await?;
+                let status = settle_instance(conn, instance_id, &node_id, tenant).await?;
+                return Ok(json!({"status": status, "nodeId": node_id}));
             }
             "userTask" => {
                 let existing = util::scalar(
                     conn,
-                    "SELECT 1::text FROM wf_bpmn_task WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 AND tenant_id = $3 LIMIT 1",
-                    &[util::opt(instance_id), util::opt(&node_id), util::opt(tenant)],
+                    "SELECT 1::text FROM wf_bpmn_task WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 AND tenant_id = $3 \
+                       AND status = 'PENDING' AND token_id = CAST($4 AS bigint) LIMIT 1",
+                    &[
+                        util::opt(instance_id),
+                        util::opt(&node_id),
+                        util::opt(tenant),
+                        util::opt(token_id),
+                    ],
                 )
                 .await?;
                 if existing.is_none() {
-                    create_user_task(conn, instance_id, &node_id, node, tenant).await?;
+                    create_user_task(conn, instance_id, &node_id, node, tenant, Some(token_id)).await?;
                 }
                 util::exec(
                     conn,
@@ -259,18 +479,15 @@ pub async fn advance_instance(
                 return Ok(json!({"status": "WAITING", "nodeId": node_id}));
             }
             _ => {
-                // end 或未知类型：有出边则继续，无出边视为结束
+                // end 或未知类型：有出边则继续，无出边视为令牌结束
                 if let Some(edge) = edges.first() {
                     node_id = edge_target(edge);
+                    move_token(conn, token_id, &node_id).await?;
                     continue;
                 }
-                util::exec(
-                    conn,
-                    "UPDATE wf_bpmn_instance SET current_node_id = $2, status = 'COMPLETED', end_time = now() WHERE instance_id = CAST($1 AS bigint)",
-                    &[util::opt(instance_id), util::opt(&node_id)],
-                )
-                .await?;
-                return Ok(json!({"status": "COMPLETED", "nodeId": node_id}));
+                complete_token(conn, token_id).await?;
+                let status = settle_instance(conn, instance_id, &node_id, tenant).await?;
+                return Ok(json!({"status": status, "nodeId": node_id}));
             }
         }
     }
@@ -280,14 +497,30 @@ pub async fn advance_instance(
     ))
 }
 
+/// 推进实例：在 start_node 创建新令牌并自动经过 start / gateway，直到 userTask 等待或 end 完成。
+pub async fn advance_instance(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    def: &Value,
+    start_node: &str,
+    vars: &Value,
+    tenant: &str,
+) -> Result<Value, ApiError> {
+    let token_id = create_token(conn, tenant, instance_id, start_node).await?;
+    run_token(conn, instance_id, def, token_id, start_node, vars, tenant).await
+}
+
 const INSTANCE_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
     SELECT i.instance_id, i.def_id, i.def_key, i.business_key, i.current_node_id, i.status, i.variables::text AS variables, \
            i.starter_id, i.starter_name, i.create_time, i.end_time, \
            (SELECT COUNT(*) FROM wf_bpmn_task t WHERE t.instance_id = i.instance_id AND t.status = 'PENDING') AS pending_tasks, \
-           COALESCE((SELECT json_agg(json_build_object('task_id', t.task_id, 'node_id', t.node_id, 'task_name', t.task_name, \
+           COALESCE((SELECT json_agg(json_build_object('task_id', t.task_id, 'node_id', t.node_id, 'token_id', t.token_id, 'task_name', t.task_name, \
                'assignee_role', t.assignee_role, 'assignee_name', t.assignee_name, 'status', t.status, 'decision', t.decision, \
                'comment', t.comment, 'create_time', t.create_time, 'complete_time', t.complete_time) ORDER BY t.task_id) \
-             FROM wf_bpmn_task t WHERE t.instance_id = i.instance_id), '[]'::json) AS tasks \
+             FROM wf_bpmn_task t WHERE t.instance_id = i.instance_id), '[]'::json) AS tasks, \
+           COALESCE((SELECT json_agg(json_build_object('token_id', tk.token_id, 'node_id', tk.node_id, 'status', tk.status, \
+               'create_time', tk.create_time) ORDER BY tk.token_id) \
+             FROM wf_bpmn_token tk WHERE tk.instance_id = i.instance_id AND tk.status = 'ACTIVE'), '[]'::json) AS tokens \
     FROM wf_bpmn_instance i WHERE i.instance_id = CAST($1 AS bigint) AND i.tenant_id = $2) t";
 
 async fn instance_detail(
@@ -629,6 +862,7 @@ pub async fn instance_terminate(
         &[util::opt(instance_id), util::opt(&auth.tenant_id)],
     )
     .await?;
+    complete_instance_tokens(conn, instance_id, &auth.tenant_id).await?;
     let row = instance_detail(conn, locale, instance_id, &auth.tenant_id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(row)))
@@ -698,7 +932,7 @@ pub async fn task_complete(
     let conn = &mut *tx;
     let Some(task_row) = util::one(
         conn,
-        "SELECT row_to_json(t)::text FROM (SELECT t.task_id, t.instance_id, t.node_id, t.status, i.def_id, i.status AS instance_status, \
+        "SELECT row_to_json(t)::text FROM (SELECT t.task_id, t.instance_id, t.node_id, t.token_id, t.status, i.def_id, i.status AS instance_status, \
              i.current_node_id, i.variables::text AS variables \
          FROM wf_bpmn_task t JOIN wf_bpmn_instance i ON i.instance_id = t.instance_id \
          WHERE t.task_id = CAST($1 AS bigint) AND t.tenant_id = $2) t",
@@ -717,6 +951,7 @@ pub async fn task_complete(
     let instance_id = task_row.get("instance_id").and_then(util::value_as_i64).unwrap_or(0);
     let node_id = task_row.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
     let def_id = task_row.get("def_id").and_then(util::value_as_i64).unwrap_or(0);
+    let token_id = task_row.get("token_id").and_then(util::value_as_i64);
     let mut vars: Value = task_row
         .get("variables")
         .and_then(Value::as_str)
@@ -775,7 +1010,12 @@ pub async fn task_complete(
                     &[util::opt(instance_id), util::opt(&node_id), util::opt(&auth.tenant_id)],
                 )
                 .await?;
-                let _ = advance_instance(conn, instance_id, &def, &next, &vars, &auth.tenant_id).await?;
+                if let Some(tid) = token_id {
+                    move_token(conn, tid, &next).await?;
+                    let _ = run_token(conn, instance_id, &def, tid, &next, &vars, &auth.tenant_id).await?;
+                } else {
+                    let _ = advance_instance(conn, instance_id, &def, &next, &vars, &auth.tenant_id).await?;
+                }
             }
             _ => {
                 finish_instance(conn, instance_id, "TERMINATED").await?;
@@ -786,6 +1026,7 @@ pub async fn task_complete(
                     &[util::opt(instance_id), util::opt(&auth.tenant_id)],
                 )
                 .await?;
+                complete_instance_tokens(conn, instance_id, &auth.tenant_id).await?;
             }
         }
         let row = instance_detail(conn, locale, instance_id, &auth.tenant_id).await?;
@@ -807,9 +1048,25 @@ pub async fn task_complete(
     }
     match pick_edge(&edges, &vars).map(edge_target) {
         Some(next) if !next.is_empty() => {
-            let _ = advance_instance(conn, instance_id, &def, &next, &vars, &auth.tenant_id).await?;
+            if let Some(tid) = token_id {
+                move_token(conn, tid, &next).await?;
+                let _ = run_token(conn, instance_id, &def, tid, &next, &vars, &auth.tenant_id).await?;
+            } else {
+                let _ = advance_instance(conn, instance_id, &def, &next, &vars, &auth.tenant_id).await?;
+            }
         }
-        _ => finish_instance(conn, instance_id, "COMPLETED").await?,
+        _ => {
+            if let Some(tid) = token_id {
+                complete_token(conn, tid).await?;
+            }
+            util::exec(
+                conn,
+                "UPDATE wf_bpmn_instance SET current_node_id = $2 WHERE instance_id = CAST($1 AS bigint)",
+                &[util::opt(instance_id), util::opt(&node_id)],
+            )
+            .await?;
+            let _ = settle_instance(conn, instance_id, &node_id, &auth.tenant_id).await?;
+        }
     }
     let row = instance_detail(conn, locale, instance_id, &auth.tenant_id).await?;
     tx.commit().await?;

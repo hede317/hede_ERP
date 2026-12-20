@@ -299,6 +299,7 @@ const GENERIC_RESOURCES: &[(&str, &str)] = &[
     ("/api/v1/erp/so/quotations", "so:quotation"),
     ("/api/v1/erp/so/contracts", "so:contract"),
     ("/api/v1/erp/so/price-lists", "so:price_list"),
+    ("/api/v1/erp/so/credit-limits", "so:credit"),
     ("/api/v1/erp/so/credits", "so:credit"),
     ("/api/v1/erp/so/returns", "so:return"),
     ("/api/v1/erp/so/invoices", "so:invoice"),
@@ -543,10 +544,75 @@ fn perm_camel(col: &str) -> String {
         .collect()
 }
 
-async fn load_global_field_perms(
+fn path_matches_prefix(path: &str, prefix: &str) -> bool {
+    path == prefix
+        || path
+            .strip_prefix(prefix)
+            .map(|rest| rest.starts_with('/'))
+            .unwrap_or(false)
+}
+
+/// 字段级权限的表级作用域：把 sys_field_perm.table_name 精确映射到对应业务接口路径。
+/// 通用数据接口 `/api/v1/generic/{table}` 天然按表匹配；业务专用接口按表的前缀清单匹配；
+/// 未登记表名的规则不会作用到无关接口。
+fn table_matches_path(table: &str, path: &str) -> bool {
+    if let Some(rest) = path.strip_prefix("/api/v1/generic/") {
+        let target = rest.split('/').next().unwrap_or("");
+        return target == table;
+    }
+    let prefixes: &[&str] = match table {
+        "bd_material" => &["/api/v1/erp/bd/material"],
+        "bd_client" => &["/api/v1/erp/bd/client"],
+        "bd_vendor" => &["/api/v1/erp/bd/vendor"],
+        "bd_bom" | "bd_bom_detail" => &["/api/v1/erp/prd/boms", "/api/v1/erp/bd/bom"],
+        "wm_material_stock" | "wm_material_stock_tx" => &["/api/v1/erp/wm/stock", "/api/v1/erp/wm/stock-tx"],
+        "wm_batch" => &["/api/v1/erp/wm/batches"],
+        "wm_sales_issue" | "wm_sales_issue_line" => &["/api/v1/erp/wm/sales-issues"],
+        "wm_prd_issue" => &["/api/v1/erp/wm/prd-issues"],
+        "wm_prd_return" => &["/api/v1/erp/wm/prd-returns"],
+        "wm_misc_recpt" => &["/api/v1/erp/wm/misc-recpts"],
+        "wm_misc_issue" => &["/api/v1/erp/wm/misc-issues"],
+        "wm_transfer" => &["/api/v1/erp/wm/transfers"],
+        "wm_count" => &["/api/v1/erp/wm/counts"],
+        "wm_alert" => &["/api/v1/erp/wm/alerts"],
+        "wm_reservation" => &["/api/v1/erp/wm/reservations"],
+        "so_quotation" => &["/api/v1/erp/so/quotations"],
+        "so_contract" => &["/api/v1/erp/so/contracts"],
+        "so_price_list" => &["/api/v1/erp/so/price-lists"],
+        "so_credit_usage" => &["/api/v1/erp/so/credits"],
+        "bd_client_credit" => &["/api/v1/erp/so/credit-limits", "/api/v1/erp/so/credit-summary"],
+        "so_return" => &["/api/v1/erp/so/returns"],
+        "so_invoice" => &["/api/v1/erp/so/invoices"],
+        "so_sales_order_header" => &["/api/v1/erp/so/orderheader"],
+        "pu_contract" => &["/api/v1/erp/pu/contracts"],
+        "pu_invoice" => &["/api/v1/erp/pu/invoices"],
+        "pu_return" => &["/api/v1/erp/pu/returns"],
+        "pu_evaluation" => &["/api/v1/erp/pu/evaluations"],
+        "pu_purchase_order" | "pu_purchase_order_line" => &["/api/v1/erp/pu/orders"],
+        "prd_work_order" => &["/api/v1/erp/prd/work-orders"],
+        "prd_plan" => &["/api/v1/erp/prd/plans"],
+        "prd_mrp" => &["/api/v1/erp/prd/mrps"],
+        "prd_work_report" => &["/api/v1/erp/prd/work-reports"],
+        "prd_subcontract" => &["/api/v1/erp/prd/subcontracts"],
+        "prd_schedule_plan" => &["/api/v1/erp/prd/schedule-plans"],
+        "eq_equipment" => &["/api/v1/erp/eq/equipments"],
+        "ext_eq_inspection" => &["/api/v1/erp/eq/inspections"],
+        "qc_iqc" => &["/api/v1/erp/qc/iqcs"],
+        "qc_ipqc" => &["/api/v1/erp/qc/ipqc"],
+        "qc_oqc" => &["/api/v1/erp/qc/oqc"],
+        "gl_account" => &["/api/v1/erp/fin/accounts"],
+        "gl_voucher" => &["/api/v1/erp/fin/vouchers"],
+        "fin_receipt" => &["/api/v1/erp/fin/receipts"],
+        _ => return false,
+    };
+    prefixes.iter().any(|prefix| path_matches_prefix(path, prefix))
+}
+
+async fn load_scoped_field_perms(
     pool: &PgPool,
     tenant: &str,
     role_keys: &[String],
+    path: &str,
 ) -> (HashSet<String>, HashSet<String>) {
     let mut hidden: HashSet<String> = HashSet::new();
     let mut write_blocked: HashSet<String> = HashSet::new();
@@ -555,7 +621,7 @@ async fn load_global_field_perms(
     }
     let roles: HashSet<&str> = role_keys.iter().map(String::as_str).collect();
     let rows = sqlx::query(
-        "SELECT role_key, field_name, perm_type FROM sys_field_perm WHERE tenant_id = $1",
+        "SELECT role_key, table_name, field_name, perm_type FROM sys_field_perm WHERE tenant_id = $1",
     )
     .bind(tenant)
     .fetch_all(pool)
@@ -564,6 +630,10 @@ async fn load_global_field_perms(
     for row in rows {
         let role: String = row.try_get("role_key").unwrap_or_default();
         if !roles.contains(role.as_str()) {
+            continue;
+        }
+        let table: String = row.try_get("table_name").unwrap_or_default();
+        if !table_matches_path(&table, path) {
             continue;
         }
         let field: String = row.try_get("field_name").unwrap_or_default();
@@ -677,11 +747,11 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     let tenant_id = ctx.tenant_id.clone();
     let user_name = ctx.user_name.clone();
     let method_text = method.as_str().to_string();
-    // Day 11：非 admin 用户按角色加载字段级权限（全局键名，覆盖所有专用接口）
+    // Day 11/13：非 admin 用户按角色加载字段级权限，并按当前请求路径做表级作用域过滤
     let (hidden_keys, write_blocked_keys) = if ctx.is_admin {
         (HashSet::new(), HashSet::new())
     } else {
-        load_global_field_perms(&state.pool, &ctx.tenant_id, &ctx.role_keys).await
+        load_scoped_field_perms(&state.pool, &ctx.tenant_id, &ctx.role_keys, &path).await
     };
     let mut request = request;
     request.extensions_mut().insert(ctx);

@@ -540,5 +540,170 @@ pub async fn schedule_capacity(
     }))))
 }
 
+// ---------------------------------------------------------------------------
+// Day 13：设备保养计划自动生成
+// ---------------------------------------------------------------------------
+
+fn parse_date_prefix(text: &str) -> Option<chrono::NaiveDate> {
+    let prefix: String = text.chars().take(10).collect();
+    chrono::NaiveDate::parse_from_str(&prefix, "%Y-%m-%d").ok()
+}
+
+fn body_i64(value: &Value, keys: &[&str]) -> Option<i64> {
+    for key in keys {
+        if let Some(raw) = value.get(*key) {
+            if let Some(number) = raw.as_i64() {
+                return Some(number);
+            }
+            if let Some(text) = raw.as_str() {
+                if let Ok(parsed) = text.trim().parse::<i64>() {
+                    return Some(parsed);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 设备保养/点检自动生成：POST /api/v1/erp/eq/inspections/auto-generate
+/// 依据设备 `inspection_items` 周期（或请求体 cycleDays，默认 30 天）与上次完成日期推算下次到期日，
+/// 在 horizonDays（默认 7 天）内到期且尚无 PLANNED 记录的设备自动生成 PLANNED 点检单（幂等）。
+pub async fn eqinspection_auto_generate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let horizon_days = body_i64(&body, &["horizonDays", "horizon_days"]).unwrap_or(7).clamp(0, 365);
+    let cycle_override = body_i64(&body, &["cycleDays", "cycle_days"]).filter(|value| *value > 0);
+    let inspection_type = body
+        .get("inspectionType")
+        .or_else(|| body.get("inspection_type"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("ROUTINE")
+        .to_string();
+    let today = chrono::Utc::now().date_naive();
+    let horizon = today + chrono::Duration::days(horizon_days);
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let equipments = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT e.equipment_id, e.equipment_code, e.equipment_name, e.status, \
+            e.inspection_items::text AS inspection_items, e.last_inspection::text AS last_inspection, \
+            (SELECT MAX(i.plan_date) FROM ext_eq_inspection i WHERE i.equipment_id = e.equipment_id AND i.tenant_id = e.tenant_id \
+               AND i.del_flag = '0' AND i.status = 'DONE')::text AS last_done_date, \
+            EXISTS (SELECT 1 FROM ext_eq_inspection i WHERE i.equipment_id = e.equipment_id AND i.tenant_id = e.tenant_id \
+               AND i.del_flag = '0' AND i.status = 'PLANNED') AS has_planned \
+         FROM eq_equipment e WHERE e.tenant_id = $1 AND e.del_flag = '0' \
+           AND COALESCE(e.status, 'ACTIVE') NOT IN ('SCRAPPED', 'RETIRED') \
+         ORDER BY e.equipment_id) t",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let mut created: Vec<Value> = Vec::new();
+    let mut skipped = 0i64;
+    for equipment in &equipments {
+        if equipment.get("has_planned").and_then(Value::as_bool).unwrap_or(false) {
+            skipped += 1;
+            continue;
+        }
+        let equipment_id = equipment.get("equipment_id").and_then(util::value_as_i64).unwrap_or(0);
+        let equipment_code = equipment.get("equipment_code").and_then(Value::as_str).unwrap_or("").to_string();
+        let equipment_name = equipment.get("equipment_name").and_then(Value::as_str).unwrap_or("").to_string();
+        // 周期优先级：请求体 cycleDays > 设备 inspection_items 中的周期字段 > 默认 30 天
+        let mut cycle_days = cycle_override;
+        if cycle_days.is_none() {
+            if let Some(text) = equipment.get("inspection_items").and_then(Value::as_str) {
+                if let Ok(parsed) = serde_json::from_str::<Value>(text) {
+                    for key in ["cycleDays", "cycle_days", "intervalDays", "interval_days"] {
+                        if let Some(value) = parsed.get(key).and_then(|item| {
+                            item.as_i64()
+                                .or_else(|| item.as_str().and_then(|text| text.trim().parse::<i64>().ok()))
+                        }) {
+                            if value > 0 {
+                                cycle_days = Some(value);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let cycle = cycle_days.unwrap_or(30).clamp(1, 3650);
+        let mut last_done = equipment
+            .get("last_done_date")
+            .and_then(Value::as_str)
+            .and_then(parse_date_prefix);
+        if last_done.is_none() {
+            if let Some(text) = equipment.get("last_inspection").and_then(Value::as_str) {
+                if let Ok(parsed) = serde_json::from_str::<Value>(text) {
+                    for key in ["date", "lastDate", "last_date", "doneDate", "done_date"] {
+                        if let Some(value) = parsed.get(key).and_then(Value::as_str).and_then(parse_date_prefix) {
+                            last_done = Some(value);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let due = last_done.map(|date| date + chrono::Duration::days(cycle)).unwrap_or(today);
+        if due > horizon {
+            skipped += 1;
+            continue;
+        }
+        let inspection_id = util::next_id(conn, "ext_eq_inspection", "inspection_id").await?;
+        let prefix = format!("EQI{}", chrono::Utc::now().format("%Y%m%d"));
+        let inspection_no = util::next_doc_no(conn, "ext_eq_inspection", "inspection_no", &prefix).await?;
+        let plan_date = due.format("%Y-%m-%d").to_string();
+        let items_json = equipment
+            .get("inspection_items")
+            .and_then(Value::as_str)
+            .unwrap_or("[]")
+            .to_string();
+        util::exec(
+            conn,
+            "INSERT INTO ext_eq_inspection (inspection_id, inspection_no, tenant_id, equipment_id, equipment_code, equipment_name, \
+                inspection_type, plan_date, items_json, remark, status, create_by, create_time, update_time, del_flag) \
+             VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, $6, $7, CAST($8 AS date), $9, $10, 'PLANNED', CAST($11 AS bigint), now(), now(), '0')",
+            &[
+                util::opt(inspection_id),
+                util::opt(&inspection_no),
+                util::opt(&auth.tenant_id),
+                util::opt(equipment_id),
+                util::opt(&equipment_code),
+                util::opt(&equipment_name),
+                util::opt(&inspection_type),
+                util::opt(&plan_date),
+                util::opt(&items_json),
+                util::opt("AUTO"),
+                util::opt(auth.user_id),
+            ],
+        )
+        .await?;
+        created.push(json!({
+            "inspection_id": inspection_id,
+            "inspection_no": inspection_no,
+            "equipment_id": equipment_id,
+            "equipment_code": equipment_code,
+            "equipment_name": equipment_name,
+            "inspection_type": inspection_type,
+            "plan_date": plan_date,
+            "due_date": plan_date,
+            "cycle_days": cycle,
+        }));
+    }
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "generated": created.len(),
+        "skipped": skipped,
+        "horizonDays": horizon_days,
+        "items": created,
+    }))))
+}
+
 #[allow(dead_code)]
 fn _keep_status(_: StatusCode) {}

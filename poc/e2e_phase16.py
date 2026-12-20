@@ -320,6 +320,22 @@ def main():
         page.locator('#modal-root button:has-text("关闭")').last.click()
         page.wait_for_timeout(300)
 
+        # Day 13：报表运行弹窗原生 XLSX 导出
+        page.locator(f'.page tbody tr:has-text("{rpt_code}") [data-act="run"]').first.click()
+        page.wait_for_selector("#rpt-export-xlsx", timeout=8000)
+        with page.expect_download(timeout=8000) as dl_xlsx:
+            page.click("#rpt-export-xlsx")
+        xlsx_download = dl_xlsx.value
+        xlsx_path = xlsx_download.path()
+        with open(xlsx_path, "rb") as fh:
+            xlsx_head = fh.read(4)
+        check("report XLSX button downloads .xlsx with PK magic",
+              xlsx_download.suggested_filename == rpt_code + ".xlsx" and xlsx_head == b"PK\x03\x04",
+              (xlsx_download.suggested_filename, xlsx_head))
+        wait_toast(page, "XLSX 已导出")
+        page.click(".modal .modal-close")
+        page.wait_for_selector("#modal-root .modal-backdrop", state="detached", timeout=5000)
+
         # ==================== 成本差异 ====================
         print("== 标准成本差异 ==")
         nav(page, "/fin/cost", "#cost-variance-btn")

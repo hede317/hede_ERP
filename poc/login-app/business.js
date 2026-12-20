@@ -4320,6 +4320,26 @@
     root.openModal({
       title: t("rptRunTitle") + " · " + (row && row.name ? row.name : ""), size: "xl", body: html,
       footer: [
+        { label: t("rptExportXlsx"), id: "rpt-export-xlsx", onClick: async function (h, btn) {
+          btn.disabled = true;
+          try {
+            var xlsxUrl = root.apiBase + "/api/v1/erp/rpt/definitions/" + reportId + "/export?lang=" + encodeURIComponent(i18n.current());
+            var xlsxResp = await fetch(xlsxUrl, {
+              headers: { Authorization: "Bearer " + (root.getToken ? root.getToken() : ""), "X-Locale": i18n.tag() },
+            });
+            if (!xlsxResp.ok) {
+              var xlsxMsg = "HTTP " + xlsxResp.status;
+              try { var xlsxErr = await xlsxResp.json(); xlsxMsg = (xlsxErr && (xlsxErr.msg || xlsxErr.error)) || xlsxMsg; } catch (e) {}
+              throw new Error(xlsxMsg);
+            }
+            var xlsxBlob = await xlsxResp.blob();
+            var xlsxLink = URL.createObjectURL(xlsxBlob);
+            var xlsxAnchor = document.createElement("a"); xlsxAnchor.href = xlsxLink; xlsxAnchor.download = ((row && row.code) || "report") + ".xlsx";
+            document.body.appendChild(xlsxAnchor); xlsxAnchor.click(); document.body.removeChild(xlsxAnchor);
+            URL.revokeObjectURL(xlsxLink);
+            root.toast(t("rptExportedXlsx"), "success");
+          } catch (error) { h.body.querySelector("#rpt-run-error").textContent = error.message; } finally { btn.disabled = false; }
+        } },
         { label: t("rptExportExcel"), id: "rpt-export-excel", onClick: async function (h, btn) {
           btn.disabled = true;
           try {

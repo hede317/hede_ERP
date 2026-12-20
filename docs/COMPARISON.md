@@ -449,12 +449,14 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 2. **真实大模型与向量库**：需 LLM API Key/额度与向量数据库（如 pgvector/Milvus/Qdrant）及 Embedding 模型；当前已做 OpenAI 兼容 `llm_complete` 可选接入与本地哈希词袋向量检索，未配置自动回退轻量模式。
 3. **真实中间件集群联调**：MinIO/S3、RocketMQ、EMQX/MQTT Broker、Flowable 集群需要服务器/Docker 资源与网络；当前已完成 SigV4 客户端（含 mock S3 测试）、事件队列、内嵌 MQTT Broker（含单测）、BPMN 引擎的本地可运行实现，尚未做集群高可用/压测/故障演练。
 4. **MES/物联网硬件**：OPC-UA/Modbus/PLC 采集网关、扫码枪、电子秤、摄像头（RTSP/GB28181 信令）、传感器等需要硬件与现场网络；当前以工单/报工/检验/安灯/遥测上报模拟数据闭环。
-5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 89 个元数据驱动六语言页面 + 通用数据表浏览器 + 525 个接口提供等价能力，而非像素级忠实复刻。
+5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 89 个元数据驱动六语言页面 + 通用数据表浏览器 + 534 个接口提供等价能力，而非像素级忠实复刻。
 6. **生产部署加固与凭据**：必须替换演示账号、JWT 密钥、支付回调密钥，设置 `HEDE_ERP_ENV=production`、关闭验证码调试、配置 CORS 白名单/HTTPS/域名/备份与监控；这些依赖上线环境而非仓库代码，`/system/security/posture` 可逐项自检评分。
 7. **资质与外部系统直连**：银行银企直连、电子发票/税务接口、短信/邮件通道、统一身份认证（SSO/OAuth/LDAP）需要第三方授权与合规资质。
 8. **全量历史数据迁移**：仅迁移 25 张基础业务表；其余 600+ 表结构可通用访问，但真实历史数据清洗与专用业务规则需业务方提供数据字典与样本。
 
 ### 24.3 可继续排期的纯开发增强（无外部强依赖）
+
+> **Day 13（2026-12-20）已完成其中**：① BPMN 并行网关 fork/join 多令牌；② 字段权限表级作用域精确匹配；④ 报表原生 XLSX 导出；⑥ 批次效期预警、设备保养自动生成、销售确认信用占用冻结/释放（含信用额度配置/汇总）、安全库存补货建议。详见 §25。
 
 1. BPMN：并行多令牌分支、定时边界事件、动态审批人/表达式、表单校验、与销售/采购/费用单据审批联动（当前单据仍用状态机，BPMN 为独立引擎）。
 2. 权限：字段级权限由“全局字段键名匹配”升级为按表作用域精确匹配；补充行级数据权限/部门数据范围/数据脱敏规则。
@@ -463,4 +465,30 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 5. 体验：移动端响应式、无障碍（a11y）、全局搜索、批量导入导出模板、错误页与加载骨架。
 6. 业务深化：委外加工、AQL 抽样标准与检验计划、设备保养自动排程、批次效期预警、成本结转凭证、销售确认信用占用冻结（代码注释已标明未迁移 bd_client_credit）、库存预留策略与安全库存补货建议。
 7. 运维：操作日志详情/导出、定时备份恢复脚本、接口限流与防重放、性能压测与索引优化、OpenAPI 文档双语。
+
+## 25. Day 13：未复刻剩余项收尾（2026-12-20）
+
+### 25.1 完成项
+
+| 项 | 结果 |
+| --- | --- |
+| BPMN 并行网关多令牌 | 迁移 `022_day13_bpmn_tokens_credit_seed.sql` 新增 `wf_bpmn_token`（实例活跃令牌）+ `wf_bpmn_task.token_id`；`erp/bpmn.rs` 改为令牌驱动：`parallelGateway` 出边 > 1 为 fork（当前令牌结束，为每条出边创建新令牌并行推进）、入边 > 1 为 join（等待全部入边令牌到达后合并为单令牌继续）；`userTask` 任务按令牌创建、会签同令牌多任务、完成移动令牌、驳回沿驳回边移动或终止并清理令牌；实例详情返回 `tokens` 活跃令牌；顺序/条件/会签/驳回既有行为保持（phase16 99 项通过） |
+| 字段级权限表级作用域 | `rbac.rs` 全局字段权限中间件改为按请求路径解析表级作用域：`table_matches_path` 将 `sys_field_perm.table_name` 映射到对应业务接口前缀（bd_material/bd_client/bd_vendor/bd_bom、wm_* 仓储表、so_*/pu_* 单据表、prd_*、eq_*/ext_eq_inspection、qc_*、gl_*/fin_* 等），`/api/v1/generic/{table}` 天然按表匹配；未登记表规则不再作用到无关接口 |
+| 报表原生 XLSX 导出 | 新增零依赖 `backend/crates/api/src/xlsx.rs`（stored ZIP + CRC32 + `[Content_Types].xml`/`_rels/.rels`/`xl/workbook.xml`/`xl/_rels/workbook.xml.rels`/`xl/worksheets/sheet1.xml`，内联字符串与数值单元格，3 项单测）；`report_extra.rs` 抽取数据集加载函数并新增 `GET /api/v1/erp/rpt/definitions/{id}/export`（`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` + `Content-Disposition: attachment; filename="report-{id}.xlsx"`）；前端报表运行弹窗新增 `#rpt-export-xlsx`（Bearer fetch blob 下载 + 六语言提示 `rptExportXlsx`/`rptExportedXlsx`），保留 CSV 与 Excel XML 导出 |
+| 批次效期预警 | 新增 `GET /api/v1/erp/wm/batches/expiry-alert?days=30&keyword=`：过滤有剩余数量且未作废批次，返回未来 N 天内到期（含已过期）批次，附 `days_to_expiry`、`alert_level`（EXPIRED / CRITICAL ≤7 天 / WARNING）与 expired/critical/warning/totalQuantity 汇总，按到期日升序 |
+| 安全库存补货建议 | 新增 `GET /api/v1/erp/wm/stock/replenishment?keyword=&warehouseId=`：按物料汇总 `wm_material_stock`（扣除预留，可按仓库过滤），对 `bd_material.safety_stock > 0` 且可用量不足的物料返回 `on_hand_qty`/`available_qty`/`shortage_qty`/`shortage_level`（OUT_OF_STOCK / LOW_STOCK）与总缺口汇总 |
+| 设备保养自动生成 | 新增 `POST /api/v1/erp/eq/inspections/auto-generate`：周期取请求 `cycleDays` > 设备 `inspection_items` 中 cycleDays/intervalDays > 默认 30 天；到期日取上次 DONE 点检 `plan_date` + 周期（无历史则当天）；在 `horizonDays`（默认 7）内到期且无 PLANNED 记录的设备自动生成 PLANNED 点检单（`EQI+yyyyMMdd+4 位序号`，`remark=AUTO`，幂等） |
+| 销售信用占用冻结/释放 | `repositories/sales_order.rs`：`confirm_order` 当客户在 `bd_client_credit` 配置有效额度时校验 `额度 - (FROZEN+USED)` ≥ 订单折算人民币金额（非 CNY 按 exchange_rate 折算），不足返回六语言 `so.credit_limit_exceeded`；通过后写入/刷新 `so_credit_usage` FROZEN；`cancel_order`/`close_order` 将 FROZEN 置 RELEASED（`credit_status` 置 RELEASED）。`sales_extra.rs` 新增 `/so/credit-limits` 列表/新增/修改/删除（复用软删记录满足唯一约束）与 `/so/credit-summary?clientId=`（额度/冻结/已用/可用/占用笔数/状态 NO_LIMIT|OK|EXCEEDED） |
+| 测试与验收 | 新增 `phase18_test.py`（62 项：BPMN fork/join/令牌/驳回边、批次效期、补货建议、设备保养自动生成幂等与周期推算、信用额度校验/冻结/释放/汇总、字段权限表级作用域、XLSX 合法 ZIP 与内容校验、词条复核）；`e2e_phase16.py` 25→26 项（新增报表 XLSX 按钮下载 `.xlsx` + PK 魔数校验）；`cargo test` 7→10 项（新增 XLSX 3 项）；干净库 34 套 1,541 项全绿（后端 18 套 1,158 + 前端 16 套 383）；最终干净库 669 表 / 361 菜单（6+89+266）/ 5,952 词条 992 键 / 2 租户 6 角色 6 用户 / 新表与日志清零 / Redis 清空；接口方法 525→534（+9）、Rust 62 文件 / 27,005 行、前端 JS 18,261 行、静态词条 190×6、静态词典 1,248×6 |
+
+### 25.2 本轮未做 / 仍为轻量（需外部资源或后续排期）
+
+1. BPMN：定时边界事件、动态审批人/表达式、表单校验、与销售/采购/费用单据审批联动（当前单据仍用状态机，BPMN 为独立令牌引擎）。
+2. 权限：行级/部门数据权限、数据脱敏规则。
+3. 消息与集成：MQTT QoS1/2 与持久会话/遗嘱消息、事件队列延迟消息与死信管理页、WebSocket 集群与移动端离线推送。
+4. 报表：拖拽式报表设计器、PDF 分页/打印模板变量、图表组件库。
+5. 体验：移动端响应式打磨、无障碍 a11y、全局搜索、批量导入导出模板、错误页与加载骨架。
+6. 业务深化：委外加工深化、AQL 抽样标准与检验计划、成本结转凭证、库存预留策略深化。
+7. 运维：操作日志详情/导出、定时备份恢复脚本、接口限流与防重放、性能压测与索引优化、OpenAPI 文档双语。
+8. 现实约束同 §24.2：真实支付渠道证书/回调、真实 LLM 与向量库、MinIO/RocketMQ/EMQX 集群联调、MES 硬件采集、原版 679 Vue 页面像素级复刻、生产密钥/HTTPS/监控、银行/发票/税务/SSO 资质、600+ 表历史数据清洗。
 

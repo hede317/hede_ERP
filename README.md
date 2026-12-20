@@ -3,7 +3,7 @@
 `hede_ERP` 是对 Gitee 开源项目 [NexusERP/nexus-erp](https://gitee.com/NexusERP/nexus-erp) 的 **Rust + PostgreSQL 复刻工程（国际版 POC）**，仓库地址：<https://github.com/hede317/hede_ERP>。
 
 > **状态声明：这是国际版 POC，不是全量等价复刻，也不是可直接投产的完整 ERP。**
-> 目前已完成：六语言国际化底座（zh-CN / en-US / pt-BR / fr-FR / ur-PK（RTL）/ bn-BD）、财务总账闭环、**采购完整版（采购申请→审批→转订单、采购合同、采购发票、采购退货、供应商评价）**、采购订单（含收货入库）、**仓储完整版（库存台账/库存流水/销售出库、其他入库、其他出库、库存调拨、库存盘点、库存预警、批次管理，统一走库存流水过账）**、**销售完整版（销售报价单、销售合同、价格表、信用额度、销售退货、销售发票核销）**、**生产完整版（生产计划、物料需求 MRP、生产报工、生产领料、生产退料、委外加工、BOM 管理）**、**系统管理补充（部门、岗位、通知公告、文件存储 OSS、租户管理）**、**财务深化（汇率管理、固定资产、期间关账、应收应付账龄分析、现金流量表）**、**排程计划 / MES 派工（Wave 2 轻量）**、**集成开放平台（Webhook/IoT 遥测/AI 知识库与对话/MCP，既有对接层）**、**部署脚本与性能索引（Wave 4 收尾）**、**Day 6 安全收口（唯一冲突本地化、Webhook SSRF 防护、CORS 白名单）+ 单据联动（销售/采购退货库存回写、发票核定自动凭证、报工/领料回写工单触发器）+ 报表中心（SQL 数据集报表运行与 CSV 导出）**、**Day 7 未做模块补齐（轻量审批工作流中心、MES 质量检验 IQC 与设备台账、成本核算汇总、排程一键求解、IoT 设备 / AI 知识库文档 / 站内消息 / 支付订单台账与状态流转）**、**Day 8 业务深化（固定资产自动折旧与凭证过账、现金流量表按期间筛选、MRP BOM 多级展开、仓储预留/释放/出库、序列号规则与批量生成、账龄未核销余额与往来核销明细）**、**Day 9 系统与安全收尾（验证码/登录限流/在线会话 Redis 化、第二租户与单据/通用/用户角色/OSS 租户隔离、字段级权限 HIDDEN/READONLY、OSS 本地二进制上传下载、在线用户与强制下线、缓存监控）**、**Day 10 多语言收尾与剩余业务项（BOM 多版本生效切换 + 替代料、报表 Excel 导出、支付退款与对账汇总、物料专用接口字段级权限/租户隔离延伸 + 物料错误文案六语言本地化）**、**Day 11 剩余清单逐项补齐（BPMN 引擎、MES 扩展、标准成本差异、APS 甘特/能力日历、IoT、AI 分段/向量/Agent、IM 群聊/长轮询、支付渠道/退款对账、园区站点、报表模板/设计器、事件队列、MinIO/MQTT/部署自检、MRP 替代料与工单状态联动、字段权限全局中间件）**、**Day 12 全量复核与完善（后端错误文案六语言收尾、支付回调 HMAC 验签、IoT 遥测规则引擎、IM SSE 实时推送、AI 可选真实 LLM、MinIO mock S3 端到端单测、编译零告警与 e2e 去抖）**、**配置驱动的通用单据引擎**（抬头+明细+金额税额计算+状态机+库存过账）、生产工单（含 BOM 明细）、RBAC 系统管理（用户/角色/菜单/**字典管理/参数管理**）、**全局 JWT 鉴权与模块级 + 按钮级 RBAC（后端强制校验写操作的按钮权限点）**、**登录失败临时锁定**、**多语言特色**（用户语言偏好持久化、翻译工作台：六语言覆盖率/缺失检测/在线编辑/删除）、操作日志与登录日志审计、元数据驱动的全库通用数据访问（668 张表）、原版 25 张业务表的真实数据迁移、六语言静态前端（登录页 + 工作台 + 财务 + 采购 + 仓储 + 生产 + 系统管理 + 翻译工作台 + 日志审计 + 数据表浏览器，含 RTL）。
+> 目前已完成：六语言国际化底座（zh-CN / en-US / pt-BR / fr-FR / ur-PK（RTL）/ bn-BD）、财务总账闭环、**采购完整版（采购申请→审批→转订单、采购合同、采购发票、采购退货、供应商评价）**、采购订单（含收货入库）、**仓储完整版（库存台账/库存流水/销售出库、其他入库、其他出库、库存调拨、库存盘点、库存预警、批次管理，统一走库存流水过账）**、**销售完整版（销售报价单、销售合同、价格表、信用额度、销售退货、销售发票核销）**、**生产完整版（生产计划、物料需求 MRP、生产报工、生产领料、生产退料、委外加工、BOM 管理）**、**系统管理补充（部门、岗位、通知公告、文件存储 OSS、租户管理）**、**财务深化（汇率管理、固定资产、期间关账、应收应付账龄分析、现金流量表）**、**排程计划 / MES 派工（Wave 2 轻量）**、**集成开放平台（Webhook/IoT 遥测/AI 知识库与对话/MCP，既有对接层）**、**部署脚本与性能索引（Wave 4 收尾）**、**Day 6 安全收口（唯一冲突本地化、Webhook SSRF 防护、CORS 白名单）+ 单据联动（销售/采购退货库存回写、发票核定自动凭证、报工/领料回写工单触发器）+ 报表中心（SQL 数据集报表运行与 CSV 导出）**、**Day 7 未做模块补齐（轻量审批工作流中心、MES 质量检验 IQC 与设备台账、成本核算汇总、排程一键求解、IoT 设备 / AI 知识库文档 / 站内消息 / 支付订单台账与状态流转）**、**Day 8 业务深化（固定资产自动折旧与凭证过账、现金流量表按期间筛选、MRP BOM 多级展开、仓储预留/释放/出库、序列号规则与批量生成、账龄未核销余额与往来核销明细）**、**Day 9 系统与安全收尾（验证码/登录限流/在线会话 Redis 化、第二租户与单据/通用/用户角色/OSS 租户隔离、字段级权限 HIDDEN/READONLY、OSS 本地二进制上传下载、在线用户与强制下线、缓存监控）**、**Day 10 多语言收尾与剩余业务项（BOM 多版本生效切换 + 替代料、报表 Excel 导出、支付退款与对账汇总、物料专用接口字段级权限/租户隔离延伸 + 物料错误文案六语言本地化）**、**Day 11 剩余清单逐项补齐（BPMN 引擎、MES 扩展、标准成本差异、APS 甘特/能力日历、IoT、AI 分段/向量/Agent、IM 群聊/长轮询、支付渠道/退款对账、园区站点、报表模板/设计器、事件队列、MinIO/MQTT/部署自检、MRP 替代料与工单状态联动、字段权限全局中间件）**、**Day 12 全量复核与完善（后端错误文案六语言收尾、支付回调 HMAC 验签、IoT 遥测规则引擎、IM SSE 实时推送、AI 可选真实 LLM、MinIO mock S3 端到端单测、编译零告警与 e2e 去抖）**、**Day 13 剩余完善项收尾（BPMN 并行网关 fork/join 多令牌、字段级权限表级作用域精确匹配、报表原生 XLSX 导出、批次效期预警、安全库存补货建议、设备保养自动生成、销售确认信用占用冻结/释放与信用额度配置汇总）**、**配置驱动的通用单据引擎**（抬头+明细+金额税额计算+状态机+库存过账）、生产工单（含 BOM 明细）、RBAC 系统管理（用户/角色/菜单/**字典管理/参数管理**）、**全局 JWT 鉴权与模块级 + 按钮级 RBAC（后端强制校验写操作的按钮权限点）**、**登录失败临时锁定**、**多语言特色**（用户语言偏好持久化、翻译工作台：六语言覆盖率/缺失检测/在线编辑/删除）、操作日志与登录日志审计、元数据驱动的全库通用数据访问（669 张表）、原版 25 张业务表的真实数据迁移、六语言静态前端（登录页 + 工作台 + 财务 + 采购 + 仓储 + 生产 + 系统管理 + 翻译工作台 + 日志审计 + 数据表浏览器，含 RTL）。
 > 尚未完成：通用 BPMN 工作流引擎、MES 质量/设备深化（IPQC/OQC、点检、OEE、SPC）、成本深化（标准成本/差异）、APS 高级排程、IoT 告警规则、AI 文档解析与向量检索、IM 会话与实时推送、支付对账等深化能力；报表设计器、租户数据隔离、字段级/数据级权限、OSS 文件上传、在线用户/缓存监控、验证码 Redis 化尚未实现（CORS / Webhook SSRF 已在 Day 6 收紧）。完整差距核对见 [docs/GAP-ANALYSIS.md](docs/GAP-ANALYSIS.md)；逐模块复刻计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 命名规范（统一标识 `hede_ERP`）
@@ -68,7 +68,8 @@ hede_ERP/
 │       ├── phase14_test.py           # Day 9 Redis 会话 / 租户隔离 / 字段权限 / OSS 上传 / 在线用户与缓存监控测试（83 项）
 │       ├── phase15_test.py           # Day 10 BOM 多版本/替代料 / 报表系统 / 支付退款与对账 / 物料字段权限与租户隔离测试（49 项）
 │       ├── phase16_test.py           # Day 11 BPMN / MES 扩展 / 成本差异 / APS / IoT / AI / IM / 支付 / 园区站点 / 模板 / 事件队列 / 字段权限全局中间件 / MRP替代料 / 工单触发（99 项）
-│       └── phase17_test.py           # Day 12 销售/金额/集成错误本地化 / 支付渠道与安全自检本地化 / 支付回调 HMAC / IoT 遥测规则引擎 / IM SSE / AI Agent 回退（44 项）
+│       ├── phase17_test.py           # Day 12 销售/金额/集成错误本地化 / 支付渠道与安全自检本地化 / 支付回调 HMAC / IoT 遥测规则引擎 / IM SSE / AI Agent 回退（44 项）
+│       └── phase18_test.py           # Day 13 BPMN 并行网关多令牌 / 字段权限表级作用域 / 原生 XLSX 导出 / 批次效期预警 / 安全库存补货 / 设备保养自动生成 / 信用占用冻结释放（62 项）
 ├── poc/
 │   ├── login-app/                    # 六语言静态前端（登录页 + 工作台 + 财务 + 数据表浏览器）
 │   │   ├── index.html / app.js / styles.css
@@ -133,7 +134,7 @@ hede_ERP/
 
 金额计算全部在 PostgreSQL `NUMERIC` 上完成，Rust 侧仅用“分”整数做构造校验；报表返回两位小数字符串。2026-11 期间真实数据下：试算平衡、资产总计 1,058.53 = 负债 166.03 + 所有者权益 892.50（含本期利润）、利润表净利润 892.50。
 
-### 3. 元数据驱动通用 CRUD（覆盖 668 张表）
+### 3. 元数据驱动通用 CRUD（覆盖 669 张表）
 
 | 接口 | 说明 |
 | --- | --- |
@@ -410,6 +411,19 @@ hede_ERP/
 
 **现实约束与可继续完善项**已整理在 [COMPARISON.md](docs/COMPARISON.md) 第 24 节：真实支付宝/微信商户证书与公网回调、真实 LLM/向量库 Key、真实 MinIO/RocketMQ/EMQX/Flowable 集群联调、MES 设备采集硬件（OPC-UA/Modbus/PLC）、原版 679 个 Vue 页面源码级像素复刻、生产部署密钥/域名/HTTPS/备份、银行/发票/税务资质等属于现实约束；可继续排期的纯开发增强（BPMN 并行多令牌/定时边界/单据审批联动、字段权限表级作用域与行级数据权限、MQTT QoS1/2 与事件队列工作线程、报表拖拽设计器/PDF、移动端适配、剩余业务专属逻辑）见同一节。
 
+### 4.20 Day 13：未复刻剩余项收尾（BPMN 并行多令牌、字段权限表级作用域、原生 XLSX、业务深化）
+
+| 完善项 | 内容 |
+| --- | --- |
+| BPMN 并行网关多令牌 | 迁移 `022_day13_bpmn_tokens_credit_seed.sql` 新增 `wf_bpmn_token`（实例活跃令牌）与 `wf_bpmn_task.token_id`；`erp/bpmn.rs` 改为令牌驱动：`parallelGateway` 出边 > 1 为 fork（结束当前令牌并沿每条出边创建新令牌并行推进）、入边 > 1 为 join（等待全部入边令牌到达后合并为单令牌继续）；`userTask` 任务关联令牌、会签同令牌多任务、完成时移动令牌、驳回沿驳回边移动或终止并清理令牌；实例详情返回 `tokens` 活跃令牌列表，原有顺序/条件/会签/驳回行为保持不变 |
+| 字段级权限表级作用域 | `rbac.rs` 全局字段权限中间件由“全局键名匹配”升级为按请求路径做表级作用域：`sys_field_perm.table_name` 经 `table_matches_path` 精确映射到对应业务接口前缀（物料/库存/批次/采购合同/销售订单/信用/设备检验/财务等 40+ 表），通用数据接口 `/api/v1/generic/{table}` 天然按表匹配；未登记表规则不再误伤无关接口，同一角色在不同表上的同名字段规则互不影响 |
+| 报表原生 XLSX 导出 | 新增零依赖 `backend/crates/api/src/xlsx.rs`（stored ZIP + CRC32 + 5 个 OOXML 部件，内联字符串/数值单元格，含 3 项单测）；新增 `GET /api/v1/erp/rpt/definitions/{id}/export` 返回 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` 二进制流；前端报表运行弹窗新增「导出 XLSX」按钮（`#rpt-export-xlsx`），保留 CSV 与 Excel XML 导出 |
+| 批次效期预警 | 新增 `GET /api/v1/erp/wm/batches/expiry-alert?days=30&keyword=`：返回未来 N 天内到期（含已过期）且仍有数量的批次，附 `days_to_expiry` 与 `alert_level`（EXPIRED / CRITICAL ≤7 天 / WARNING），以及 expired/critical/warning/totalQuantity 汇总 |
+| 安全库存补货建议 | 新增 `GET /api/v1/erp/wm/stock/replenishment?keyword=&warehouseId=`：按物料汇总现有库存并扣除预留，低于 `bd_material.safety_stock` 的物料给出 `shortage_qty`、`shortage_level`（OUT_OF_STOCK / LOW_STOCK）与总缺口汇总 |
+| 设备保养自动生成 | 新增 `POST /api/v1/erp/eq/inspections/auto-generate`：按设备 `inspection_items` 周期字段或请求 `cycleDays`（默认 30 天）、上次 DONE 点检日期推算到期日，在 `horizonDays`（默认 7 天）内到期且无 PLANNED 记录的设备自动生成 PLANNED 点检单（单号 `EQI+日期+序号`，幂等） |
+| 销售信用占用冻结/释放 | `confirm_order` 在客户配置了 `bd_client_credit` 额度时校验可用额度（额度 - FROZEN - USED）并写入 `so_credit_usage` FROZEN（折算人民币金额），超额返回六语言 `so.credit_limit_exceeded`；`cancel_order`/`close_order` 释放 FROZEN 并把 `credit_status` 置 RELEASED；新增 `/so/credit-limits` 列表/新增/修改/删除与 `/so/credit-summary?clientId=` 汇总（额度/冻结/已用/可用/占用笔数/状态） |
+| 验收 | `phase18_test.py` 62/62；`e2e_phase16.py` 26/26（新增报表 XLSX 下载断言）；干净库 34 套 1,541 项全绿（后端 18 套 1,158 + 前端 16 套 383）；`cargo test` 10 项通过（含 XLSX 3 项）；最终干净库 669 表 / 361 菜单 / 5,952 词条 992 键 / 后端静态词条 190 键 / 前端静态词典 1,248 键 × 6 |
+
 ### 5. 六语言前端（`poc/login-app/`，零依赖静态页面）
 
 - **登录页**：品牌 `hede_ERP`，右上方语言下拉（六语言 native 名称）；租户/用户名/密码/图形验证码/记住我/密码显隐；全部静态文案与校验提示走 `window.hede_ERP.i18n`，请求带 `?lang=` 与 `X-Locale`；`ur` 时 `document.documentElement.dir="rtl"`。
@@ -418,18 +432,18 @@ hede_ERP/
   - 仪表盘（物料、销售订单、记账凭证、收付款单统计与快捷入口）、物料管理、销售订单、系统管理（系统信息）；
   - 财务中心：会计科目（增改删）、记账凭证（新增/编辑草稿、分录编辑、自动合计与借贷平衡提示、详情、过账、反过账、删除）、收付款单（新建时按方向选择客户/供应商并自动生成凭证、方向筛选）、试算平衡、资产负债表、利润表（期间切换）；
   - 采购管理：**采购申请**、采购订单（分页/筛选、新增/编辑明细行并自动计算金额、确认、收货入库弹窗、关闭、取消、删除、详情）、**采购合同**（草稿→生效→完成/终止/取消）、**采购发票**（含税计算、核定/取消）、**采购退货**（确认/完成/取消）、**供应商评价**（评分与等级维护）；
-  - 销售管理/仓储：销售出库（新增/编辑、确认出库并扣减库存、完成、取消、删除、详情）、库存台账、库存流水、销售发票（通用浏览页）、**其他入库**（确认过账入库）、**其他出库**（确认扣减库存）、**库存调拨**（执行过账源仓→目标仓）、**库存盘点**（载入库存/保存实盘/过账调整）、**库存预警**（当前库存、处理）、**批次管理**、**销售报价单**（发送/接受/拒绝/取消）、**销售合同**（生效/完成/终止/取消）、**价格表**（激活/取消）、**信用额度**（冻结→使用/释放）、**销售退货**（确认/完成/取消）、**销售发票核销**（核销/取消）、**生产计划/物料需求/生产报工/生产领料/生产退料/委外加工/BOM 管理**、**部门管理/岗位管理/通知公告/文件存储/租户管理**、**汇率管理/固定资产/期间关账/账龄分析/现金流量表**、**资产折旧/往来核销**、**仓储预留/序列号管理/序列号规则**、**字段权限/在线用户/缓存监控**（文件存储支持上传/下载）、**资产折旧/往来核销**、**仓储预留/序列号管理/序列号规则**、**排程计划**（含求解排程）、**MES 派工**、**报表中心**（SQL 数据集报表运行 + CSV 导出）、**工作流中心**（流程定义 + 审批任务）、**质量检验**（IQC 合格/不合格判定）、**设备台账**、**物联网设备**、**AI 知识库**、**站内消息**、**支付订单**（支付/取消）、**成本核算**（库存加权成本汇总）；
+  - 销售管理/仓储：销售出库（新增/编辑、确认出库并扣减库存、完成、取消、删除、详情）、库存台账、库存流水、销售发票（通用浏览页）、**其他入库**（确认过账入库）、**其他出库**（确认扣减库存）、**库存调拨**（执行过账源仓→目标仓）、**库存盘点**（载入库存/保存实盘/过账调整）、**库存预警**（当前库存、处理）、**批次管理**、**销售报价单**（发送/接受/拒绝/取消）、**销售合同**（生效/完成/终止/取消）、**价格表**（激活/取消）、**信用额度**（冻结→使用/释放）、**销售退货**（确认/完成/取消）、**销售发票核销**（核销/取消）、**生产计划/物料需求/生产报工/生产领料/生产退料/委外加工/BOM 管理**、**部门管理/岗位管理/通知公告/文件存储/租户管理**、**汇率管理/固定资产/期间关账/账龄分析/现金流量表**、**资产折旧/往来核销**、**仓储预留/序列号管理/序列号规则**、**字段权限/在线用户/缓存监控**（文件存储支持上传/下载）、**资产折旧/往来核销**、**仓储预留/序列号管理/序列号规则**、**排程计划**（含求解排程）、**MES 派工**、**报表中心**（SQL 数据集报表运行 + CSV/Excel/原生 XLSX 导出）、**工作流中心**（流程定义 + 审批任务）、**质量检验**（IQC 合格/不合格判定）、**设备台账**、**物联网设备**、**AI 知识库**、**站内消息**、**支付订单**（支付/取消）、**成本核算**（库存加权成本汇总）；
   - 生产管理：生产工单（新增/编辑、下达、开工、完工弹窗、关闭、取消、删除、详情含 BOM 明细）、物料清单（通用浏览页）；
   - 系统工具：用户管理（角色勾选、重置密码）、角色管理（菜单权限树勾选）、菜单管理（树形列表、增改删）、系统信息、**翻译工作台**、**日志审计**、**字典管理**（类型 + 数据分栏）、**参数管理**；
-  - 数据表浏览器：668 张表搜索与模块筛选 → 单表分页/搜索/新增/编辑/删除（按元数据生成表单，软删表对应软删除）；基础数据中的通用菜单页（客户、供应商、仓库）复用同一页面。
+  - 数据表浏览器：669 张表搜索与模块筛选 → 单表分页/搜索/新增/编辑/删除（按元数据生成表单，软删表对应软删除）；基础数据中的通用菜单页（客户、供应商、仓库）复用同一页面。
 - **RTL 与响应式**：`[dir="rtl"]` 下侧栏位于右侧、文字右对齐、逻辑属性（`border-inline-end`、`padding-inline`、`margin-inline-start`）自动翻转；390px 移动端无横向溢出。
 - **大整数主键**：财务与通用表的主键为 19 位雪花 ID（超过 JS 安全整数），`workspace.js` 的 `api()` 在 `JSON.parse` 前把字符串外的长整数转为字符串，避免编辑/过账/删除时 ID 被舍入；凭证分录与收付款单以字符串回传 ID。
 - **构建**：`node build.mjs` 把 9 个文件复制到 `dist/`。
 
-- **词典规模**：`i18n.js` 共 1,246 个唯一界面键 × 6 语言（后端 `i18n.rs` 静态词条 189 个 × 6 语言）（分段：`DICT` 255 + `DICT2` 167 + `DICT3` 1 + `DICT4` 33 + `DICT5` 46 + `DICT7` 122 + `DICT8` 56 + `DICT9` 111 + `DICT10` 57 + `DICT11` 23 + `DICT12` 12 + `DICT13` 95 + `DICT14` 54 + `DICT15` 35 + `DICT16` 20 + `DICT17` 129 + `DICT17B` 4，另有少量跨段重复键），覆盖登录、财务（含成本核算）、采购（申请/订单/合同/发票/退货/评价）、仓储（出入库/调拨/盘点/预警/批次）、销售（报价/合同/价格表/信用额度/退货/发票核销）、生产、质量检验/设备台账/工作流中心/IoT/AI/消息/支付订单、系统管理、翻译工作台、日志审计、字典/参数管理与公共组件。
+- **词典规模**：`i18n.js` 共 1,248 个唯一界面键 × 6 语言（后端 `i18n.rs` 静态词条 190 个 × 6 语言）（分段：`DICT` 255 + `DICT2` 167 + `DICT3` 1 + `DICT4` 33 + `DICT5` 46 + `DICT7` 122 + `DICT8` 56 + `DICT9` 111 + `DICT10` 57 + `DICT11` 23 + `DICT12` 14 + `DICT13` 95 + `DICT14` 54 + `DICT15` 35 + `DICT16` 20 + `DICT17` 129 + `DICT17B` 4，另有少量跨段重复键），覆盖登录、财务（含成本核算）、采购（申请/订单/合同/发票/退货/评价）、仓储（出入库/调拨/盘点/预警/批次）、销售（报价/合同/价格表/信用额度/退货/发票核销）、生产、质量检验/设备台账/工作流中心/IoT/AI/消息/支付订单、系统管理、翻译工作台、日志审计、字典/参数管理与公共组件。
 - **按钮级权限**：操作按钮按 `hede_ERP.can(perm)` 显隐（如只读角色在采购订单页只看到「详情」，看不到新增/确认/编辑/删除）。
 
-验收截图见 `poc/intl-shots/`（zh / en / fr / ur RTL / 移动端，含 Phase 2/3 的采购、出库、工单、用户/角色/菜单、翻译工作台、日志审计与 RBAC 截图）；自动化验收脚本见 `poc/e2e_intl.py`（87 项）、`poc/e2e_phase2.py`（42 项）、`poc/e2e_phase3.py`（27 项）、`poc/e2e_phase4.py`（18 项）、`poc/e2e_phase5.py`（12 项）、`poc/e2e_phase6.py`（20 项）、`poc/e2e_phase7.py`（18 项）、`poc/e2e_phase8.py`（22 项）、`poc/e2e_phase9.py`（12 项）、`poc/e2e_phase10.py`（7 项）、`poc/e2e_phase11.py`（6 项）、`poc/e2e_phase12.py`（28 项）、`poc/e2e_phase13.py`（27 项）、`poc/e2e_phase14.py`（20 项）、`poc/e2e_phase15.py`（11 项）与 `poc/e2e_phase16.py`（25 项）。
+验收截图见 `poc/intl-shots/`（zh / en / fr / ur RTL / 移动端，含 Phase 2/3 的采购、出库、工单、用户/角色/菜单、翻译工作台、日志审计与 RBAC 截图）；自动化验收脚本见 `poc/e2e_intl.py`（87 项）、`poc/e2e_phase2.py`（42 项）、`poc/e2e_phase3.py`（27 项）、`poc/e2e_phase4.py`（18 项）、`poc/e2e_phase5.py`（12 项）、`poc/e2e_phase6.py`（20 项）、`poc/e2e_phase7.py`（18 项）、`poc/e2e_phase8.py`（22 项）、`poc/e2e_phase9.py`（12 项）、`poc/e2e_phase10.py`（7 项）、`poc/e2e_phase11.py`（6 项）、`poc/e2e_phase12.py`（28 项）、`poc/e2e_phase13.py`（27 项）、`poc/e2e_phase14.py`（20 项）、`poc/e2e_phase15.py`（11 项）与 `poc/e2e_phase16.py`（26 项，含报表原生 XLSX 导出下载校验）。
 
 ## 运行方式
 
@@ -448,7 +462,7 @@ CREATE DATABASE "hede_ERP" OWNER "hede_ERP" ENCODING 'UTF8' TEMPLATE template0;
 cd backend
 cp .env.example .env        # 默认 DATABASE_URL=postgres://hede_ERP:hede_ERP_dev@127.0.0.1:5432/hede_ERP，BIND_ADDR=127.0.0.1:8082
 cargo run -p hede_ERP_server
-# 迁移 001~021 在启动时自动执行
+# 迁移 001~022 在启动时自动执行
 curl http://127.0.0.1:8082/health
 # {"locales":["zh-CN","en-US","pt-BR","fr-FR","ur-PK","bn-BD"],"service":"hede_ERP","status":"ok"}
 ```
@@ -581,13 +595,16 @@ python3 poc/e2e_phase15.py poc/intl-shots
 # Day 11 后端测试（99 项）
 python3 backend/tools/phase16_test.py
 
-# Day 11 前端端到端（25 项）
+# Day 11 前端端到端（26 项，Day 13 增加报表 XLSX 导出按钮下载校验）
 python3 poc/e2e_phase16.py poc/intl-shots
 
 # Day 12 后端测试（44 项）
 python3 backend/tools/phase17_test.py
 
-# Rust 单元测试（销售金额 HALF_UP 计算 2 项）
+# Day 13 后端测试（62 项：BPMN 并行多令牌 / 字段权限表级作用域 / 原生 XLSX / 批次效期 / 安全库存补货 / 设备保养自动生成 / 信用占用冻结释放）
+python3 backend/tools/phase18_test.py
+
+# Rust 单元测试（10 项：销售金额 HALF_UP 2 + MinIO 4 + MQTT 1 + XLSX 3）
 cd backend && cargo test
 ```
 
@@ -602,16 +619,17 @@ cd backend && cargo test
 | 财务 | `/api/v1/erp/fin/accounts`、`/periods`、`/vouchers`、`/vouchers/{id}/post`、`/vouchers/{id}/unpost`、`/receipts`、`/trial-balance`、`/balance-sheet`、`/income-statement` |
 | 系统管理与 RBAC | `/api/v1/system/users`、`/users/{id}`、`/roles`、`/roles/{id}`、`/menus`、`/menus/{id}`（仅 admin） |
 | 采购 | `/api/v1/erp/pu/requisitions`、`/requisitions/{id}`、`/submit`、`/approve`、`/reject`、`/cancel`、`/convert`；`/api/v1/erp/pu/orders`、`/orders/{id}`、`/orders/{id}/confirm`、`/cancel`、`/close`、`/receive`；`/pu/contracts`、`/pu/invoices`、`/pu/returns`、`/pu/evaluations`（`/{id}` 与 `/{id}/actions/{action}`）；公共下拉 `/api/v1/erp/common/options` |
-| 仓储单据 | `/api/v1/erp/wm/misc-recpts`、`/wm/misc-issues`、`/wm/transfers`、`/wm/batches`（`/{id}` 与 `/{id}/actions/{action}`）；`/wm/counts`（`/{id}`、`/{id}/lines`、`/actions/load|post|cancel`）；`/wm/alerts`（`/{id}`、`/actions/handle`） |
-| 销售单据 | `/api/v1/erp/so/quotations`、`/so/contracts`、`/so/price-lists`、`/so/returns`、`/so/invoices`（`/{id}` 与 `/{id}/actions/{action}`）；`/so/credits`（`/{id}`、`/actions/use|release`） |
+| 仓储单据 | `/api/v1/erp/wm/misc-recpts`、`/wm/misc-issues`、`/wm/transfers`、`/wm/batches`（`/{id}` 与 `/{id}/actions/{action}`，`/wm/batches/expiry-alert` 效期预警）；`/wm/counts`（`/{id}`、`/{id}/lines`、`/actions/load|post|cancel`）；`/wm/alerts`（`/{id}`、`/actions/handle`）；`/wm/stock/replenishment` 安全库存补货建议 |
+| 销售单据 | `/api/v1/erp/so/quotations`、`/so/contracts`、`/so/price-lists`、`/so/returns`、`/so/invoices`（`/{id}` 与 `/{id}/actions/{action}`）；`/so/credits`（`/{id}`、`/actions/use|release`）；`/so/credit-limits`（`/{id}`）、`/so/credit-summary` 信用额度配置与汇总 |
 | 生产单据 | `/api/v1/erp/prd/plans`、`/prd/mrps`、`/prd/work-reports`、`/prd/subcontracts`、`/prd/boms`、`/wm/prd-issues`（`/{id}` 与 `/{id}/actions/{action}`）；`/wm/prd-returns`（`/{id}`、`/actions/confirm|cancel`） |
 | 系统补充 | `/api/v1/system/depts`、`/tenants`（引擎 CRUD）；`/posts`、`/notices`、`/oss-files`（admin） |
 | 财务深化 | `/api/v1/erp/fin/currency-rates`、`/fin/assets`（`/{id}`、`/actions/dispose`）；`/fin/period-closes`、`/fin/periods/{id}/actions/close|open`、`/fin/aging`、`/fin/cash-flow` |
 | 排程 / MES | `/api/v1/erp/prd/schedule-plans`（`/{id}`、`/{id}/actions/{action}`）；`/api/v1/erp/mes/dispatches`（`/{id}`、`/{id}/actions/{action}`） |
-| 报表中心 | `/api/v1/erp/rpt/definitions`（`/{id}`、`/{id}/run?format=csv`，仅 SELECT/WITH，最多 500 行） |
+| 报表中心 | `/api/v1/erp/rpt/definitions`（`/{id}`、`/{id}/run?format=csv|excel`、`/{id}/export` 原生 XLSX，仅 SELECT/WITH，最多 500 行） |
 | Day 7 模块 | `/api/v1/erp/wf/flows`、`/wf/tasks`、`/wf/tasks/{id}/actions/approve|reject`、`/cost/summary`、`/prd/schedule-plans/{id}/tasks`、`/prd/schedule-plans/{id}/actions/solve`、`/qc/iqcs`（`/actions/pass|fail`）、`/eq/equipments`、`/iot/devices`、`/ai/knowledge-docs`、`/im/messages`、`/pay/orders`（`/actions/pay|cancel`） |
 | Day 8 模块 | `/api/v1/erp/fin/depreciations`（`/run`、`/post`）、`/fin/settlements`、`/fin/cash-flow?periodId=`、`/prd/mrps/explode`、`/wm/reservations`（`/{id}`、`/actions/release|consume`）、`/wm/sn-rules`、`/wm/sns`（`/{id}`、`/actions/issue|scrap`、`/generate`） |
 | Day 12 模块 | `/api/v1/erp/pay/gateway/callback`、`/api/v1/erp/iot/telemetry/ingest`、`/api/v1/erp/im/chat/stream`（SSE） |
+| Day 13 模块 | `GET /api/v1/erp/rpt/definitions/{id}/export`（原生 XLSX）、`GET /api/v1/erp/wm/batches/expiry-alert`、`GET /api/v1/erp/wm/stock/replenishment`、`POST /api/v1/erp/eq/inspections/auto-generate`、`/api/v1/erp/so/credit-limits`（`/{id}`）、`GET /api/v1/erp/so/credit-summary` |
 | Day 11 模块 | `/api/v1/erp/wf/bpmn/*`、`/qc/ipqc|oqc`、`/eq/inspections`、`/mes/andon`、`/mes/analysis/oee|spc|trace`、`/cost/standard-variance`、`/prd/schedule-plans/{id}/gantt|capacity`、`/iot/*`、`/ai/*`、`/im/chat/*`、`/pay/*`、`/rpt/templates|designer`、`/base/campus|stations`、`/events/*`、`/system/security/posture`、`/system/oss-files/storage` |
 | Day 10 模块 | `POST /prd/boms/{id}/activate`、`GET/POST /prd/boms/{id}/alternatives`、`DELETE /prd/bom-alternatives/{id}`、`GET /rpt/definitions/{id}/run?format=excel`、`POST /pay/orders/{id}/actions/refund`、`GET /pay/orders/summary` |
 | Day 9 模块 | `/api/v1/system/cache`、`/system/cache/clear`、`/system/online-users`（`DELETE /{jti}`）、`/system/field-perms`（`/{perm_id}`）、`POST /system/oss-files/upload`、`GET /system/oss-files/download/{oss_id}` |
@@ -626,9 +644,9 @@ cd backend && cargo test
 
 ## 已知缺口
 
-1. **不是全量业务复刻**：Day 7 已为工作流、MES 质量检验/设备台账、成本核算、排程求解、IoT 设备、AI 知识库文档、站内消息、支付订单补齐轻量可运行闭环；Day 8 已补齐固定资产自动折旧与凭证、现金流量表按期间筛选、MRP BOM 多级自动展开、仓储预留/释放/出库、序列号规则与批量生成、账龄未核销余额与往来核销明细；Day 9 已补齐验证码/登录限流/在线会话 Redis 化、在线用户与强制下线、缓存监控、第二租户与单据引擎/通用数据/系统用户角色/公共下拉/OSS 租户隔离、字段级权限（HIDDEN/READONLY）、OSS 本地二进制上传下载；Day 10 已补齐 BOM 多版本生效切换与替代料、报表 Excel（SpreadsheetML）导出、支付退款与对账汇总、物料专用接口字段级权限/租户隔离延伸与物料错误文案六语言本地化；Day 11 已按剩余清单补齐 BPMN 轻量引擎（多节点/条件分支/会签）、MES 扩展（IPQC/OQC/点检/安灯/OEE/SPC/追溯）、标准成本差异、APS 甘特与能力日历、IoT 物模型/告警规则/固件/视频、AI 分段/向量检索/Agent、IM 群聊/长轮询推送、支付渠道网关/部分退款/对账、园区站点、报表模板/设计器、事件队列（RocketMQ 轻量替代）、MinIO 适配与内嵌 MQTT Broker、部署安全自检、MRP 替代料自动参与、报工/领料驱动工单状态、生产退料多行录入、字段级权限全局中间件；但商业级深度（BPMN 并行多令牌/定时边界事件、MES 设备采集与 OPC-UA、AI 真实大模型接入与向量库、IM WebSocket 集群推送、支付真实渠道签名与异步回调验签、Report 拖拽设计器、MinIO 实机联调、MQTT QoS1/2 与持久会话）仍为轻量 POC 替代、MES IPQC/OQC/设备点检/OEE/SPC、标准成本与差异、APS 高级排程（能力日历/甘特）、IoT 告警规则、AI 文档解析/向量检索、IM 会话与推送、支付多渠道网关/退款对账深化等能力仍未实现，部分表仍只有结构与通用数据访问。
-2. **权限与租户隔离**：全局 JWT 鉴权、模块级 RBAC、**按钮权限后端强制校验**（业务写接口按 `add/edit/delete/confirm/...` 权限点校验）与前端按钮显隐、登录失败 5 次锁定 5 分钟均已落地；`/api/v1/system/*` 中用户/角色/菜单/日志仅 admin，翻译工作台需 `system:translation:manage`，字典/参数读按 `system:dict:`/`system:config:`、写按按钮权限点。**仍缺**：字段级/数据级权限、租户数据隔离（当前所有数据在默认租户 `000000`）、验证码 Redis 化（内存 + 限流为单实例）、CORS/Webhook SSRF/MCP 回调收紧；通用数据接口未登记表仅 admin。
-3. **外部依赖为简化替代**：Flowable、LangChain4j、RocketMQ、MinIO、JimuReport、内置 MQTT Broker 均未迁移；验证码存单实例内存；JWT 登出仅清前端 token。
+1. **不是全量业务复刻**：Day 7 已为工作流、MES 质量检验/设备台账、成本核算、排程求解、IoT 设备、AI 知识库文档、站内消息、支付订单补齐轻量可运行闭环；Day 8 已补齐固定资产自动折旧与凭证、现金流量表按期间筛选、MRP BOM 多级自动展开、仓储预留/释放/出库、序列号规则与批量生成、账龄未核销余额与往来核销明细；Day 9 已补齐验证码/登录限流/在线会话 Redis 化、在线用户与强制下线、缓存监控、第二租户与单据引擎/通用数据/系统用户角色/公共下拉/OSS 租户隔离、字段级权限（HIDDEN/READONLY）、OSS 本地二进制上传下载；Day 10 已补齐 BOM 多版本生效切换与替代料、报表 Excel（SpreadsheetML）导出、支付退款与对账汇总、物料专用接口字段级权限/租户隔离延伸与物料错误文案六语言本地化；Day 11 已按剩余清单补齐 BPMN 轻量引擎（多节点/条件分支/会签）、MES 扩展（IPQC/OQC/点检/安灯/OEE/SPC/追溯）、标准成本差异、APS 甘特与能力日历、IoT 物模型/告警规则/固件/视频、AI 分段/向量检索/Agent、IM 群聊/长轮询推送、支付渠道网关/部分退款/对账、园区站点、报表模板/设计器、事件队列（RocketMQ 轻量替代）、MinIO 适配与内嵌 MQTT Broker、部署安全自检、MRP 替代料自动参与、报工/领料驱动工单状态、生产退料多行录入、字段级权限全局中间件；Day 12 已补齐支付回调 HMAC 验签、IoT 遥测规则引擎、IM SSE、AI 可选真实 LLM、MinIO mock S3 单测；Day 13 已补齐 BPMN 并行网关多令牌（fork/join）、字段级权限表级作用域、报表原生 XLSX 导出、批次效期预警、安全库存补货建议、设备保养自动生成、销售确认信用占用冻结/释放与信用额度配置汇总；但商业级深度（BPMN 定时边界事件/动态审批人、MES 设备采集与 OPC-UA、AI 真实大模型接入与向量库、IM WebSocket 集群推送、支付真实渠道签名与证书、Report 拖拽设计器、MinIO 实机联调、MQTT QoS1/2 与持久会话）仍为轻量 POC 替代，部分表仍只有结构与通用数据访问。
+2. **权限与租户隔离**：全局 JWT 鉴权、模块级 RBAC、**按钮权限后端强制校验**（业务写接口按 `add/edit/delete/confirm/...` 权限点校验）与前端按钮显隐、登录失败 5 次锁定 5 分钟、验证码/登录限流/在线会话 Redis 化、跨租户隔离（单据引擎/通用数据/用户角色/公共下拉/OSS/物料/库存/字段权限）、字段级权限 HIDDEN/READONLY（Day 13 已按请求路径做表级作用域精确匹配）均已落地；`/api/v1/system/*` 中用户/角色/菜单/日志仅 admin，翻译工作台需 `system:translation:manage`，字典/参数读按 `system:dict:`/`system:config:`、写按按钮权限点。**仍缺**：行级/部门数据权限、数据脱敏规则；通用数据接口未登记表仅 admin。
+3. **外部依赖为简化替代**：BPMN 为自研令牌引擎（Day 13 多令牌 fork/join）、事件队列替代 RocketMQ、MinIO 客户端（含 mock S3 测试）、内嵌 MQTT Broker、会话缓存支持 Redis（未配置回退内存）；真实集群联调、可靠消息持久化、WebSocket 集群与生产级监控仍未接入。
 4. **演示账号与默认密钥**：`admin/admin123` 与 `hede_ERP-dev-secret-change-me` 仅用于本地演示，生产必须替换；生产必须关闭 `HEDE_ERP_CAPTCHA_DEBUG`。
 5. **前端覆盖范围**：覆盖登录、工作台、财务（含成本核算）、采购（申请/订单/合同/发票/退货/评价）、仓储（出入库/调拨/盘点/预警/批次）、销售（报价/合同/价格表/信用额度/退货/发票核销）、生产（含质量检验/设备台账/排程求解）、工作流中心、IoT 设备、AI 知识库、站内消息、支付订单、系统管理与数据表浏览器（7 组 / 89 个路由页面）；报表模板/打印已提供轻量模板与 HTML 预览，拖拽设计器等仍未迁移，原版 679 个 Vue 页面未逐一迁移（以六语言静态页面 + 元数据驱动浏览器替代）。
 6. **许可与归属**：原项目 MIT；本仓库保留原 `LICENSE` / `NOTICE`；`hede_ERP` 为独立复刻工程名称，与原作者无关。

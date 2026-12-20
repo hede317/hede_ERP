@@ -542,8 +542,65 @@ pub async fn confirm_order(pool: &PgPool, so_id: i64, locale: Locale) -> Result<
         return Err(AppError::BadRequest(t(locale, "so.fx_missing").to_string()));
     }
 
-    // 注意：原项目此处会调用 creditCheckService.checkAndFreeze 冻结信用额度；
-    // 本切片尚未迁移 bd_client_credit 与信用占用，仅落状态字段。
+    // Day 13：客户信用额度校验与冻结（仅当该客户在 bd_client_credit 配置了有效额度时生效）。
+    // 占用口径：FROZEN + USED 合计；订单折算人民币金额 = total_amount * exchange_rate（CNY 订单即原值）。
+    // 校验通过后写入/刷新 so_credit_usage（FROZEN），取消/关闭订单时释放 FROZEN。
+    let tenant_id = header.tenant_id.clone().unwrap_or_else(|| "000000".to_string());
+    let client_id = header.client_id.unwrap_or(0);
+    let credit_limit: Option<i32> = sqlx::query_scalar(
+        "SELECT COALESCE(client_credit, 0) FROM bd_client_credit \
+         WHERE tenant_id = $1 AND client_id = $2 AND del_flag = '0' LIMIT 1",
+    )
+    .bind(&tenant_id)
+    .bind(client_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(limit_raw) = credit_limit {
+        let limit = Decimal::from(limit_raw);
+        let order_amount = header.total_amount.unwrap_or(Decimal::ZERO);
+        let base_amount = if currency == "CNY" || exchange_rate <= Decimal::ZERO {
+            order_amount.round_dp(2)
+        } else {
+            (order_amount * exchange_rate).round_dp(2)
+        };
+        let occupied_text: Option<String> = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(amount), 0)::text FROM so_credit_usage \
+             WHERE tenant_id = $1 AND client_id = $2 AND status IN ('FROZEN', 'USED') AND so_id <> $3",
+        )
+        .bind(&tenant_id)
+        .bind(client_id)
+        .bind(so_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let occupied: Decimal = occupied_text
+            .as_deref()
+            .and_then(|text| text.parse::<Decimal>().ok())
+            .unwrap_or(Decimal::ZERO);
+        if base_amount > limit - occupied {
+            return Err(AppError::BadRequest(t(locale, "so.credit_limit_exceeded").to_string()));
+        }
+        sqlx::query(
+            "DELETE FROM so_credit_usage WHERE tenant_id = $1 AND so_id = $2 AND status = 'FROZEN'",
+        )
+        .bind(&tenant_id)
+        .bind(so_id)
+        .execute(&mut *tx)
+        .await?;
+        if base_amount > Decimal::ZERO {
+            sqlx::query(
+                "INSERT INTO so_credit_usage \
+                 (usage_id, tenant_id, client_id, so_id, amount, status, freeze_time, frozen_amount, used_amount, create_dept, create_by, create_time) \
+                 VALUES ((SELECT COALESCE(MAX(usage_id), 0) + 1 FROM so_credit_usage), $1, $2, $3, $4, 'FROZEN', now(), $4, 0, NULL, NULL, now())",
+            )
+            .bind(&tenant_id)
+            .bind(client_id)
+            .bind(so_id)
+            .bind(base_amount)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
     let done = sqlx::query(
         "UPDATE so_sales_order_header SET order_status='CONFIRMED', confirmed_time=now(), \
          credit_status='CHECKED_OK', credit_check_time=now(), currency=$2, exchange_rate=$3 \
@@ -583,13 +640,26 @@ pub async fn cancel_order(
     if !matches!(status.as_str(), "DRAFT" | "REJECTED" | "APPROVED" | "CONFIRMED") {
         return Err(AppError::BadRequest(t(locale, "so.action_not_allowed").to_string()));
     }
-    // 注意：原项目会同时释放信用占用与库存预留；本切片尚未迁移对应服务。
+    // Day 13：取消订单时释放该订单的 FROZEN 信用占用
+    let tenant_id = header.tenant_id.clone().unwrap_or_else(|| "000000".to_string());
+    let released = sqlx::query(
+        "UPDATE so_credit_usage SET status = 'RELEASED', release_time = now(), frozen_amount = 0, update_time = now() \
+         WHERE tenant_id = $1 AND so_id = $2 AND status = 'FROZEN'",
+    )
+    .bind(&tenant_id)
+    .bind(so_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
     sqlx::query(
         "UPDATE so_sales_order_header SET order_status='CANCELLED', cancelled_time=now(), \
-         cancelled_reason=$2, update_time=now() WHERE so_id=$1 AND del_flag='0'",
+         cancelled_reason=$2, \
+         credit_status = CASE WHEN $3::bigint > 0 AND credit_status = 'CHECKED_OK' THEN 'RELEASED' ELSE credit_status END, \
+         update_time=now() WHERE so_id=$1 AND del_flag='0'",
     )
     .bind(so_id)
     .bind(&reason)
+    .bind(released as i64)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -614,12 +684,26 @@ pub async fn close_order(
     if status != "CONFIRMED" && status != "FULFILLED" {
         return Err(AppError::BadRequest(t(locale, "so.action_not_allowed").to_string()));
     }
+    // Day 13：关闭订单时释放该订单的 FROZEN 信用占用
+    let tenant_id = header.tenant_id.clone().unwrap_or_else(|| "000000".to_string());
+    let released = sqlx::query(
+        "UPDATE so_credit_usage SET status = 'RELEASED', release_time = now(), frozen_amount = 0, update_time = now() \
+         WHERE tenant_id = $1 AND so_id = $2 AND status = 'FROZEN'",
+    )
+    .bind(&tenant_id)
+    .bind(so_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
     sqlx::query(
         "UPDATE so_sales_order_header SET order_status='CLOSED', closed_time=now(), \
-         close_reason=$2, update_time=now() WHERE so_id=$1 AND del_flag='0'",
+         close_reason=$2, \
+         credit_status = CASE WHEN $3::bigint > 0 AND credit_status = 'CHECKED_OK' THEN 'RELEASED' ELSE credit_status END, \
+         update_time=now() WHERE so_id=$1 AND del_flag='0'",
     )
     .bind(so_id)
     .bind(&reason)
+    .bind(released as i64)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

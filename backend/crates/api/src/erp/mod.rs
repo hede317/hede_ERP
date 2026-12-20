@@ -55,6 +55,7 @@ pub fn router() -> Router<AppState> {
             "/so/orderheader/confirm/{so_id}",
             put(sales_order::confirm),
         )
+        .route("/so/orderheader/{so_id}/submit-approval", post(sales_order::submit_approval))
         .route("/so/orderheader/cancel/{so_id}", put(sales_order::cancel))
         .route("/so/orderheader/close/{so_id}", put(sales_order::close))
         .route("/so/orderheader/{so_id}", get(sales_order::get))
@@ -128,6 +129,7 @@ pub fn router() -> Router<AppState> {
         .route("/rpt/definitions/{id}", get(report_extra::report_get).put(report_extra::report_update).delete(report_extra::report_remove))
         .route("/rpt/definitions/{id}/run", get(report_extra::report_run))
         .route("/rpt/definitions/{id}/export", get(report_extra::report_export))
+        .route("/rpt/definitions/{id}/chart", get(report_extra::report_chart))
         // ---- Day 5：排程计划 / MES 派工 ----
         .route("/prd/schedule-plans", get(schedule_mes::schedule_list).post(schedule_mes::schedule_create))
         .route("/prd/schedule-plans/{id}", get(schedule_mes::schedule_get).put(schedule_mes::schedule_update).delete(schedule_mes::schedule_remove))
@@ -141,9 +143,16 @@ pub fn router() -> Router<AppState> {
         .route("/wf/bpmn/instances/{id}/terminate", post(bpmn::instance_terminate))
         .route("/wf/bpmn/tasks", get(bpmn::task_list))
         .route("/wf/bpmn/tasks/{id}/actions/complete", post(bpmn::task_complete))
+        .route("/wf/bpmn/timers/run", post(bpmn::timer_run))
         .route("/qc/ipqc", get(mes_ext::ipqc_list).post(mes_ext::ipqc_create))
         .route("/qc/ipqc/{id}", get(mes_ext::ipqc_get).put(mes_ext::ipqc_update).delete(mes_ext::ipqc_remove))
         .route("/qc/ipqc/{id}/actions/{action}", post(mes_ext::ipqc_action))
+        .route("/qc/sampling-plans", get(mes_ext::sampling_list).post(mes_ext::sampling_create))
+        .route("/qc/sampling-plans/resolve", get(mes_ext::sampling_resolve))
+        .route(
+            "/qc/sampling-plans/{id}",
+            get(mes_ext::sampling_get).put(mes_ext::sampling_update).delete(mes_ext::sampling_remove),
+        )
         .route("/qc/oqc", get(mes_ext::oqc_list).post(mes_ext::oqc_create))
         .route("/qc/oqc/{id}", get(mes_ext::oqc_get).put(mes_ext::oqc_update).delete(mes_ext::oqc_remove))
         .route("/qc/oqc/{id}/actions/{action}", post(mes_ext::oqc_action))
@@ -200,8 +209,10 @@ pub fn router() -> Router<AppState> {
         .route("/base/stations/{id}", axum::routing::delete(more_ext::station_remove))
         .route("/events/publish", post(more_ext::event_publish))
         .route("/events/consume", post(more_ext::event_consume))
+        .route("/events/dead", get(more_ext::event_dead_list))
         .route("/events/{id}/ack", post(more_ext::event_ack))
         .route("/events/{id}/retry", post(more_ext::event_retry))
+        .route("/events/{id}/replay", post(more_ext::event_replay))
         .route("/events/stats", get(more_ext::event_stats))
         .route("/mes/dispatches", get(schedule_mes::dispatch_list).post(schedule_mes::dispatch_create))
         .route("/mes/dispatches/{id}", get(schedule_mes::dispatch_get).put(schedule_mes::dispatch_update).delete(schedule_mes::dispatch_remove))
@@ -220,10 +231,12 @@ pub fn router() -> Router<AppState> {
         .route("/fin/depreciations", get(finance_day8::depreciation_list))
         .route("/fin/depreciations/run", post(finance_day8::depreciation_run))
         .route("/fin/depreciations/post", post(finance_day8::depreciation_post))
+        .route("/fin/cost-carryover", post(finance_day8::cost_carryover))
         .route("/fin/settlements", get(finance_day8::settlement_list).post(finance_day8::settlement_create))
         .route("/fin/settlements/{id}", axum::routing::delete(finance_day8::settlement_remove))
         // ---- Day 8：仓储预留 / 序列号规则 / 序列号台账 ----
         .route("/wm/reservations", get(warehouse_day8::reservation_list).post(warehouse_day8::reservation_create))
+        .route("/wm/reservations/auto-reserve", post(warehouse_day8::reservation_auto_reserve))
         .route("/wm/reservations/{id}", get(warehouse_day8::reservation_get).delete(warehouse_day8::reservation_remove))
         .route("/wm/reservations/{id}/actions/{action}", post(warehouse_day8::reservation_action))
         .route("/wm/sn-rules", get(warehouse_day8::snrule_list).post(warehouse_day8::snrule_create))

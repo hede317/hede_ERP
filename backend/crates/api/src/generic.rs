@@ -298,9 +298,15 @@ pub(crate) async fn load_field_perms(pool: &PgPool, auth: &AuthContext, table: &
         }
         let field: String = row.try_get::<String, _>("field_name").unwrap_or_default();
         let perm_type: String = row.try_get::<String, _>("perm_type").unwrap_or_default().to_uppercase();
+        let rank = |kind: &str| match kind {
+            "HIDDEN" => 3,
+            "MASK" => 2,
+            "READONLY" => 1,
+            _ => 0,
+        };
         let replace = match map.get(&field) {
             None => true,
-            Some(existing) => existing != "HIDDEN",
+            Some(existing) => rank(&perm_type) > rank(existing),
         };
         if replace {
             map.insert(field, perm_type);
@@ -314,6 +320,11 @@ pub(crate) fn strip_response_fields(row: &mut Value, perms: &HashMap<String, Str
         for (field, perm_type) in perms {
             if perm_type == "HIDDEN" {
                 map.remove(field);
+            } else if perm_type == "MASK" {
+                if let Some(value) = map.get(field) {
+                    let masked = crate::rbac::mask_value(value);
+                    map.insert(field.clone(), masked);
+                }
             }
         }
     }

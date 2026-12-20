@@ -1723,13 +1723,18 @@ pub async fn event_publish(
     let tag = text_of(&body, "tag");
     let consumer_group = text_of(&body, "consumer_group");
     let max_retry = i64_of(&body, "max_retry").unwrap_or(3).clamp(0, 20);
+    let delay_seconds = i64_of(&body, "delay_seconds")
+        .or_else(|| i64_of(&body, "delaySeconds"))
+        .unwrap_or(0)
+        .clamp(0, 86_400 * 30);
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let message_id = util::next_id(conn, "ext_event_message", "message_id").await?;
     util::exec(
         conn,
-        "INSERT INTO ext_event_message (message_id, tenant_id, topic, tag, payload, status, retry_count, max_retry, consumer_group, create_time, update_time) \
-         VALUES (CAST($1 AS bigint), $2, $3, $4, $5, 'PENDING', 0, CAST($6 AS int), $7, now(), now())",
+        "INSERT INTO ext_event_message (message_id, tenant_id, topic, tag, payload, status, retry_count, max_retry, consumer_group, available_time, create_time, update_time) \
+         VALUES (CAST($1 AS bigint), $2, $3, $4, $5, 'PENDING', 0, CAST($6 AS int), $7, \
+            CASE WHEN CAST($8 AS bigint) > 0 THEN now() + (CAST($8 AS bigint) * interval '1 second') ELSE now() END, now(), now())",
         &[
             util::opt(message_id),
             util::opt(&auth.tenant_id),
@@ -1738,12 +1743,13 @@ pub async fn event_publish(
             util::opt(&payload_text),
             util::opt(max_retry),
             consumer_group.clone(),
+            util::opt(delay_seconds),
         ],
     )
     .await?;
     let row = util::one(
         conn,
-        "SELECT row_to_json(t)::text FROM (SELECT message_id, topic, tag, payload, status, retry_count, max_retry, consumer_group, create_time \
+        "SELECT row_to_json(t)::text FROM (SELECT message_id, topic, tag, payload, status, retry_count, max_retry, consumer_group, available_time, create_time \
          FROM ext_event_message WHERE message_id = CAST($1 AS bigint)) t",
         &[util::opt(message_id)],
     )
@@ -1766,8 +1772,9 @@ pub async fn event_consume(
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let sql = format!(
-        "SELECT row_to_json(t)::text FROM (SELECT message_id, topic, tag, payload, status, retry_count, max_retry, consumer_group, create_time \
+        "SELECT row_to_json(t)::text FROM (SELECT message_id, topic, tag, payload, status, retry_count, max_retry, consumer_group, available_time, create_time \
          FROM ext_event_message WHERE tenant_id = $1 AND status = 'PENDING' \
+           AND (available_time IS NULL OR available_time <= now()) \
            AND (CAST($2 AS text) IS NULL OR topic = $2) ORDER BY message_id ASC LIMIT {limit}) t"
     );
     let items = util::rows(conn, &sql, &[util::opt(&auth.tenant_id), topic]).await?;
@@ -1866,6 +1873,92 @@ pub async fn event_stats(
     .parse::<i64>()
     .unwrap_or(0);
     Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total}))))
+}
+
+/// Day 14：死信列表（GET /api/v1/erp/events/dead）
+pub async fn event_dead_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    const FILTER: &str = "tenant_id = $1 AND status = 'DEAD' \
+        AND (CAST($2 AS text) IS NULL OR topic ILIKE '%' || $2 || '%' OR COALESCE(tag, '') ILIKE '%' || $2 || '%' \
+             OR payload ILIKE '%' || $2 || '%')";
+    let total = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text FROM ext_event_message WHERE {FILTER}"),
+        &[util::opt(&auth.tenant_id), kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let items = util::rows(
+        &mut conn,
+        &format!(
+            "SELECT row_to_json(t)::text FROM (SELECT message_id, topic, tag, payload, status, retry_count, max_retry, \
+                consumer_group, available_time, create_time, update_time, consumed_at \
+             FROM ext_event_message WHERE {FILTER} ORDER BY message_id DESC \
+             LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t"
+        ),
+        &[util::opt(&auth.tenant_id), kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
+}
+
+/// Day 14：死信重放（POST /api/v1/erp/events/{id}/replay）——仅 DEAD 消息可重置为 PENDING、重试计数清零并立即可消费。
+pub async fn event_replay(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(message_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT message_id, status FROM ext_event_message \
+         WHERE message_id = CAST($1 AS bigint) AND tenant_id = $2) t",
+        &[util::opt(message_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    if row.get("status").and_then(Value::as_str) != Some("DEAD") {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    util::exec(
+        conn,
+        "UPDATE ext_event_message SET status = 'PENDING', retry_count = 0, available_time = now(), update_time = now() \
+         WHERE message_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(message_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let updated = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT message_id, topic, tag, payload, status, retry_count, max_retry, \
+            consumer_group, available_time, create_time, update_time, consumed_at \
+         FROM ext_event_message WHERE message_id = CAST($1 AS bigint)) t",
+        &[util::opt(message_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({"replayed": 1, "message": updated}))))
 }
 
 // ==================== 部署安全自检 ====================

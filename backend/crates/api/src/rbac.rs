@@ -4,8 +4,8 @@
 //! - 写操作（POST/PUT/DELETE/PATCH）自动记录 `sys_oper_log` 操作日志；
 //! - 把 `AuthContext` 注入请求扩展，供处理器读取当前用户。
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use axum::body::{to_bytes, Body};
@@ -613,11 +613,12 @@ async fn load_scoped_field_perms(
     tenant: &str,
     role_keys: &[String],
     path: &str,
-) -> (HashSet<String>, HashSet<String>) {
+) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
     let mut hidden: HashSet<String> = HashSet::new();
     let mut write_blocked: HashSet<String> = HashSet::new();
+    let mut masked: HashSet<String> = HashSet::new();
     if role_keys.is_empty() {
-        return (hidden, write_blocked);
+        return (hidden, write_blocked, masked);
     }
     let roles: HashSet<&str> = role_keys.iter().map(String::as_str).collect();
     let rows = sqlx::query(
@@ -639,14 +640,141 @@ async fn load_scoped_field_perms(
         let field: String = row.try_get("field_name").unwrap_or_default();
         let perm_type: String = row.try_get::<String, _>("perm_type").unwrap_or_default().to_uppercase();
         for variant in [field.clone(), perm_camel(&field)] {
-            if perm_type == "HIDDEN" {
-                hidden.insert(variant.clone());
+            match perm_type.as_str() {
+                "HIDDEN" => {
+                    hidden.insert(variant.clone());
+                    write_blocked.insert(variant);
+                }
+                "MASK" => {
+                    masked.insert(variant.clone());
+                    write_blocked.insert(variant);
+                }
+                _ => {
+                    write_blocked.insert(variant);
+                }
             }
-            write_blocked.insert(variant);
         }
     }
-    (hidden, write_blocked)
+    (hidden, write_blocked, masked)
 }
+
+/// Day 14：字段脱敏值 —— 字符串保留首尾各 2 个字符（短文本保留首字符），其余类型统一为 `****`。
+pub(crate) fn mask_value(value: &Value) -> Value {
+    match value {
+        Value::Null => Value::Null,
+        Value::String(text) => {
+            let chars: Vec<char> = text.chars().collect();
+            let masked = if chars.len() > 4 {
+                format!(
+                    "{}****{}",
+                    chars[..2].iter().collect::<String>(),
+                    chars[chars.len() - 2..].iter().collect::<String>()
+                )
+            } else if !chars.is_empty() {
+                format!("{}****", chars[0])
+            } else {
+                String::new()
+            };
+            Value::String(masked)
+        }
+        _ => Value::String("****".to_string()),
+    }
+}
+
+pub(crate) fn mask_json_keys(value: &mut Value, keys: &HashSet<String>) {
+    if keys.is_empty() {
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                if keys.contains(key) {
+                    *child = mask_value(child);
+                } else {
+                    mask_json_keys(child, keys);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                mask_json_keys(item, keys);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 行级数据权限范围（Day 14）：ALL 不限制；SELF 仅本人数据（按销售代表/创建人匹配）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataScope {
+    All,
+    SelfOnly,
+}
+
+/// 解析用户在某资源上的行级数据范围：多角色命中 ALL 优先，否则命中 SELF 即仅本人，默认 ALL。
+pub async fn resolve_data_scope(pool: &PgPool, auth: &AuthContext, resource: &str) -> DataScope {
+    if auth.is_admin || auth.role_keys.is_empty() {
+        return DataScope::All;
+    }
+    let rows = sqlx::query(
+        "SELECT role_key, scope_type FROM sys_data_scope WHERE tenant_id = $1 AND resource = $2",
+    )
+    .bind(&auth.tenant_id)
+    .bind(resource)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let roles: HashSet<&str> = auth.role_keys.iter().map(String::as_str).collect();
+    let mut self_only = false;
+    for row in rows {
+        let role: String = row.try_get("role_key").unwrap_or_default();
+        if !roles.contains(role.as_str()) {
+            continue;
+        }
+        let scope: String = row
+            .try_get::<String, _>("scope_type")
+            .unwrap_or_default()
+            .to_uppercase();
+        if scope == "ALL" {
+            return DataScope::All;
+        }
+        if scope == "SELF" {
+            self_only = true;
+        }
+    }
+    if self_only {
+        DataScope::SelfOnly
+    } else {
+        DataScope::All
+    }
+}
+
+/// 请求防重放 nonce 记录：同一 key 在有效期内只允许一次。
+fn remember_nonce(map: &mut HashMap<String, i64>, key: &str, now: i64) -> bool {
+    map.retain(|_, expires| *expires > now);
+    if map.contains_key(key) {
+        return false;
+    }
+    map.insert(key.to_string(), now + 600);
+    true
+}
+
+/// 滑动窗口限流（每分钟每用户 limit 次；limit <= 0 表示仅记录不限流）。
+fn rate_limit_allow(map: &mut HashMap<i64, Vec<i64>>, user_id: i64, now: i64, limit: i64) -> bool {
+    if map.len() > 50_000 {
+        map.clear();
+    }
+    let entry = map.entry(user_id).or_default();
+    entry.retain(|stamp| now - *stamp < 60);
+    if limit > 0 && entry.len() as i64 >= limit {
+        return false;
+    }
+    entry.push(now);
+    true
+}
+
+static REQUEST_NONCES: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+static RATE_BUCKETS: OnceLock<Mutex<HashMap<i64, Vec<i64>>>> = OnceLock::new();
 
 fn strip_json_keys(value: &mut Value, keys: &HashSet<String>) {
     if keys.is_empty() {
@@ -742,14 +870,51 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     }
 
     let is_write = method == Method::POST || method == Method::PUT || method == Method::DELETE || method == Method::PATCH;
+    // Day 14：可选请求防重放（X-Request-Timestamp + X-Request-Nonce，时间窗 ±300 秒，nonce 10 分钟内不可重复）
+    if is_write && (headers.contains_key("x-request-timestamp") || headers.contains_key("x-request-nonce")) {
+        let timestamp = header_str(&headers, "x-request-timestamp").and_then(|value| value.trim().parse::<i64>().ok());
+        let nonce = header_str(&headers, "x-request-nonce")
+            .map(|value| value.trim().to_string())
+            .filter(|value| value.len() >= 8);
+        let now = chrono::Utc::now().timestamp();
+        let (Some(timestamp), Some(nonce)) = (timestamp, nonce) else {
+            return error_response(StatusCode::BAD_REQUEST, t(locale, "security.replay"));
+        };
+        if (now - timestamp).abs() > 300 {
+            return error_response(StatusCode::BAD_REQUEST, t(locale, "security.replay"));
+        }
+        let nonce_key = format!("{}:{}", ctx.user_id, nonce);
+        let mut nonces = REQUEST_NONCES
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if !remember_nonce(&mut nonces, &nonce_key, now) {
+            return error_response(StatusCode::BAD_REQUEST, t(locale, "security.replay"));
+        }
+    }
+    // Day 14：可选接口限流（HEDE_ERP_RATE_LIMIT_PER_MIN > 0 时按用户每分钟滑动窗口限流）
+    let rate_limit = std::env::var("HEDE_ERP_RATE_LIMIT_PER_MIN")
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    if rate_limit > 0 {
+        let now = chrono::Utc::now().timestamp();
+        let mut buckets = RATE_BUCKETS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if !rate_limit_allow(&mut buckets, ctx.user_id, now, rate_limit) {
+            return error_response(StatusCode::TOO_MANY_REQUESTS, t(locale, "security.rate_limited"));
+        }
+    }
     let ip = request_ip(&headers);
     let started = Instant::now();
     let tenant_id = ctx.tenant_id.clone();
     let user_name = ctx.user_name.clone();
     let method_text = method.as_str().to_string();
-    // Day 11/13：非 admin 用户按角色加载字段级权限，并按当前请求路径做表级作用域过滤
-    let (hidden_keys, write_blocked_keys) = if ctx.is_admin {
-        (HashSet::new(), HashSet::new())
+    // Day 11/13/14：非 admin 用户按角色加载字段级权限（HIDDEN / READONLY / MASK），并按当前请求路径做表级作用域过滤
+    let (hidden_keys, write_blocked_keys, masked_keys) = if ctx.is_admin {
+        (HashSet::new(), HashSet::new(), HashSet::new())
     } else {
         load_scoped_field_perms(&state.pool, &ctx.tenant_id, &ctx.role_keys, &path).await
     };
@@ -778,8 +943,8 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
         }
     }
     let response = next.run(request).await;
-    // 响应 JSON 递归剔除 HIDDEN 字段
-    let response = if !hidden_keys.is_empty() {
+    // 响应 JSON 递归剔除 HIDDEN 字段并按 MASK 规则脱敏
+    let response = if !hidden_keys.is_empty() || !masked_keys.is_empty() {
         let content_type = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -791,6 +956,7 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
                 Ok(bytes) => {
                     if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) {
                         strip_json_keys(&mut value, &hidden_keys);
+                        mask_json_keys(&mut value, &masked_keys);
                         let out = serde_json::to_vec(&value).unwrap_or_else(|_| bytes.to_vec());
                         Response::from_parts(parts, Body::from(out))
                     } else {
@@ -836,4 +1002,36 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
         .await;
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nonce_replay_and_expiry() {
+        let mut map = HashMap::new();
+        assert!(remember_nonce(&mut map, "1:abc12345", 1000));
+        assert!(!remember_nonce(&mut map, "1:abc12345", 1005));
+        assert!(remember_nonce(&mut map, "1:other999", 1006));
+        assert!(remember_nonce(&mut map, "1:abc12345", 2000));
+    }
+
+    #[test]
+    fn rate_limit_window() {
+        let mut map = HashMap::new();
+        assert!(rate_limit_allow(&mut map, 7, 100, 2));
+        assert!(rate_limit_allow(&mut map, 7, 105, 2));
+        assert!(!rate_limit_allow(&mut map, 7, 110, 2));
+        assert!(rate_limit_allow(&mut map, 7, 161, 2));
+        assert!(rate_limit_allow(&mut map, 8, 110, 2));
+    }
+
+    #[test]
+    fn mask_value_keeps_edges() {
+        assert_eq!(mask_value(&Value::String("深沟球轴承 6204-2RS".into())), Value::String("深沟****RS".into()));
+        assert_eq!(mask_value(&Value::String("abc".into())), Value::String("a****".into()));
+        assert_eq!(mask_value(&Value::Number(123.into())), Value::String("****".into()));
+        assert_eq!(mask_value(&Value::Null), Value::Null);
+    }
 }

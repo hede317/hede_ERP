@@ -15,6 +15,7 @@ pub mod locale;
 pub mod openapi;
 pub mod rbac;
 pub mod routes;
+pub mod search;
 pub mod system;
 pub mod system_day9;
 pub mod xlsx;

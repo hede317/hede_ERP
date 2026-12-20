@@ -2,7 +2,7 @@
 //! - 固定资产自动折旧：按期间生成折旧计划（fa_depreciation，直线法，PLANNED）并汇总过账凭证（借 6602 / 贷 1602，POSTED），回写资产累计折旧与净值。
 //! - 往来核销明细：核销单（fin_settlement）列表/新增/删除；核销金额校验发票未核销余额与收付款单可核销余额，并回写 fin_receipt.settled_amount/status。
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::bill::camel;
@@ -746,4 +747,160 @@ pub async fn settlement_remove(
     .await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(json!({ "deleted": 1 }))))
+}
+
+/// Day 14：销售成本结转凭证（POST /api/v1/erp/fin/cost-carryover）
+/// 汇总未过账出库流水（wm_material_stock_tx：tx_flag < 0、posted = 0、tx_amount > 0）生成已过账凭证：
+/// 借 6401 主营业务成本 / 贷 1405 库存商品，并回写流水 posted=1、posted_voucher_no、posting_group_id。
+pub async fn cost_carryover(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let date = text_of(&body, "date").unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
+    if !util::valid_date(&date) {
+        return Err(util::bad(locale, "bill.line_invalid"));
+    }
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(period) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT period_id, fiscal_year, period_no, status FROM gl_period \
+         WHERE fiscal_year = CAST(SUBSTRING($1 FROM 1 FOR 4) AS int) AND period_no = CAST(SUBSTRING($1 FROM 6 FOR 2) AS int) \
+           AND del_flag = '0' LIMIT 1) t",
+        &[util::opt(&date)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "fin.period_not_found"));
+    };
+    if period.get("status").and_then(Value::as_str) != Some("OPEN") {
+        return Err(util::bad(locale, "fin.period_closed"));
+    }
+    let period_id = period.get("period_id").and_then(util::value_as_i64).unwrap_or(0);
+    let fiscal_year = period.get("fiscal_year").and_then(util::value_as_i64).unwrap_or(0);
+    let period_no = period.get("period_no").and_then(util::value_as_i64).unwrap_or(0);
+    let totals = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT COUNT(*) AS tx_count, COALESCE(SUM(tx_amount), 0)::text AS total_amount \
+         FROM wm_material_stock_tx WHERE tenant_id = $1 AND COALESCE(del_flag, '0') = '0' \
+           AND tx_flag < 0 AND COALESCE(posted, 0) = 0 AND COALESCE(tx_amount, 0) > 0) t",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?
+    .unwrap_or_else(|| json!({}));
+    let tx_count = totals.get("tx_count").and_then(util::value_as_i64).unwrap_or(0);
+    let total_text = totals
+        .get("total_amount")
+        .and_then(Value::as_str)
+        .unwrap_or("0")
+        .to_string();
+    let total_cents = util::parse_scaled(&total_text, 2).unwrap_or(0);
+    if tx_count == 0 || total_cents <= 0 {
+        tx.commit().await?;
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "created": false,
+            "txCount": 0,
+            "amount": "0.00",
+            "message": "no unposted outbound transactions",
+        }))));
+    }
+    let Some(debit_acc) = account_by_code(conn, "6401").await? else {
+        return Err(util::not_found(locale, "fin.account_not_found"));
+    };
+    let Some(credit_acc) = account_by_code(conn, "1405").await? else {
+        return Err(util::not_found(locale, "fin.account_not_found"));
+    };
+    let amount_str = util::cents_str(total_cents as i64);
+    let compact: String = date.chars().filter(|c| *c != '-').collect();
+    let prefix = format!("记-{compact}-");
+    let seq_text = util::scalar(
+        conn,
+        "SELECT (COALESCE(MAX(CAST(SUBSTRING(voucher_no FROM '([0-9]+)$') AS bigint)), 0) + 1)::text \
+         FROM gl_voucher WHERE voucher_no LIKE $1 || '%'",
+        &[util::opt(&prefix)],
+    )
+    .await?
+    .unwrap_or_else(|| "1".to_string());
+    let seq: i64 = seq_text.parse().unwrap_or(1);
+    let voucher_no = format!("记-{compact}-{seq:06}");
+    let remark = format!("销售成本结转 {fiscal_year}-{period_no:02}");
+    let voucher_id = util::next_id(conn, "gl_voucher", "voucher_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO gl_voucher (voucher_id, tenant_id, voucher_no, voucher_word, voucher_date, period_id, voucher_source, source_id, source_no, \
+             total_debit, total_credit, currency, status, posted_by, posted_time, remark, create_by, create_time, update_time) \
+         VALUES (CAST($1 AS bigint), $2, $3, '记', CAST($4 AS date), CAST($5 AS bigint), 'COST_CARRYOVER', CAST($5 AS bigint), $6, \
+             CAST($7 AS numeric), CAST($7 AS numeric), 'CNY', 'POSTED', CAST($8 AS bigint), now(), $9, CAST($8 AS bigint), now(), now())",
+        &[
+            util::opt(voucher_id),
+            util::opt(&auth.tenant_id),
+            util::opt(&voucher_no),
+            util::opt(&date),
+            util::opt(period_id),
+            util::opt(format!("{fiscal_year}-{period_no:02}")),
+            util::opt(&amount_str),
+            util::opt(auth.user_id),
+            util::opt(&remark),
+        ],
+    )
+    .await?;
+    let mut line_id = util::next_id(conn, "gl_voucher_line", "line_id").await?;
+    let lines = [
+        (&debit_acc, amount_str.clone(), "0.00".to_string()),
+        (&credit_acc, "0.00".to_string(), amount_str.clone()),
+    ];
+    for (index, (acc, debit, credit)) in lines.iter().enumerate() {
+        let line_no = ((index as i64) + 1) * 10;
+        util::exec(
+            conn,
+            "INSERT INTO gl_voucher_line (line_id, tenant_id, voucher_id, line_no, account_id, account_code, account_name, \
+                 summary, debit, credit, currency, amount_currency, exchange_rate, open_item, cleared, sort_order, create_time, update_time) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS int), CAST($5 AS bigint), $6, $7, $8, \
+                 CAST($9 AS numeric), CAST($10 AS numeric), 'CNY', CAST($11 AS numeric), 1, '0', '0', CAST($4 AS int), now(), now())",
+            &[
+                util::opt(line_id),
+                util::opt(&auth.tenant_id),
+                util::opt(voucher_id),
+                util::opt(line_no),
+                util::opt(acc.0),
+                util::opt(&acc.1),
+                util::opt(&acc.2),
+                util::opt(&remark),
+                util::opt(debit),
+                util::opt(credit),
+                util::opt(&amount_str),
+            ],
+        )
+        .await?;
+        line_id += 1;
+    }
+    util::exec(
+        conn,
+        "UPDATE wm_material_stock_tx SET posted = 1, posted_voucher_no = $2, posting_group_id = CAST($3 AS bigint), update_time = now() \
+         WHERE tenant_id = $1 AND COALESCE(del_flag, '0') = '0' AND tx_flag < 0 AND COALESCE(posted, 0) = 0 AND COALESCE(tx_amount, 0) > 0",
+        &[
+            util::opt(&auth.tenant_id),
+            util::opt(&voucher_no),
+            util::opt(voucher_id),
+        ],
+    )
+    .await?;
+    recalc_account(conn, period_id, debit_acc.0).await?;
+    recalc_account(conn, period_id, credit_acc.0).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "created": true,
+        "voucherId": voucher_id,
+        "voucherNo": voucher_no,
+        "voucherDate": date,
+        "txCount": tx_count,
+        "amount": amount_str,
+        "debitAccount": debit_acc.1,
+        "creditAccount": credit_acc.1,
+        "periodId": period_id,
+    }))))
 }

@@ -119,10 +119,101 @@ fn pick_edge<'a>(edges: &[&'a Value], vars: &Value) -> Option<&'a Value> {
     default_edge
 }
 
+/// 节点定时配置（秒）：支持 timerSeconds / timer_seconds / timeoutSeconds / timeout_seconds / timer.seconds。
+fn node_timer_seconds(node: &Value) -> Option<i64> {
+    for key in ["timerSeconds", "timer_seconds", "timeoutSeconds", "timeout_seconds"] {
+        if let Some(raw) = node.get(key) {
+            if let Some(value) = raw.as_i64() {
+                if value > 0 {
+                    return Some(value);
+                }
+            }
+            if let Some(value) = raw.as_str().and_then(|text| text.trim().parse::<i64>().ok()) {
+                if value > 0 {
+                    return Some(value);
+                }
+            }
+        }
+    }
+    if let Some(timer) = node.get("timer") {
+        if let Some(value) = timer.as_i64() {
+            if value > 0 {
+                return Some(value);
+            }
+        }
+        if let Some(value) = timer.get("seconds").and_then(|item| {
+            item.as_i64()
+                .or_else(|| item.as_str().and_then(|text| text.trim().parse::<i64>().ok()))
+        }) {
+            if value > 0 {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+/// 单据审批联动：BPMN 实例完成/终止时回写业务单据（当前支持 business_key = "SO:{so_id}" 的销售订单审批）。
+async fn sync_business_document(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    tenant: &str,
+) -> Result<(), sqlx::Error> {
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT business_key, status FROM wf_bpmn_instance \
+         WHERE instance_id = CAST($1 AS bigint) AND tenant_id = $2) t",
+        &[util::opt(instance_id), util::opt(tenant)],
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    let business_key = row
+        .get("business_key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+    let so_id = business_key
+        .strip_prefix("SO:")
+        .or_else(|| business_key.strip_prefix("so:"))
+        .and_then(|rest| rest.trim().parse::<i64>().ok());
+    let Some(so_id) = so_id else {
+        return Ok(());
+    };
+    match status {
+        "COMPLETED" => {
+            util::exec(
+                conn,
+                "UPDATE so_sales_order_header SET select_flow_id = NULL, \
+                 order_status = CASE WHEN order_status = 'DRAFT' THEN 'APPROVED' ELSE order_status END, update_time = now() \
+                 WHERE so_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'",
+                &[util::opt(so_id), util::opt(tenant)],
+            )
+            .await?;
+        }
+        "TERMINATED" => {
+            util::exec(
+                conn,
+                "UPDATE so_sales_order_header SET select_flow_id = NULL, \
+                 order_status = CASE WHEN order_status = 'DRAFT' THEN 'REJECTED' ELSE order_status END, update_time = now() \
+                 WHERE so_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'",
+                &[util::opt(so_id), util::opt(tenant)],
+            )
+            .await?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 async fn finish_instance(
     conn: &mut sqlx::PgConnection,
     instance_id: i64,
     status: &str,
+    tenant: &str,
 ) -> Result<(), sqlx::Error> {
     util::exec(
         conn,
@@ -130,6 +221,7 @@ async fn finish_instance(
         &[util::opt(instance_id), util::opt(status)],
     )
     .await?;
+    sync_business_document(conn, instance_id, tenant).await?;
     Ok(())
 }
 
@@ -140,6 +232,7 @@ async fn create_user_task(
     node: &Value,
     tenant: &str,
     token_id: Option<i64>,
+    vars: &Value,
 ) -> Result<i64, ApiError> {
     let task_name = node
         .get("name")
@@ -147,7 +240,7 @@ async fn create_user_task(
         .unwrap_or(node_id)
         .to_string();
     let countersign = node.get("countersign").and_then(Value::as_bool).unwrap_or(false);
-    let roles: Vec<String> = node
+    let mut roles: Vec<String> = node
         .get("assigneeRoles")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -156,6 +249,62 @@ async fn create_user_task(
                 .collect()
         })
         .unwrap_or_default();
+    // Day 14：动态审批人 —— assigneeRolesVar 从流程变量读取角色数组
+    if let Some(var_name) = node.get("assigneeRolesVar").and_then(Value::as_str) {
+        if let Some(arr) = vars.get(var_name).and_then(Value::as_array) {
+            let dynamic_roles: Vec<String> = arr
+                .iter()
+                .filter_map(|item| item.as_str().map(|text| text.trim().to_string()))
+                .filter(|text| !text.is_empty())
+                .collect();
+            if !dynamic_roles.is_empty() {
+                roles = dynamic_roles;
+            }
+        }
+    }
+    // Day 14：动态审批人 —— assigneeRoleVar / assigneeVar 从流程变量解析
+    let mut role = node.get("assigneeRole").and_then(Value::as_str).map(|s| s.to_string());
+    if let Some(var_name) = node.get("assigneeRoleVar").and_then(Value::as_str) {
+        if let Some(value) = vars
+            .get(var_name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            role = Some(value.to_string());
+        }
+    }
+    let mut assignee_id = node.get("assigneeId").and_then(util::value_as_i64);
+    let mut assignee_name = node
+        .get("assigneeName")
+        .and_then(Value::as_str)
+        .map(|s| s.to_string())
+        .or_else(|| role.as_ref().map(|r| format!("role:{r}")));
+    if let Some(var_name) = node.get("assigneeVar").and_then(Value::as_str) {
+        if let Some(value) = vars.get(var_name) {
+            if let Some(id) = util::value_as_i64(value) {
+                assignee_id = Some(id);
+                if assignee_name.is_none() {
+                    assignee_name = Some(format!("user:{id}"));
+                }
+            } else if let Some(text) = value.as_str() {
+                let text = text.trim();
+                if let Some(id) = text
+                    .strip_prefix("user:")
+                    .and_then(|rest| rest.trim().parse::<i64>().ok())
+                {
+                    assignee_id = Some(id);
+                    assignee_name = Some(format!("user:{id}"));
+                } else if let Some(dynamic_role) = text.strip_prefix("role:") {
+                    role = Some(dynamic_role.trim().to_string());
+                    assignee_name = Some(format!("role:{}", dynamic_role.trim()));
+                } else if !text.is_empty() {
+                    assignee_name = Some(text.to_string());
+                }
+            }
+        }
+    }
+    let due_seconds = node_timer_seconds(node).map(|value| value.to_string());
     let token_param = token_id.map(|v| v.to_string());
     let mut next_task_id = util::next_id(conn, "wf_bpmn_task", "task_id").await?;
     let mut created = 0i64;
@@ -163,8 +312,9 @@ async fn create_user_task(
         for role in roles {
             util::exec(
                 conn,
-                "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, token_id, task_name, assignee_role, assignee_name, status, create_time) \
-                 VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, CAST($5 AS bigint), $6, $7, $8, 'PENDING', now())",
+                "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, token_id, task_name, assignee_role, assignee_name, due_time, status, create_time) \
+                 VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, CAST($5 AS bigint), $6, $7, $8, \
+                    CASE WHEN CAST($9 AS bigint) IS NOT NULL THEN now() + (CAST($9 AS bigint) * interval '1 second') ELSE NULL END, 'PENDING', now())",
                 &[
                     util::opt(next_task_id),
                     util::opt(tenant),
@@ -174,6 +324,7 @@ async fn create_user_task(
                     util::opt(&task_name),
                     util::opt(&role),
                     util::opt(&format!("role:{role}")),
+                    due_seconds.clone(),
                 ],
             )
             .await?;
@@ -181,17 +332,11 @@ async fn create_user_task(
             created += 1;
         }
     } else {
-        let role = node.get("assigneeRole").and_then(Value::as_str).map(|s| s.to_string());
-        let assignee_id = node.get("assigneeId").and_then(util::value_as_i64);
-        let assignee_name = node
-            .get("assigneeName")
-            .and_then(Value::as_str)
-            .map(|s| s.to_string())
-            .or_else(|| role.as_ref().map(|r| format!("role:{r}")));
         util::exec(
             conn,
-            "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, token_id, task_name, assignee_id, assignee_role, assignee_name, status, create_time) \
-             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, $9, 'PENDING', now())",
+            "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, token_id, task_name, assignee_id, assignee_role, assignee_name, due_time, status, create_time) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, $9, \
+                CASE WHEN CAST($10 AS bigint) IS NOT NULL THEN now() + (CAST($10 AS bigint) * interval '1 second') ELSE NULL END, 'PENDING', now())",
             &[
                 util::opt(next_task_id),
                 util::opt(tenant),
@@ -202,6 +347,7 @@ async fn create_user_task(
                 assignee_id.map(|v| v.to_string()),
                 role.clone(),
                 assignee_name.clone(),
+                due_seconds,
             ],
         )
         .await?;
@@ -350,6 +496,7 @@ async fn settle_instance(
         &[util::opt(instance_id), util::opt(node_id)],
     )
     .await?;
+    sync_business_document(conn, instance_id, tenant).await?;
     Ok("COMPLETED".to_string())
 }
 
@@ -468,7 +615,7 @@ async fn run_token(
                 )
                 .await?;
                 if existing.is_none() {
-                    create_user_task(conn, instance_id, &node_id, node, tenant, Some(token_id)).await?;
+                    create_user_task(conn, instance_id, &node_id, node, tenant, Some(token_id), vars).await?;
                 }
                 util::exec(
                     conn,
@@ -515,8 +662,9 @@ const INSTANCE_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
            i.starter_id, i.starter_name, i.create_time, i.end_time, \
            (SELECT COUNT(*) FROM wf_bpmn_task t WHERE t.instance_id = i.instance_id AND t.status = 'PENDING') AS pending_tasks, \
            COALESCE((SELECT json_agg(json_build_object('task_id', t.task_id, 'node_id', t.node_id, 'token_id', t.token_id, 'task_name', t.task_name, \
-               'assignee_role', t.assignee_role, 'assignee_name', t.assignee_name, 'status', t.status, 'decision', t.decision, \
-               'comment', t.comment, 'create_time', t.create_time, 'complete_time', t.complete_time) ORDER BY t.task_id) \
+               'assignee_id', t.assignee_id, 'assignee_role', t.assignee_role, 'assignee_name', t.assignee_name, 'status', t.status, 'decision', t.decision, \
+               'comment', t.comment, 'create_time', t.create_time, 'complete_time', t.complete_time, 'due_time', t.due_time, \
+               'overdue', (t.due_time IS NOT NULL AND t.due_time <= now() AND t.status = 'PENDING')) ORDER BY t.task_id) \
              FROM wf_bpmn_task t WHERE t.instance_id = i.instance_id), '[]'::json) AS tasks, \
            COALESCE((SELECT json_agg(json_build_object('token_id', tk.token_id, 'node_id', tk.node_id, 'status', tk.status, \
                'create_time', tk.create_time) ORDER BY tk.token_id) \
@@ -854,7 +1002,7 @@ pub async fn instance_terminate(
     if exists.is_none() {
         return Err(util::not_found(locale, "bill.not_found"));
     }
-    finish_instance(conn, instance_id, "TERMINATED").await?;
+    finish_instance(conn, instance_id, "TERMINATED", &auth.tenant_id).await?;
     util::exec(
         conn,
         "UPDATE wf_bpmn_task SET status = 'CANCELLED', complete_time = now() \
@@ -893,7 +1041,8 @@ pub async fn task_list(
     let items = util::rows(
         &mut conn,
         "SELECT row_to_json(t)::text FROM (SELECT t.task_id, t.instance_id, i.business_key, i.def_key, t.node_id, t.task_name, \
-               t.assignee_id, t.assignee_role, t.assignee_name, t.status, t.decision, t.comment, t.create_time, t.complete_time \
+               t.assignee_id, t.assignee_role, t.assignee_name, t.status, t.decision, t.comment, t.create_time, t.complete_time, \
+               t.due_time, (t.due_time IS NOT NULL AND t.due_time <= now() AND t.status = 'PENDING') AS overdue \
          FROM wf_bpmn_task t JOIN wf_bpmn_instance i ON i.instance_id = t.instance_id \
          WHERE t.tenant_id = $1 \
            AND (CAST($2 AS text) IS NULL OR COALESCE(t.task_name, '') ILIKE '%' || $2 || '%' OR COALESCE(t.assignee_role, '') ILIKE '%' || $2 || '%' OR COALESCE(t.assignee_name, '') ILIKE '%' || $2 || '%') \
@@ -967,6 +1116,34 @@ pub async fn task_complete(
     if let Some(obj) = vars.as_object_mut() {
         obj.insert("decision".to_string(), json!(decision));
     }
+    let some_def = util::scalar(
+        conn,
+        "SELECT bpmn_json::text FROM wf_bpmn_definition WHERE def_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(def_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let def: Value = some_def
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
+    // Day 14：表单必填校验（节点 requiredVars 数组，合并请求变量后必须非空；驳回不校验）
+    if decision != "REJECT" {
+        if let Some(node) = node_of(&def, &node_id) {
+            if let Some(required) = node.get("requiredVars").and_then(Value::as_array) {
+                for key in required.iter().filter_map(Value::as_str) {
+                    let present = match vars.get(key) {
+                        None | Some(Value::Null) => false,
+                        Some(Value::String(text)) => !text.trim().is_empty(),
+                        Some(Value::Array(items)) => !items.is_empty(),
+                        Some(Value::Object(map)) => !map.is_empty(),
+                        Some(_) => true,
+                    };
+                    if !present {
+                        return Err(util::bad(locale, "wf.form_required"));
+                    }
+                }
+            }
+        }
+    }
     util::exec(
         conn,
         "UPDATE wf_bpmn_task SET status = 'COMPLETED', decision = $2, comment = $3, complete_time = now(), complete_by = CAST($4 AS bigint) \
@@ -981,15 +1158,6 @@ pub async fn task_complete(
         &[util::opt(instance_id), util::opt(&vars_text)],
     )
     .await?;
-    let some_def = util::scalar(
-        conn,
-        "SELECT bpmn_json::text FROM wf_bpmn_definition WHERE def_id = CAST($1 AS bigint) AND tenant_id = $2",
-        &[util::opt(def_id), util::opt(&auth.tenant_id)],
-    )
-    .await?;
-    let def: Value = some_def
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
     let edges = edges_from(&def, &node_id);
     if decision == "REJECT" {
         // 驳回：优先走带 decision 条件的驳回边；否则立即终止实例并取消同实例所有待办（含会签未完成任务）
@@ -1018,7 +1186,7 @@ pub async fn task_complete(
                 }
             }
             _ => {
-                finish_instance(conn, instance_id, "TERMINATED").await?;
+                finish_instance(conn, instance_id, "TERMINATED", &auth.tenant_id).await?;
                 util::exec(
                     conn,
                     "UPDATE wf_bpmn_task SET status = 'CANCELLED', complete_time = now() \
@@ -1071,4 +1239,212 @@ pub async fn task_complete(
     let row = instance_detail(conn, locale, instance_id, &auth.tenant_id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(json!({"status": row.get("status"), "instance": row}))))
+}
+
+/// Day 14：定时边界事件扫描（POST /api/v1/erp/wf/bpmn/timers/run）
+/// 扫描已到期（due_time <= now）的 PENDING 任务：若任务节点存在 `event: "timer"` 的出边，
+/// 则取消该节点全部待办并沿定时边推进令牌/创建超时分支任务；否则仅作为逾期任务返回。
+pub async fn timer_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let rows = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM ( \
+            SELECT t.task_id, t.instance_id, t.node_id, t.token_id, t.due_time::text AS due_time, \
+                   i.variables::text AS variables, x.bpmn_json::text AS bpmn_json \
+            FROM wf_bpmn_task t \
+            JOIN wf_bpmn_instance i ON i.instance_id = t.instance_id \
+            JOIN wf_bpmn_definition x ON x.def_id = i.def_id \
+            WHERE t.tenant_id = $1 AND t.status = 'PENDING' AND i.status = 'RUNNING' AND i.tenant_id = $1 \
+              AND t.due_time IS NOT NULL AND t.due_time <= now() \
+            ORDER BY t.task_id) t",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let mut escalated: Vec<Value> = Vec::new();
+    let mut overdue: Vec<Value> = Vec::new();
+    for row in &rows {
+        let task_id = row.get("task_id").and_then(util::value_as_i64).unwrap_or(0);
+        let still_pending = util::scalar(
+            conn,
+            "SELECT 1::text FROM wf_bpmn_task WHERE task_id = CAST($1 AS bigint) AND status = 'PENDING' LIMIT 1",
+            &[util::opt(task_id)],
+        )
+        .await?;
+        if still_pending.is_none() {
+            continue;
+        }
+        let instance_id = row.get("instance_id").and_then(util::value_as_i64).unwrap_or(0);
+        let node_id = row.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+        let token_id = row.get("token_id").and_then(util::value_as_i64);
+        let vars: Value = row
+            .get("variables")
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_else(|| json!({}));
+        let def: Value = row
+            .get("bpmn_json")
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
+        let edges = edges_from(&def, &node_id);
+        let timer_edge = edges.iter().find(|edge| {
+            edge.get("event")
+                .and_then(Value::as_str)
+                .map(|value| value.eq_ignore_ascii_case("timer"))
+                .unwrap_or(false)
+        });
+        match timer_edge {
+            Some(edge) if !edge_target(edge).is_empty() => {
+                let next = edge_target(edge);
+                util::exec(
+                    conn,
+                    "UPDATE wf_bpmn_task SET status = 'CANCELLED', decision = 'TIMEOUT', complete_time = now() \
+                     WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 AND status = 'PENDING' AND tenant_id = $3",
+                    &[util::opt(instance_id), util::opt(&node_id), util::opt(&auth.tenant_id)],
+                )
+                .await?;
+                if let Some(tid) = token_id {
+                    move_token(conn, tid, &next).await?;
+                    let _ = run_token(conn, instance_id, &def, tid, &next, &vars, &auth.tenant_id).await?;
+                } else {
+                    let _ = advance_instance(conn, instance_id, &def, &next, &vars, &auth.tenant_id).await?;
+                }
+                escalated.push(json!({
+                    "taskId": task_id,
+                    "instanceId": instance_id,
+                    "nodeId": node_id,
+                    "nextNodeId": next,
+                }));
+            }
+            _ => {
+                overdue.push(json!({
+                    "taskId": task_id,
+                    "instanceId": instance_id,
+                    "nodeId": node_id,
+                    "dueTime": row.get("due_time"),
+                }));
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "checked": rows.len(),
+        "escalated": escalated,
+        "overdue": overdue,
+    }))))
+}
+
+/// Day 14：销售订单提交审批（创建 business_key = "SO:{so_id}" 的 BPMN 实例并占位 select_flow_id）。
+pub async fn start_approval_for_order(
+    pool: &sqlx::PgPool,
+    tenant: &str,
+    user_id: i64,
+    user_name: &str,
+    so_id: i64,
+    def_key: &str,
+    mut variables: Value,
+    locale: hede_ERP_common::i18n::Locale,
+) -> Result<Value, ApiError> {
+    let mut tx = pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(order) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT so_id, so_no, order_status, select_flow_id, total_amount::text AS total_amount \
+         FROM so_sales_order_header WHERE so_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0' FOR UPDATE) t",
+        &[util::opt(so_id), util::opt(tenant)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "so.not_found"));
+    };
+    let status = order.get("order_status").and_then(Value::as_str).unwrap_or("");
+    if status != "DRAFT" {
+        return Err(util::bad(locale, "so.action_not_allowed"));
+    }
+    if order.get("select_flow_id").map(|value| !value.is_null()).unwrap_or(false) {
+        return Err(util::bad(locale, "so.approval_pending"));
+    }
+    let Some(def_row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT def_id, def_key, bpmn_json FROM wf_bpmn_definition \
+         WHERE def_key = $1 AND tenant_id = $2 AND del_flag = '0' AND status = 'ACTIVE' ORDER BY version DESC LIMIT 1) t",
+        &[util::opt(def_key), util::opt(tenant)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    let def_id = def_row.get("def_id").and_then(util::value_as_i64).unwrap_or(0);
+    let def_key_value = def_row.get("def_key").and_then(Value::as_str).unwrap_or(def_key).to_string();
+    let bpmn_text = def_row.get("bpmn_json").and_then(Value::as_str).unwrap_or("{}").to_string();
+    let def: Value = serde_json::from_str(&bpmn_text).unwrap_or_else(|_| json!({"nodes": [], "edges": []}));
+    let Some(start_node) = def.get("nodes").and_then(Value::as_array).and_then(|nodes| {
+        nodes
+            .iter()
+            .find(|node| node.get("type").and_then(Value::as_str) == Some("start"))
+            .and_then(|node| node.get("id").and_then(Value::as_str))
+            .map(|id| id.to_string())
+    }) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    if !variables.is_object() {
+        variables = json!({});
+    }
+    if let Some(obj) = variables.as_object_mut() {
+        obj.entry("soId".to_string()).or_insert(json!(so_id));
+        obj.entry("soNo".to_string()).or_insert(json!(order.get("so_no")));
+        if let Some(total) = order
+            .get("total_amount")
+            .and_then(Value::as_str)
+            .and_then(|text| text.parse::<f64>().ok())
+        {
+            obj.entry("amount".to_string()).or_insert(json!(total));
+        }
+    }
+    let variables_text = variables.to_string();
+    let business_key = format!("SO:{so_id}");
+    let instance_id = util::next_id(conn, "wf_bpmn_instance", "instance_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO wf_bpmn_instance (instance_id, tenant_id, def_id, def_key, business_key, current_node_id, status, variables, starter_id, starter_name, create_time) \
+         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, 'RUNNING', CAST($7 AS jsonb), CAST($8 AS bigint), $9, now())",
+        &[
+            util::opt(instance_id),
+            util::opt(tenant),
+            util::opt(def_id),
+            util::opt(&def_key_value),
+            util::opt(&business_key),
+            util::opt(&start_node),
+            util::opt(&variables_text),
+            util::opt(user_id),
+            util::opt(user_name),
+        ],
+    )
+    .await?;
+    let _ = advance_instance(conn, instance_id, &def, &start_node, &variables, tenant).await?;
+    let current_status = util::scalar(
+        conn,
+        "SELECT status::text FROM wf_bpmn_instance WHERE instance_id = CAST($1 AS bigint)",
+        &[util::opt(instance_id)],
+    )
+    .await?;
+    if current_status.as_deref() == Some("RUNNING") {
+        util::exec(
+            conn,
+            "UPDATE so_sales_order_header SET select_flow_id = CAST($1 AS bigint), update_time = now() \
+             WHERE so_id = CAST($2 AS bigint) AND tenant_id = $3 AND del_flag = '0'",
+            &[util::opt(instance_id), util::opt(so_id), util::opt(tenant)],
+        )
+        .await?;
+    }
+    let row = instance_detail(conn, locale, instance_id, tenant).await?;
+    tx.commit().await?;
+    Ok(row)
 }

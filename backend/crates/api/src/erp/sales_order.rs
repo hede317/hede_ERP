@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use hede_ERP_common::i18n::{t, Locale};
@@ -14,6 +14,7 @@ use serde::Deserialize;
 use crate::erp::page_params;
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::{self, AuthContext, DataScope};
 use crate::routes::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -52,10 +53,16 @@ async fn emit(pool: &sqlx::PgPool, event: &str, detail: &SalesOrderDetail) {
 
 pub async fn list(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<OrderListQuery>,
 ) -> ApiResult<PageData<SalesOrderHeader>> {
     let (page, page_size) = page_params(query.page, query.page_size);
-    let (items, total) = sales_order::list(&state.pool, query.keyword, query.status, page, page_size).await?;
+    // Day 14：行级数据权限 —— 销售订单资源 so_sales_order 命中 SELF 时仅返回本人（sales_rep_id）订单
+    let rep_filter = match rbac::resolve_data_scope(&state.pool, &auth, "so_sales_order").await {
+        DataScope::SelfOnly => Some(auth.user_id),
+        DataScope::All => None,
+    };
+    let (items, total) = sales_order::list(&state.pool, query.keyword, query.status, rep_filter, page, page_size).await?;
     Ok(Json(ApiEnvelope::ok(PageData { items, total, page, page_size })))
 }
 
@@ -104,6 +111,43 @@ pub async fn confirm(
     let detail = sales_order::confirm_order(&state.pool, so_id, loc).await?;
     emit(&state.pool, "sales_order.confirmed", &detail).await;
     Ok(Json(ApiEnvelope::ok(detail)))
+}
+
+/// Day 14：销售订单提交 BPMN 审批（POST /api/v1/erp/so/orderheader/{so_id}/submit-approval）。
+/// 创建 business_key = "SO:{so_id}" 的流程实例并占用 select_flow_id；审批完成/终止时自动回写 APPROVED/REJECTED。
+pub async fn submit_approval(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(so_id): Path<i64>,
+    Query(query): Query<ActionQuery>,
+    Json(body): Json<serde_json::Value>,
+) -> ApiResult<serde_json::Value> {
+    let loc = locale::resolve(&headers, query.lang.as_deref());
+    let def_key = body
+        .get("defKey")
+        .or_else(|| body.get("def_key"))
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| crate::erp::util::bad(loc, "bill.required"))?
+        .to_string();
+    let variables = body
+        .get("variables")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let row = crate::erp::bpmn::start_approval_for_order(
+        &state.pool,
+        &auth.tenant_id,
+        auth.user_id,
+        &auth.user_name,
+        so_id,
+        &def_key,
+        variables,
+        loc,
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(row)))
 }
 
 pub async fn cancel(

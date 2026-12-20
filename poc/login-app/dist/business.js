@@ -5313,7 +5313,7 @@
   function openFieldPermEditor(row, onDone) {
     var isEdit = !!row;
     var roleOptions = ["admin", "buyer", "keeper", "finance", "translator"].map(function (key) { return { value: key, label: key }; });
-    var typeOptions = [{ value: "HIDDEN", label: t("permHidden") }, { value: "READONLY", label: t("permReadonly") }];
+    var typeOptions = [{ value: "HIDDEN", label: t("permHidden") }, { value: "READONLY", label: t("permReadonly") }, { value: "MASK", label: t("permMask") }];
     root.openModal({
       title: isEdit ? t("editFieldPerm") : t("newFieldPerm"),
       body:

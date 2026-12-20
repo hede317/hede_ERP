@@ -168,6 +168,93 @@ bill_api!(
 );
 bill_api!(ANDON, andon_list, andon_get, andon_create, andon_update, andon_remove, andon_action);
 
+// ==================== Day 14：AQL 抽样计划 ====================
+static SAMPLING_FIELDS: &[Field] = &[
+    Field { col: "plan_name", kind: Kind::Text, required: true },
+    Field { col: "material_id", kind: Kind::Int, required: false },
+    Field { col: "inspection_type", kind: Kind::Text, required: false },
+    Field { col: "aql", kind: Kind::Text, required: false },
+    Field { col: "lot_min", kind: Kind::Num, required: false },
+    Field { col: "lot_max", kind: Kind::Num, required: false },
+    Field { col: "sample_size", kind: Kind::Num, required: true },
+    Field { col: "accept_qty", kind: Kind::Num, required: true },
+    Field { col: "reject_qty", kind: Kind::Num, required: true },
+    Field { col: "remark", kind: Kind::Text, required: false },
+];
+static SAMPLING_LOOKUPS: &[Lookup] = &[Lookup { fk: "material_id", code_col: "material_code", name_col: "material_name", source: "material" }];
+static SAMPLING: BillSpec = BillSpec {
+    table: "ext_qc_sampling_plan",
+    pk: "plan_id",
+    no_col: "plan_code",
+    no_letter: "AQL",
+    status_col: "status",
+    initial_status: "ACTIVE",
+    editable: &["ACTIVE"],
+    select: "plan_id, plan_code, plan_name, material_id, material_code, material_name, inspection_type, aql, lot_min, lot_max, sample_size, accept_qty, reject_qty, status, remark, create_time",
+    extra_select: "",
+    search: "(CAST($1 AS text) IS NULL OR plan_code ILIKE '%' || $1 || '%' OR plan_name ILIKE '%' || $1 || '%' OR COALESCE(material_code, '') ILIKE '%' || $1 || '%' OR COALESCE(material_name, '') ILIKE '%' || $1 || '%' OR COALESCE(aql, '') ILIKE '%' || $1 || '%')",
+    lookups: SAMPLING_LOOKUPS,
+    fields: SAMPLING_FIELDS,
+    lines: None,
+    sums: &[],
+    actions: &[],
+};
+bill_api!(SAMPLING, sampling_list, sampling_get, sampling_create, sampling_update, sampling_remove, sampling_action);
+
+/// AQL 抽样计划匹配：GET /api/v1/erp/qc/sampling-plans/resolve?materialId=&inspectionType=&lotSize=
+/// 优先匹配指定物料专属计划，其次通用（material_id 为空）计划；再按 lot_min 降序取最近区间。
+pub async fn sampling_resolve(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let material_id = params
+        .get("materialId")
+        .or_else(|| params.get("material_id"))
+        .and_then(|value| value.trim().parse::<i64>().ok());
+    let inspection_type = params
+        .get("inspectionType")
+        .or_else(|| params.get("inspection_type"))
+        .map(|value| value.trim().to_uppercase())
+        .filter(|value| !value.is_empty());
+    let lot_size = params
+        .get("lotSize")
+        .or_else(|| params.get("lot_size"))
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .unwrap_or(0.0)
+        .max(0.0);
+    let mut conn = state.pool.acquire().await?;
+    let rows = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT plan_id, plan_code, plan_name, material_id, material_code, material_name, \
+            inspection_type, aql, lot_min, lot_max, sample_size, accept_qty, reject_qty, status, remark \
+         FROM ext_qc_sampling_plan WHERE tenant_id = $1 AND del_flag = '0' AND status = 'ACTIVE' \
+           AND (CAST($2 AS text) IS NULL OR inspection_type = 'ALL' OR inspection_type = $2) \
+           AND (material_id IS NULL OR material_id = CAST($3 AS bigint)) \
+           AND COALESCE(lot_min, 0) <= CAST($4 AS numeric) \
+           AND (lot_max IS NULL OR lot_max >= CAST($4 AS numeric)) \
+         ORDER BY CASE WHEN CAST($3 AS bigint) IS NOT NULL AND material_id = CAST($3 AS bigint) THEN 0 \
+                       WHEN material_id IS NULL THEN 1 ELSE 2 END, \
+                  COALESCE(lot_min, 0) DESC, plan_id DESC LIMIT 1) t",
+        &[
+            util::opt(&auth.tenant_id),
+            inspection_type,
+            material_id.map(|value| value.to_string()),
+            util::opt(format!("{lot_size:.4}")),
+        ],
+    )
+    .await?;
+    let Some(mut plan) = rows.into_iter().next() else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    if let Some(obj) = plan.as_object_mut() {
+        obj.insert("lotSize".to_string(), json!(lot_size));
+    }
+    Ok(Json(ApiEnvelope::ok(plan)))
+}
+
 // ==================== OEE ====================
 pub async fn mes_oee(
     State(state): State<AppState>,

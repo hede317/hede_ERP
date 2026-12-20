@@ -896,6 +896,7 @@
       '<input class="input input--search" id="log-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(logState.keyword) + '">' +
       '<button type="button" class="btn" id="log-search-btn">' + esc(t("search")) + "</button>" +
       '<button type="button" class="btn" id="log-reset-btn">' + esc(t("reset")) + "</button>" +
+      (isOper ? '<button type="button" class="btn" id="log-export-btn">' + esc(t("logExportXlsx")) + "</button>" : "") +
       "</div>" +
       '<span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span>" +
       "</div>" +
@@ -931,6 +932,27 @@
       logState.keyword = "";
       logState.page = 1;
       reload();
+    });
+    var logExportBtn = container.querySelector("#log-export-btn");
+    if (logExportBtn) logExportBtn.addEventListener("click", async function () {
+      logExportBtn.disabled = true;
+      try {
+        var exportUrl = root.apiBase + "/api/v1/system/oper-logs/export?format=xlsx&keyword=" + encodeURIComponent(logState.keyword) + "&lang=" + encodeURIComponent(i18n.current());
+        var exportResp = await fetch(exportUrl, {
+          headers: { Authorization: "Bearer " + (root.getToken ? root.getToken() : ""), "X-Locale": i18n.tag() },
+        });
+        if (!exportResp.ok) {
+          var exportMsg = "HTTP " + exportResp.status;
+          try { var exportErr = await exportResp.json(); exportMsg = (exportErr && (exportErr.msg || exportErr.error)) || exportMsg; } catch (e) {}
+          throw new Error(exportMsg);
+        }
+        var exportBlob = await exportResp.blob();
+        var exportLink = URL.createObjectURL(exportBlob);
+        var exportAnchor = document.createElement("a"); exportAnchor.href = exportLink; exportAnchor.download = "oper-logs.xlsx";
+        document.body.appendChild(exportAnchor); exportAnchor.click(); document.body.removeChild(exportAnchor);
+        URL.revokeObjectURL(exportLink);
+        root.toast(t("logExportedXlsx"), "success");
+      } catch (error) { root.toast(error.message, "error"); } finally { logExportBtn.disabled = false; }
     });
     container.querySelector("#log-prev").addEventListener("click", function () {
       if (logState.page > 1) {

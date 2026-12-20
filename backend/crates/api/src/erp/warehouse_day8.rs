@@ -3,7 +3,9 @@
 //!   release 释放预留、consume 预留出库（扣减库存并写 RESERVE_OUT 流水）、DELETE 自动释放后软删。
 //! - 序列号：规则（bd_serial_number_rule，配置驱动）与序列号台账（wm_sn，配置驱动）+ 按规则批量生成序列号。
 
-use axum::extract::{Path, Query, State};
+use std::collections::HashMap;
+
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -14,6 +16,7 @@ use serde_json::{json, Value};
 use crate::bill_api;
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::bill::{camel, Action, BillSpec, Effect, Field, Kind, Lookup};
@@ -315,6 +318,221 @@ pub async fn reservation_create(
     let row = reservation_row(conn, locale, reservation_id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(row)))
+}
+
+/// Day 14：销售订单自动预留（POST /api/v1/erp/wm/reservations/auto-reserve）
+/// 按订单行数量扣减该订单已预留量，按仓库 FIFO 自动锁定可用库存并生成 ACTIVE 预留单；
+/// partial=true（默认）允许部分预留并返回缺口，partial=false 时任一物料不足即整体回滚报错。
+pub async fn reservation_auto_reserve(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let Some(so_id) = parse_i64_of(&body, "so_id") else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let warehouse_filter = parse_i64_of(&body, "warehouse_id");
+    let partial = body.get("partial").and_then(Value::as_bool).unwrap_or(true);
+    let remark = text_of(&body, "remark")
+        .unwrap_or_else(|| "AUTO-RESERVE".to_string());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(order) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT so_id, so_no, order_status FROM so_sales_order_header \
+         WHERE so_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0') t",
+        &[util::opt(so_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "so.not_found"));
+    };
+    let so_no = order.get("so_no").and_then(Value::as_str).unwrap_or("").to_string();
+    let order_status = order.get("order_status").and_then(Value::as_str).unwrap_or("");
+    if matches!(order_status, "CANCELLED" | "CLOSED") {
+        return Err(util::bad(locale, "so.action_not_allowed"));
+    }
+    let lines = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT material_id, material_code, material_name, material_spec, unit, \
+            ordered_qty::text AS ordered_qty, warehouse_id \
+         FROM so_sales_order_line WHERE so_id = CAST($1 AS bigint) AND del_flag = '0' \
+           AND material_id IS NOT NULL AND COALESCE(ordered_qty, 0) > 0 ORDER BY line_id) t",
+        &[util::opt(so_id)],
+    )
+    .await?;
+    if lines.is_empty() {
+        return Err(util::bad(locale, "bill.required"));
+    }
+    let existing_rows = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT material_id, COALESCE(SUM(quantity), 0)::text AS reserved_qty \
+         FROM wm_stock_reservation WHERE tenant_id = $1 AND source_doc_no = $2 AND status = 'ACTIVE' AND del_flag = '0' \
+         GROUP BY material_id) t",
+        &[util::opt(&auth.tenant_id), util::opt(&so_no)],
+    )
+    .await?;
+    let mut already_reserved: HashMap<i64, i128> = HashMap::new();
+    for row in &existing_rows {
+        let material_id = row.get("material_id").and_then(util::value_as_i64).unwrap_or(0);
+        let qty = row
+            .get("reserved_qty")
+            .and_then(Value::as_str)
+            .and_then(|text| util::parse_scaled(text, 6))
+            .unwrap_or(0);
+        already_reserved.insert(material_id, qty);
+    }
+    // 聚合订单行物料需求（同一物料多行合并，保留首行展示信息）
+    struct Need {
+        material_id: i64,
+        material_code: String,
+        material_name: String,
+        material_spec: Option<String>,
+        unit: Option<String>,
+        warehouse_id: Option<i64>,
+        ordered: i128,
+    }
+    let mut needs: Vec<Need> = Vec::new();
+    let mut need_index: HashMap<i64, usize> = HashMap::new();
+    for line in &lines {
+        let material_id = line.get("material_id").and_then(util::value_as_i64).unwrap_or(0);
+        let ordered = line
+            .get("ordered_qty")
+            .and_then(Value::as_str)
+            .and_then(|text| util::parse_scaled(text, 6))
+            .unwrap_or(0);
+        if ordered <= 0 {
+            continue;
+        }
+        if let Some(index) = need_index.get(&material_id) {
+            needs[*index].ordered += ordered;
+        } else {
+            need_index.insert(material_id, needs.len());
+            needs.push(Need {
+                material_id,
+                material_code: line.get("material_code").and_then(Value::as_str).unwrap_or("").to_string(),
+                material_name: line.get("material_name").and_then(Value::as_str).unwrap_or("").to_string(),
+                material_spec: line.get("material_spec").and_then(Value::as_str).map(str::to_string),
+                unit: line.get("unit").and_then(Value::as_str).map(str::to_string),
+                warehouse_id: line.get("warehouse_id").and_then(util::value_as_i64),
+                ordered,
+            });
+        }
+    }
+    let mut created: Vec<Value> = Vec::new();
+    let mut shortfalls: Vec<Value> = Vec::new();
+    let mut total_reserved: i128 = 0;
+    for need in &needs {
+        let already = *already_reserved.get(&need.material_id).unwrap_or(&0);
+        let mut remaining = need.ordered - already;
+        if remaining <= 0 {
+            continue;
+        }
+        let preferred_warehouse = warehouse_filter.or(need.warehouse_id);
+        let warehouses = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT s.warehouse_id, \
+                COALESCE(MAX(s.warehouse_code), '') AS warehouse_code, COALESCE(MAX(s.warehouse_name), '') AS warehouse_name, \
+                SUM(COALESCE(s.stock_quantity, 0) - COALESCE(s.reserved_quantity, 0))::text AS available \
+             FROM wm_material_stock s WHERE s.del_flag = '0' AND s.material_id = CAST($1 AS bigint) \
+               AND (CAST($2 AS bigint) IS NULL OR s.tenant_id = $2) \
+               AND (CAST($3 AS bigint) IS NULL OR s.warehouse_id = CAST($3 AS bigint)) \
+             GROUP BY s.warehouse_id \
+             HAVING SUM(COALESCE(s.stock_quantity, 0) - COALESCE(s.reserved_quantity, 0)) > 0 \
+             ORDER BY s.warehouse_id) t",
+            &[
+                util::opt(need.material_id),
+                util::opt(&auth.tenant_id),
+                preferred_warehouse.map(|value| value.to_string()),
+            ],
+        )
+        .await?;
+        for warehouse in &warehouses {
+            if remaining <= 0 {
+                break;
+            }
+            let warehouse_id = warehouse.get("warehouse_id").and_then(util::value_as_i64).unwrap_or(0);
+            let available = warehouse
+                .get("available")
+                .and_then(Value::as_str)
+                .and_then(|text| util::parse_scaled(text, 6))
+                .unwrap_or(0);
+            if available <= 0 {
+                continue;
+            }
+            let take = if available < remaining { available } else { remaining };
+            reserve_stock(conn, need.material_id, warehouse_id, take).await?;
+            let reservation_id = util::next_id(conn, "wm_stock_reservation", "reservation_id").await?;
+            let prefix = format!("RSV{}", chrono::Utc::now().format("%Y%m%d"));
+            let reservation_no = util::next_doc_no(conn, "wm_stock_reservation", "reservation_no", &prefix).await?;
+            util::exec(
+                conn,
+                "INSERT INTO wm_stock_reservation (reservation_id, tenant_id, reservation_no, material_id, material_code, material_name, \
+                    material_spec, base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, \
+                    remark, create_dept, create_by, create_time, update_time, del_flag) \
+                 VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, $6, $7, $8, CAST($9 AS bigint), $10, $11, \
+                    CAST($12 AS numeric), 'ACTIVE', 'SALES_ORDER', $13, $14, NULL, CAST($15 AS bigint), now(), now(), '0')",
+                &[
+                    util::opt(reservation_id),
+                    util::opt(&auth.tenant_id),
+                    util::opt(&reservation_no),
+                    util::opt(need.material_id),
+                    util::opt(&need.material_code),
+                    util::opt(&need.material_name),
+                    need.material_spec.clone(),
+                    need.unit.clone(),
+                    util::opt(warehouse_id),
+                    warehouse.get("warehouse_code").and_then(Value::as_str).map(str::to_string),
+                    warehouse.get("warehouse_name").and_then(Value::as_str).map(str::to_string),
+                    util::opt(util::format_scaled(take, 6)),
+                    util::opt(&so_no),
+                    util::opt(&remark),
+                    util::opt(auth.user_id),
+                ],
+            )
+            .await?;
+            created.push(json!({
+                "reservationId": reservation_id,
+                "reservationNo": reservation_no,
+                "materialId": need.material_id,
+                "materialCode": need.material_code,
+                "warehouseId": warehouse_id,
+                "warehouseName": warehouse.get("warehouse_name"),
+                "quantity": util::format_scaled(take, 6),
+                "sourceDocNo": so_no,
+            }));
+            total_reserved += take;
+            remaining -= take;
+        }
+        if remaining > 0 {
+            shortfalls.push(json!({
+                "materialId": need.material_id,
+                "materialCode": need.material_code,
+                "materialName": need.material_name,
+                "shortage": util::format_scaled(remaining, 6),
+            }));
+            if !partial {
+                return Err(util::bad_msg(
+                    locale,
+                    "wm.stock_insufficient",
+                    &format!("{} {}", need.material_code, need.material_name),
+                ));
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "soId": so_id,
+        "soNo": so_no,
+        "partial": partial,
+        "created": created,
+        "createdCount": created.len(),
+        "totalReserved": util::format_scaled(total_reserved, 6),
+        "shortfalls": shortfalls,
+    }))))
 }
 
 pub async fn reservation_remove(

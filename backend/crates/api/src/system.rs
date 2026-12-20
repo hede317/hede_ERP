@@ -1,8 +1,10 @@
 //! 系统管理（用户 / 角色 / 菜单）+ RBAC：全部接口仅 `admin` 角色可访问；
 //! `/getInfo` 返回真实角色与权限，`/getRouters` 按角色裁剪菜单（admin 拥有全部菜单）。
 
+use axum::body::Body;
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{header, HeaderMap, HeaderValue};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use hede_ERP_common::i18n::{t, Locale};
@@ -16,6 +18,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::locale;
 use crate::rbac::AuthContext;
 use crate::routes::AppState;
+use crate::xlsx::{self, Cell};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -27,6 +30,8 @@ pub fn router() -> Router<AppState> {
         .route("/menus/{menu_id}", axum::routing::put(update_menu).delete(remove_menu))
         .route("/profile/language", axum::routing::put(update_language))
         .route("/oper-logs", get(list_oper_logs))
+        .route("/oper-logs/export", get(export_oper_logs))
+        .route("/oper-logs/{oper_id}", get(get_oper_log))
         .route("/login-logs", get(list_login_logs))
         .route("/dicts/types", get(list_dict_types).post(create_dict_type))
         .route(
@@ -69,6 +74,11 @@ pub fn router() -> Router<AppState> {
         .route(
             "/field-perms/{perm_id}",
             axum::routing::put(crate::system_day9::field_perm_update).delete(crate::system_day9::field_perm_remove),
+        )
+        .route("/data-scopes", get(crate::system_day9::data_scope_list).post(crate::system_day9::data_scope_create))
+        .route(
+            "/data-scopes/{scope_id}",
+            axum::routing::put(crate::system_day9::data_scope_update).delete(crate::system_day9::data_scope_remove),
         )
         .route("/online-users", get(crate::system_day9::online_list))
         .route("/online-users/{jti}", axum::routing::delete(crate::system_day9::online_kick))
@@ -1013,6 +1023,135 @@ pub async fn list_oper_logs(
         "page": page,
         "page_size": page_size,
     }))))
+}
+
+/// Day 14：操作日志详情（GET /api/v1/system/oper-logs/{oper_id}，仅 admin）。
+pub async fn get_oper_log(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(oper_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    require_admin(&state, &headers, locale).await?;
+    let mut conn = state.pool.acquire().await?;
+    let row = util::one(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT oper_id, title, business_type, method, request_method, operator_type, \
+            oper_name, dept_name, oper_url, oper_ip, oper_location, oper_param, json_result, status, error_msg, oper_time, cost_time \
+         FROM sys_oper_log WHERE oper_id = CAST($1 AS bigint)) t",
+        &[util::opt(oper_id)],
+    )
+    .await?
+    .ok_or_else(|| util::not_found(locale, "bill.not_found"))?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+#[derive(Debug, serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OperExportQuery {
+    pub lang: Option<String>,
+    pub keyword: Option<String>,
+    pub format: Option<String>,
+}
+
+/// Day 14：操作日志导出（GET /api/v1/system/oper-logs/export?format=csv|xlsx&keyword=，仅 admin；最多 1000 条）。
+pub async fn export_oper_logs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<OperExportQuery>,
+) -> Result<Response, ApiError> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    require_admin(&state, &headers, locale).await?;
+    let keyword = query
+        .keyword
+        .as_ref()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let mut conn = state.pool.acquire().await?;
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT oper_id, title, business_type, method, request_method, \
+            oper_name, oper_url, oper_ip, oper_param, status, error_msg, cost_time, oper_time \
+         FROM sys_oper_log \
+         WHERE (CAST($1 AS text) IS NULL OR title ILIKE '%' || $1 || '%' OR oper_name ILIKE '%' || $1 || '%' \
+                OR oper_url ILIKE '%' || $1 || '%' OR request_method ILIKE '%' || $1 || '%') \
+         ORDER BY oper_id DESC LIMIT 1000) t",
+        &[keyword],
+    )
+    .await?;
+    let columns = vec![
+        "oper_id".to_string(),
+        "title".to_string(),
+        "method".to_string(),
+        "request_method".to_string(),
+        "oper_name".to_string(),
+        "oper_url".to_string(),
+        "oper_ip".to_string(),
+        "status".to_string(),
+        "error_msg".to_string(),
+        "cost_time".to_string(),
+        "oper_time".to_string(),
+    ];
+    let format = query.format.as_deref().unwrap_or("csv").to_lowercase();
+    if format == "xlsx" {
+        let mut sheet_rows: Vec<Vec<Cell>> = Vec::with_capacity(items.len());
+        for row in &items {
+            let mut cells: Vec<Cell> = Vec::with_capacity(columns.len());
+            for column in &columns {
+                match row.get(column) {
+                    Some(Value::Number(number)) => cells.push(Cell::Number(number.to_string())),
+                    Some(Value::Null) | None => cells.push(Cell::Empty),
+                    Some(other) => cells.push(Cell::Text(match other {
+                        Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    })),
+                }
+            }
+            sheet_rows.push(cells);
+        }
+        let bytes = xlsx::build_workbook("oper_logs", &columns, &sheet_rows);
+        let mut response = Response::new(Body::from(bytes));
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        );
+        if let Ok(value) = HeaderValue::from_str("attachment; filename=\"oper-logs.xlsx\"") {
+            response.headers_mut().insert(header::CONTENT_DISPOSITION, value);
+        }
+        return Ok(response);
+    }
+    let csv_escape = |text: &str| -> String {
+        if text.contains(',') || text.contains('"') || text.contains('\n') || text.contains('\r') {
+            format!("\"{}\"", text.replace('"', "\"\""))
+        } else {
+            text.to_string()
+        }
+    };
+    let cell_text = |value: Option<&Value>| -> String {
+        match value {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(text)) => text.clone(),
+            Some(other) => other.to_string(),
+        }
+    };
+    let mut csv = String::new();
+    csv.push_str(&columns.iter().map(|c| csv_escape(c)).collect::<Vec<_>>().join(","));
+    csv.push('\n');
+    for row in &items {
+        let cells: Vec<String> = columns
+            .iter()
+            .map(|column| csv_escape(&cell_text(row.get(column))))
+            .collect();
+        csv.push_str(&cells.join(","));
+        csv.push('\n');
+    }
+    Ok(Json(ApiEnvelope::ok(json!({
+        "columns": columns,
+        "rowCount": items.len(),
+        "csv": csv,
+    })))
+    .into_response())
 }
 
 pub async fn list_login_logs(

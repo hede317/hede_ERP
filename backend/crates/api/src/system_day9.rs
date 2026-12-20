@@ -133,7 +133,7 @@ pub async fn field_perm_create(
     let perm_type = body_text(&body, &["permType", "perm_type"])
         .unwrap_or_else(|| "HIDDEN".to_string())
         .to_uppercase();
-    if perm_type != "HIDDEN" && perm_type != "READONLY" {
+    if !matches!(perm_type.as_str(), "HIDDEN" | "READONLY" | "MASK") {
         return Err(util::bad(locale, "bill.required"));
     }
     let remark = body_text(&body, &["remark"]);
@@ -195,7 +195,7 @@ pub async fn field_perm_update(
     let perm_type = body_text(&body, &["permType", "perm_type"])
         .unwrap_or_else(|| cur("perm_type"))
         .to_uppercase();
-    if perm_type != "HIDDEN" && perm_type != "READONLY" {
+    if !matches!(perm_type.as_str(), "HIDDEN" | "READONLY" | "MASK") {
         return Err(util::bad(locale, "bill.required"));
     }
     validate_table_field(conn, locale, &table_name, &field_name).await?;
@@ -249,6 +249,200 @@ pub async fn field_perm_remove(
         &mut conn,
         "DELETE FROM sys_field_perm WHERE perm_id = CAST($1 AS bigint) AND tenant_id = $2",
         &[util::opt(perm_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if affected == 0 {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    Ok(Json(ApiEnvelope::ok(json!({ "deleted": 1 }))))
+}
+
+// ---------------------------------------------------------------------------
+// Day 14：行级数据权限范围（sys_data_scope）
+// ---------------------------------------------------------------------------
+
+const DATA_SCOPE_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
+    SELECT scope_id, role_key, resource, scope_type, remark, create_time, update_time \
+    FROM sys_data_scope WHERE scope_id = CAST($1 AS bigint) AND tenant_id = $2) t";
+
+async fn data_scope_row(
+    conn: &mut sqlx::PgConnection,
+    locale: hede_ERP_common::i18n::Locale,
+    scope_id: i64,
+    tenant_id: &str,
+) -> Result<Value, crate::error::ApiError> {
+    util::one(conn, DATA_SCOPE_SELECT, &[util::opt(scope_id), util::opt(tenant_id)])
+        .await?
+        .ok_or_else(|| util::not_found(locale, "bill.not_found"))
+}
+
+pub async fn data_scope_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    const FILTER: &str = "tenant_id = $1 \
+        AND (CAST($2 AS text) IS NULL OR role_key ILIKE '%' || $2 || '%' OR resource ILIKE '%' || $2 || '%' \
+             OR scope_type ILIKE '%' || $2 || '%' OR COALESCE(remark, '') ILIKE '%' || $2 || '%')";
+    let total = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text FROM sys_data_scope WHERE {FILTER}"),
+        &[util::opt(&auth.tenant_id), kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".to_string())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT scope_id, role_key, resource, scope_type, remark, create_time, update_time \
+         FROM sys_data_scope WHERE {FILTER} ORDER BY scope_id DESC LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t"
+    );
+    let items = util::rows(
+        &mut conn,
+        &sql,
+        &[
+            util::opt(&auth.tenant_id),
+            kw,
+            util::opt(page_size),
+            util::opt((page - 1) * page_size),
+        ],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
+}
+
+pub async fn data_scope_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let Some(role_key) = body_text(&body, &["roleKey", "role_key"]) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let Some(resource) = body_text(&body, &["resource"]) else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let scope_type = body_text(&body, &["scopeType", "scope_type"])
+        .unwrap_or_else(|| "ALL".to_string())
+        .to_uppercase();
+    if !matches!(scope_type.as_str(), "ALL" | "SELF" | "DEPT") {
+        return Err(util::bad(locale, "bill.required"));
+    }
+    let remark = body_text(&body, &["remark"]);
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let duplicate = util::scalar(
+        conn,
+        "SELECT 1::text FROM sys_data_scope WHERE tenant_id = $1 AND role_key = $2 AND resource = $3 LIMIT 1",
+        &[util::opt(&auth.tenant_id), util::opt(&role_key), util::opt(&resource)],
+    )
+    .await?;
+    if duplicate.is_some() {
+        return Err(util::bad(locale, "bill.duplicate"));
+    }
+    let scope_id = util::next_id(conn, "sys_data_scope", "scope_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO sys_data_scope (scope_id, tenant_id, role_key, resource, scope_type, remark, create_by, create_time, update_time) \
+         VALUES (CAST($1 AS bigint), $2, $3, $4, $5, $6, CAST($7 AS bigint), now(), now())",
+        &[
+            util::opt(scope_id),
+            util::opt(&auth.tenant_id),
+            util::opt(&role_key),
+            util::opt(&resource),
+            util::opt(&scope_type),
+            remark,
+            util::opt(auth.user_id),
+        ],
+    )
+    .await?;
+    let row = data_scope_row(conn, locale, scope_id, &auth.tenant_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn data_scope_update(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(scope_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let current = data_scope_row(conn, locale, scope_id, &auth.tenant_id).await?;
+    let cur = |key: &str| current.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let role_key = body_text(&body, &["roleKey", "role_key"]).unwrap_or_else(|| cur("role_key"));
+    let resource = body_text(&body, &["resource"]).unwrap_or_else(|| cur("resource"));
+    let scope_type = body_text(&body, &["scopeType", "scope_type"])
+        .unwrap_or_else(|| cur("scope_type"))
+        .to_uppercase();
+    if !matches!(scope_type.as_str(), "ALL" | "SELF" | "DEPT") {
+        return Err(util::bad(locale, "bill.required"));
+    }
+    let duplicate = util::scalar(
+        conn,
+        "SELECT 1::text FROM sys_data_scope WHERE tenant_id = $1 AND role_key = $2 AND resource = $3 \
+           AND scope_id <> CAST($4 AS bigint) LIMIT 1",
+        &[
+            util::opt(&auth.tenant_id),
+            util::opt(&role_key),
+            util::opt(&resource),
+            util::opt(scope_id),
+        ],
+    )
+    .await?;
+    if duplicate.is_some() {
+        return Err(util::bad(locale, "bill.duplicate"));
+    }
+    let remark = body_text(&body, &["remark"]).or_else(|| current.get("remark").and_then(Value::as_str).map(str::to_string));
+    util::exec(
+        conn,
+        "UPDATE sys_data_scope SET role_key = $2, resource = $3, scope_type = $4, remark = $5, update_time = now() \
+         WHERE scope_id = CAST($1 AS bigint) AND tenant_id = $6",
+        &[
+            util::opt(scope_id),
+            util::opt(&role_key),
+            util::opt(&resource),
+            util::opt(&scope_type),
+            remark,
+            util::opt(&auth.tenant_id),
+        ],
+    )
+    .await?;
+    let row = data_scope_row(conn, locale, scope_id, &auth.tenant_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+pub async fn data_scope_remove(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(scope_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "DELETE FROM sys_data_scope WHERE scope_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(scope_id), util::opt(&auth.tenant_id)],
     )
     .await?;
     if affected == 0 {

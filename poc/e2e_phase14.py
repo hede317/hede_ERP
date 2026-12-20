@@ -141,6 +141,7 @@ def main():
         check("field perm page zh head", "字段权限" in page.inner_text(".page"), page.inner_text(".page")[:120])
         page.click("#fp-new-btn")
         page.wait_for_selector("#fp-save")
+        check("field perm type select includes MASK option (Day 14)", page.locator('#fp-type option[value="MASK"]').count() == 1, "")
         page.select_option("#fp-role", "buyer")
         page.fill("#fp-table", "bd_material")
         page.fill("#fp-field", "standard_cost")
@@ -203,6 +204,18 @@ def main():
         page.click("#cache-refresh")
         page.wait_for_timeout(500)
         check("cache refresh keeps backend redis", page.inner_text("#cache-backend").strip() == "redis", page.inner_text("#cache-backend"))
+
+        # ==================== 日志导出 XLSX（Day 14） ====================
+        print("== 日志导出 XLSX ==")
+        nav(page, "/system/logs", "#log-export-btn")
+        with page.expect_download(timeout=8000) as dl_log:
+            page.click("#log-export-btn")
+        log_download = dl_log.value
+        log_path = log_download.path()
+        with open(log_path, "rb") as fh:
+            log_head = fh.read(4)
+        check("oper log XLSX export downloads .xlsx with PK magic", log_download.suggested_filename == "oper-logs.xlsx" and log_head == b"PK\x03\x04", (log_download.suggested_filename, log_head))
+        wait_toast(page, "XLSX 已导出")
 
         # ==================== OSS 上传 / 下载 / 删除 ====================
         print("== OSS 上传 / 下载 / 删除 ==")

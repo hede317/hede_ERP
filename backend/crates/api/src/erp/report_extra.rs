@@ -227,3 +227,80 @@ pub async fn report_export(
     }
     Ok(response)
 }
+
+/// Day 14：报表图表数据（GET /api/v1/erp/rpt/definitions/{id}/chart?x=&y=&type=bar|line|pie）
+/// 复用只读 SQL 数据集，按 x 列取标签、y 列取数值（非数值按 0 处理），供柱状/折线/饼图组件直接渲染。
+pub async fn report_chart(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(report_id): Path<i64>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let chart_type_raw = params
+        .get("type")
+        .or_else(|| params.get("chartType"))
+        .map(|value| value.trim().to_lowercase())
+        .unwrap_or_else(|| "bar".to_string());
+    let chart_type = if matches!(chart_type_raw.as_str(), "bar" | "line" | "pie") {
+        chart_type_raw
+    } else {
+        "bar".to_string()
+    };
+    let mut conn = state.pool.acquire().await?;
+    let (code, columns, rows) = load_report_dataset(&mut conn, locale, report_id).await?;
+    let x_col = params
+        .get("x")
+        .or_else(|| params.get("xAxis"))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| columns.first().cloned())
+        .unwrap_or_default();
+    let numeric_columns: Vec<String> = columns
+        .iter()
+        .filter(|column| {
+            rows.iter().any(|row| matches!(row.get(column.as_str()), Some(Value::Number(_))))
+        })
+        .cloned()
+        .collect();
+    let y_col = params
+        .get("y")
+        .or_else(|| params.get("yAxis"))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            numeric_columns
+                .iter()
+                .find(|column| **column != x_col)
+                .cloned()
+        })
+        .or_else(|| columns.iter().find(|column| **column != x_col).cloned())
+        .unwrap_or_default();
+    let mut labels: Vec<Value> = Vec::with_capacity(rows.len());
+    let mut values: Vec<f64> = Vec::with_capacity(rows.len());
+    let mut max_value = 0.0f64;
+    for row in &rows {
+        let label = cell_text(row.get(x_col.as_str()));
+        labels.push(json!(label));
+        let value = match row.get(y_col.as_str()) {
+            Some(Value::Number(number)) => number.as_f64().unwrap_or(0.0),
+            Some(Value::String(text)) => text.trim().parse::<f64>().unwrap_or(0.0),
+            _ => 0.0,
+        };
+        if value > max_value {
+            max_value = value;
+        }
+        values.push(value);
+    }
+    Ok(Json(ApiEnvelope::ok(json!({
+        "reportId": report_id,
+        "code": code,
+        "chartType": chart_type,
+        "x": x_col,
+        "y": y_col,
+        "labels": labels,
+        "values": values,
+        "maxValue": max_value,
+        "rowCount": rows.len(),
+    }))))
+}

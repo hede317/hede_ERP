@@ -26,7 +26,8 @@ const LINE_COLS: &str = "line_id, tenant_id, so_id, line_no, material_id, materi
 
 const HEADER_LIST_FILTER: &str = "del_flag = '0' \
     AND ($1::text IS NULL OR so_no ILIKE '%' || $1 || '%' OR COALESCE(client_name,'') ILIKE '%' || $1 || '%') \
-    AND ($2::text IS NULL OR order_status = $2)";
+    AND ($2::text IS NULL OR order_status = $2) \
+    AND ($3::bigint IS NULL OR sales_rep_id = $3)";
 
 fn amount_inputs(lines: &[SalesOrderLineInput]) -> Vec<LineInput> {
     lines
@@ -48,17 +49,19 @@ pub async fn list(
     pool: &PgPool,
     keyword: Option<String>,
     status: Option<String>,
+    sales_rep_id: Option<i64>,
     page: i64,
     page_size: i64,
 ) -> Result<(Vec<SalesOrderHeader>, i64), sqlx::Error> {
     let offset = (page - 1) * page_size;
     let sql = format!(
         "SELECT {HEADER_COLS} FROM so_sales_order_header WHERE {HEADER_LIST_FILTER} \
-         ORDER BY so_id DESC LIMIT $3 OFFSET $4"
+         ORDER BY so_id DESC LIMIT $4 OFFSET $5"
     );
     let items = sqlx::query_as::<_, SalesOrderHeader>(sqlx::AssertSqlSafe(sql))
         .bind(keyword.clone())
         .bind(status.clone())
+        .bind(sales_rep_id)
         .bind(page_size)
         .bind(offset)
         .fetch_all(pool)
@@ -69,6 +72,7 @@ pub async fn list(
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql))
         .bind(keyword)
         .bind(status)
+        .bind(sales_rep_id)
         .fetch_one(pool)
         .await?;
     Ok((items, total))

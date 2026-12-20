@@ -449,7 +449,7 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 2. **真实大模型与向量库**：需 LLM API Key/额度与向量数据库（如 pgvector/Milvus/Qdrant）及 Embedding 模型；当前已做 OpenAI 兼容 `llm_complete` 可选接入与本地哈希词袋向量检索，未配置自动回退轻量模式。
 3. **真实中间件集群联调**：MinIO/S3、RocketMQ、EMQX/MQTT Broker、Flowable 集群需要服务器/Docker 资源与网络；当前已完成 SigV4 客户端（含 mock S3 测试）、事件队列、内嵌 MQTT Broker（含单测）、BPMN 引擎的本地可运行实现，尚未做集群高可用/压测/故障演练。
 4. **MES/物联网硬件**：OPC-UA/Modbus/PLC 采集网关、扫码枪、电子秤、摄像头（RTSP/GB28181 信令）、传感器等需要硬件与现场网络；当前以工单/报工/检验/安灯/遥测上报模拟数据闭环。
-5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 89 个元数据驱动六语言页面 + 通用数据表浏览器 + 534 个接口提供等价能力，而非像素级忠实复刻。
+5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 89 个元数据驱动六语言页面 + 通用数据表浏览器 + 554 个接口提供等价能力，而非像素级忠实复刻。
 6. **生产部署加固与凭据**：必须替换演示账号、JWT 密钥、支付回调密钥，设置 `HEDE_ERP_ENV=production`、关闭验证码调试、配置 CORS 白名单/HTTPS/域名/备份与监控；这些依赖上线环境而非仓库代码，`/system/security/posture` 可逐项自检评分。
 7. **资质与外部系统直连**：银行银企直连、电子发票/税务接口、短信/邮件通道、统一身份认证（SSO/OAuth/LDAP）需要第三方授权与合规资质。
 8. **全量历史数据迁移**：仅迁移 25 张基础业务表；其余 600+ 表结构可通用访问，但真实历史数据清洗与专用业务规则需业务方提供数据字典与样本。
@@ -457,6 +457,8 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 ### 24.3 可继续排期的纯开发增强（无外部强依赖）
 
 > **Day 13（2026-12-20）已完成其中**：① BPMN 并行网关 fork/join 多令牌；② 字段权限表级作用域精确匹配；④ 报表原生 XLSX 导出；⑥ 批次效期预警、设备保养自动生成、销售确认信用占用冻结/释放（含信用额度配置/汇总）、安全库存补货建议。详见 §25。
+>
+> **Day 14（2026-12-20）继续完成**：① BPMN 定时边界（扫描触发）、表单必填校验、变量动态审批人、销售订单审批联动（submit-approval + 完成/终止回写）；② 字段 `MASK` 脱敏 + 行级数据作用域（`sys_data_scope`，SELF/ALL 首批销售订单）；③ MQTT QoS1/2 与遗嘱消息、事件队列延迟与死信列表/重放、OpenAPI 双语、操作日志详情与 XLSX 导出、请求防重放/可选限流、备份恢复与基准脚本、热点索引；④ 报表图表数据接口（bar/line/pie）；⑤ 全局搜索（物料/客户/销售订单/工单/菜单）；⑥ AQL 抽样计划 CRUD+匹配、销售订单自动预留、销售成本结转凭证（6401/1405）。详见 §26。
 
 1. BPMN：并行多令牌分支、定时边界事件、动态审批人/表达式、表单校验、与销售/采购/费用单据审批联动（当前单据仍用状态机，BPMN 为独立引擎）。
 2. 权限：字段级权限由“全局字段键名匹配”升级为按表作用域精确匹配；补充行级数据权限/部门数据范围/数据脱敏规则。
@@ -491,4 +493,29 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 6. 业务深化：委外加工深化、AQL 抽样标准与检验计划、成本结转凭证、库存预留策略深化。
 7. 运维：操作日志详情/导出、定时备份恢复脚本、接口限流与防重放、性能压测与索引优化、OpenAPI 文档双语。
 8. 现实约束同 §24.2：真实支付渠道证书/回调、真实 LLM 与向量库、MinIO/RocketMQ/EMQX 集群联调、MES 硬件采集、原版 679 Vue 页面像素级复刻、生产密钥/HTTPS/监控、银行/发票/税务/SSO 资质、600+ 表历史数据清洗。
+
+## 26. Day 14：未完成项继续完善（2026-12-20）
+
+### 26.1 完成项
+
+| 项 | 结果 |
+| --- | --- |
+| BPMN 深化 | 迁移 `023_day14_bpmn_data_scope_ops_seed.sql`：`wf_bpmn_task.due_time` + 索引；`create_user_task` 支持 `timerSeconds` 定时、`assigneeVar`/`assigneeRoleVar`/`assigneeRolesVar` 变量动态审批人、`requiredVars` 表单必填校验（缺失返回 `wf.form_required`，驳回豁免）；`POST /api/v1/erp/wf/bpmn/timers/run` 扫描 `due_time <= now` 待办，存在 `event:"timer"` 出边时取消该节点全部待办（decision=TIMEOUT）并移动令牌到定时分支，否则列入 `overdue`；实例任务与任务列表返回 `due_time/overdue/assignee_id` |
+| 销售订单审批联动 | `POST /api/v1/erp/so/orderheader/{so_id}/submit-approval`（body `defKey`/`variables`）：仅 DRAFT 且未占用 `select_flow_id` 的订单可发起，创建 `business_key=SO:{so_id}` 实例并写入 `select_flow_id`；`sync_business_document` 在实例 COMPLETED/TERMINATED 时把 DRAFT 订单回写为 APPROVED/REJECTED 并清空 `select_flow_id`；审批中确认订单返回 `so.approval_pending` |
+| 字段脱敏与行级作用域 | `sys_field_perm` 新增 `MASK`（`system_day9` 校验允许 HIDDEN/READONLY/MASK；全局中间件与 `generic.rs` 响应脱敏：字符串保留首尾各 2 字符、≤4 字符保留首字符、其余 `****`；写请求剔除 MASK 字段）；迁移 023 新建 `sys_data_scope`（scope_id/tenant_id/role_key/resource/scope_type/remark，唯一 tenant+role+resource）；`/api/v1/system/data-scopes` CRUD（仅 admin）；`rbac::resolve_data_scope` 解析 ALL/SELF（多角色 ALL 优先，默认 ALL）；销售订单列表按资源 `so_sales_order` 的 SELF 过滤 `sales_rep_id = 当前用户`，`sales_order::list` 增加 sales_rep_id 参数；前端字段权限表单新增 MASK 选项与 `permMask` 六语言键 |
+| 请求防重放与限流 | `rbac.rs` 写请求可选校验 `X-Request-Timestamp`（±300 秒）与 `X-Request-Nonce`（≥8 位，10 分钟内去重，内存表）；失败 400 `security.replay`；`HEDE_ERP_RATE_LIMIT_PER_MIN` 开启时按用户每分钟滑动窗口限流，超限 429 `security.rate_limited`；新增纯函数单测 3 项（nonce、窗口、脱敏） |
+| 运维与文档 | `GET /api/v1/system/oper-logs/{oper_id}` 详情（含 json_result/operator_type 等）；`GET /api/v1/system/oper-logs/export?format=csv|xlsx&keyword=`（上限 1000 条；CSV 返回 JSON csv 字段、xlsx 复用 `xlsx.rs` 返回二进制；仅 admin）；前端日志页 `#log-export-btn` 下载 oper-logs.xlsx（`logExportXlsx`/`logExportedXlsx` 六语言）；`openapi.rs` 支持 `?lang=en` 或 `X-Locale` 返回英文 title/description/summary/responses；新增 `backend/tools/backup_restore.py`（backup/list/prune/restore，pg_dump 纯文本 gzip）与 `backend/tools/bench.py`（min/avg/p95/max）；迁移 023 增加 wf_bpmn_task/due、wf_bpmn_instance/business_key、ext_event_message/available_time、ext_qc_sampling_plan、so_sales_order_header/sales_rep_id、wm_stock_reservation/tenant、sys_oper_log/tenant+time 索引 |
+| 消息与事件 | `mqtt_broker.rs`：CONNECT 解析 clean session 与 will topic/payload，异常断连广播遗嘱消息；PUBLISH QoS1 回 PUBACK、QoS2 回 PUBREC 并在 PUBREL 回 PUBCOMP（均广播消息）；新增 `broker_qos1_qos2_and_will` 单测；事件队列 `ext_event_message.available_time`，`event_publish` 支持 `delay_seconds`/`delaySeconds`，`event_consume` 仅消费 `available_time <= now()`；新增 `GET /api/v1/erp/events/dead` 死信分页列表与 `POST /api/v1/erp/events/{id}/replay`（仅 DEAD 重置 PENDING、retry_count=0） |
+| 业务深化 | **AQL 抽样计划**：迁移新建 `ext_qc_sampling_plan`，`bill_api` 增 `SAMPLING`（`/api/v1/erp/qc/sampling-plans`，单号 AQL+日期+序号），`GET /qc/sampling-plans/resolve?materialId=&inspectionType=&lotSize=` 按物料专属优先 → 通用计划、检验类型 ALL/匹配、批次区间 lot_min/lot_max 匹配取最近区间；**销售订单自动预留**：`POST /api/v1/erp/wm/reservations/auto-reserve`（body soId/warehouseId/partial/remark）聚合订单行需求并扣减该订单已预留，按仓库 FIFO 锁定库存并生成 SALES_ORDER 来源预留单，partial=false 任一不足整体回滚，重复调用幂等；**报表图表**：`GET /rpt/definitions/{id}/chart?x=&y=&type=bar|line|pie` 复用 SQL 数据集返回 labels/values/maxValue，缺省自动推断 x/y 并把非法 type 归一为 bar；**成本结转凭证**：`POST /api/v1/erp/fin/cost-carryover`（body date 默认当天）定位 OPEN 期间，汇总 `wm_material_stock_tx` 未过账出库流水（tx_flag<0、posted=0、tx_amount>0）生成已过账凭证：借 6401 主营业务成本 / 贷 1405 库存商品，回写流水 posted=1/posted_voucher_no/posting_group_id 并重算科目余额，无流水时幂等返回 created=false；**全局搜索**：`GET /api/v1/search?keyword=&limit=` 分组返回物料/客户/销售订单/生产工单/菜单 |
+| 验收 | `phase19_test.py` 70/70；`e2e_phase14.py` 22/22（新增 MASK 选项与日志 XLSX 导出下载断言）；`cargo test` 14 项通过（MinIO 4 + MQTT 2 + XLSX 3 + RBAC 3 + 金额 2）；干净库 35 套 1,613 项全绿（后端 19 套 1,228 + 前端 16 套 385）；最终干净库 671 表 / 361 菜单（6+89+266）/ 5,952 词条 992 键 / 2 租户 6 角色 6 用户 / 新表与日志清零 / Redis 清空；接口方法 534→554（+20）、Rust 63 文件 / 28,963 行、前端 JS 18,301 行、后端静态词条 193×6、前端静态词典 1,251×6 |
+
+### 26.2 仍为轻量 / 后续可继续项
+
+1. BPMN：定时边界依赖手动/外部触发 `/timers/run`（无独立调度器线程与 cron/循环定时事件、无边界中断事件全类型）、动态审批人为变量取值而非完整 EL 表达式、无表单字段级类型校验；仅销售订单接入审批联动，采购申请/费用等单据仍用状态机。
+2. 权限：行级数据作用域仅实现 ALL/SELF（DEPT 仅存储预留），首批仅销售订单列表接入，其余业务列表/详情/导出未强制；无字段脱敏自定义格式（手机号/邮箱/证件号模板）与行级可见字段策略。
+3. 消息与集成：MQTT 会话未做跨连接持久订阅与离线队列、QoS2 未做去重持久化；事件队列延迟基于轮询 `available_time`、无独立延迟调度器与死信告警页；WebSocket 集群与移动端离线推送未做。
+4. 报表与文档：拖拽式报表设计器、PDF 导出/打印分页、图表组件库仅提供数据接口；OpenAPI 仅覆盖核心路径且未含 Day 11~14 全部新接口。
+5. 体验：移动端响应式打磨、无障碍 a11y 全量审计、批量导入导出模板、错误页/加载骨架；全局搜索未接入前端顶栏交互（当前为后端 API）。
+6. 业务与运维：委外加工深化、检验计划与 IQC 自动取样联动、库存预留策略（安全库存优先/批次效期优先）、成本结转按期间过滤与差异分摊；接口限流为单实例内存窗口（未接 Redis 集群）、审计日志归档、性能压测基线脚本仅轻量。
+7. 现实约束同 §24.2：真实支付渠道证书/回调、真实 LLM 与向量库、MinIO/RocketMQ/EMQX 集群联调、MES 硬件采集、原版 679 Vue 页面像素级复刻、生产密钥/HTTPS/监控、银行/发票/税务/SSO 资质、600+ 表历史数据清洗。
 

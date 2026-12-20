@@ -11,7 +11,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::cache::CacheStore;
 use crate::error::ApiResult;
-use crate::{auth, erp, generic, i18n_admin, integration, legacy, openapi, rbac, system};
+use crate::{auth, erp, generic, i18n_admin, integration, legacy, openapi, rbac, search, system};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -25,6 +25,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/openapi.json", get(openapi::openapi))
         .route("/api/v1/modules", get(list_modules))
+        .route("/api/v1/search", get(search::global_search))
         // ---- 字典数据查询（任意登录用户，供各业务页面下拉与状态字典使用） ----
         .route("/api/v1/dict/{dict_type}", get(system::dict_by_type))
         // ---- 六语言国际化 ----

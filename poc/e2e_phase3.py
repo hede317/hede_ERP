@@ -137,7 +137,11 @@ def main():
         page.screenshot(path=str(SHOTS / "zh_translations.png"))
         page.fill("#trans-search", "501")
         page.click("#trans-search-btn")
-        page.wait_for_timeout(700)
+        page.wait_for_function(
+            "() => { const rows = document.querySelectorAll('.page tbody tr'); return rows.length === 1 && rows[0].innerText.includes('501'); }",
+            timeout=8000,
+        )
+        page.wait_for_timeout(200)
         rows = page.locator(".page tbody tr")
         check("search key 501", rows.count() == 1 and "501" in rows.first.inner_text(), rows.count())
         row_text = rows.first.inner_text()

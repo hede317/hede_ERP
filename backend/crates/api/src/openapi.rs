@@ -1,8 +1,52 @@
+use std::collections::HashMap;
+
+use axum::extract::Query;
+use axum::http::HeaderMap;
 use axum::Json;
+use hede_ERP_common::i18n::Locale;
 use serde_json::{json, Value};
 
-pub async fn openapi() -> Json<Value> {
-    Json(json!({
+use crate::locale;
+
+const EN_DESCRIPTION: &str =
+    "Rust + PostgreSQL migration API. Business endpoints under /api/v1/erp, legacy Vue-compatible endpoints under /erp, integration endpoints under /api/v1/integration.";
+
+const EN_SUMMARIES: &[(&str, &str)] = &[
+    ("健康检查", "Health check"),
+    ("OpenAPI 文档", "OpenAPI document"),
+    ("已登记模块", "Registered modules"),
+    ("物料分页列表", "Material paginated list"),
+    ("新增物料", "Create material"),
+    ("修改物料", "Update material"),
+    ("物料详情", "Material detail"),
+    ("批量软删除物料（逗号分隔 ID）", "Batch soft-delete materials (comma-separated IDs)"),
+    ("销售订单分页列表", "Sales order paginated list"),
+    ("新增销售订单（草稿）", "Create sales order (draft)"),
+    ("修改销售订单（仅草稿/驳回）", "Update sales order (draft/rejected only)"),
+    ("销售订单详情（表头+行）", "Sales order detail (header + lines)"),
+    ("确认销售订单", "Confirm sales order"),
+    ("取消销售订单", "Cancel sales order"),
+    ("关闭销售订单", "Close sales order"),
+    ("Webhook 订阅列表", "Webhook subscription list"),
+    ("创建 Webhook 订阅", "Create webhook subscription"),
+    ("Webhook 投递记录", "Webhook delivery records"),
+    ("遥测查询", "Telemetry query"),
+    ("HTTP 写入遥测", "HTTP telemetry ingest"),
+    ("MQTT 桥接配置", "MQTT bridge config"),
+    ("知识库文档列表", "Knowledge document list"),
+    ("新增知识库文档", "Create knowledge document"),
+    ("知识库检索", "Knowledge search"),
+    ("AI 对话（OpenAI 兼容接口 + 知识库上下文）", "AI chat (OpenAI-compatible API + knowledge context)"),
+    ("MCP 工具列表", "MCP tool list"),
+    ("注册 MCP 工具", "Register MCP tool"),
+    ("MCP JSON-RPC 入口（initialize / tools/list / tools/call）", "MCP JSON-RPC endpoint (initialize / tools/list / tools/call)"),
+    ("原 Vue 兼容：物料列表（rows/total）", "Legacy Vue compat: material list (rows/total)"),
+    ("原 Vue 兼容：销售订单列表（rows/total）", "Legacy Vue compat: sales order list (rows/total)"),
+];
+
+pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, String>>) -> Json<Value> {
+    let loc = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let mut doc = json!({
         "openapi": "3.0.3",
         "info": {
             "title": "hede_ERP Rust API",
@@ -104,5 +148,45 @@ pub async fn openapi() -> Json<Value> {
             "/erp/bd/material/list": {"get": {"summary": "原 Vue 兼容：物料列表（rows/total）", "responses": {"200": {"description": "RuoYi 风格响应"}}}},
             "/erp/so/orderheader/list": {"get": {"summary": "原 Vue 兼容：销售订单列表（rows/total）", "responses": {"200": {"description": "RuoYi 风格响应"}}}}
         }
-    }))
+    });
+    if matches!(loc, Locale::En) {
+        if let Some(info) = doc.get_mut("info").and_then(Value::as_object_mut) {
+            info.insert("description".to_string(), json!(EN_DESCRIPTION));
+        }
+        if let Some(paths) = doc.get_mut("paths").and_then(Value::as_object_mut) {
+            for (_, item) in paths.iter_mut() {
+                let Some(ops) = item.as_object_mut() else { continue; };
+                for (_, op) in ops.iter_mut() {
+                    if let Some(summary) = op.get("summary").and_then(Value::as_str).map(str::to_string) {
+                        if let Some((_, english)) = EN_SUMMARIES.iter().find(|(zh, _)| *zh == summary) {
+                            op["summary"] = json!(english);
+                        }
+                    }
+                    if let Some(responses) = op.get_mut("responses").and_then(Value::as_object_mut) {
+                        for (_, response) in responses.iter_mut() {
+                            if let Some(desc) = response.get("description").and_then(Value::as_str) {
+                                let english = match desc {
+                                    "分页结果" => "Paginated result",
+                                    "已创建" => "Created",
+                                    "已更新" => "Updated",
+                                    "详情" => "Detail",
+                                    "删除数量" => "Deleted count",
+                                    "列表" => "List",
+                                    "配置" => "Config",
+                                    "已写入" => "Ingested",
+                                    "命中" => "Matched",
+                                    "回答" => "Answer",
+                                    "JSON-RPC 响应" => "JSON-RPC response",
+                                    "RuoYi 风格响应" => "RuoYi-style response",
+                                    other => other,
+                                };
+                                response["description"] = json!(english);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Json(doc)
 }

@@ -1109,10 +1109,10 @@ pub async fn action(
     );
     util::exec(conn, &sql, &[util::opt(id), util::opt(action.to)]).await?;
     if spec.table == "prd_schedule_plan" && action.name == "solve" {
-        super::day7_extra::solve_schedule(conn, locale, &current).await?;
+        super::day7_extra::solve_schedule(conn, locale, &current, tenant).await?;
     }
     if action.name == "verify" && (spec.table == "pu_invoice" || spec.table == "so_invoice") {
-        super::finance_extra::auto_invoice_voucher(conn, locale, spec.table, &current).await?;
+        super::finance_extra::auto_invoice_voucher(conn, locale, spec.table, &current, tenant).await?;
     }
     let row = detail(conn, locale, spec, id, tenant).await?;
     tx.commit().await?;

@@ -2,7 +2,7 @@
 //! 草稿新增/修改/删除、提交（SUBMITTED）、审批（APPROVED，可逐行调整批准数量）、驳回（REJECTED）、
 //! 转采购订单（CONVERTED，调用采购订单内部创建逻辑生成 PO 草稿）、取消（CANCELLED）。
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -12,6 +12,7 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::purchase;
@@ -83,6 +84,7 @@ async fn save_lines(
     locale: Locale,
     req_id: i64,
     lines_value: &Value,
+    tenant: &str,
 ) -> Result<(), ApiError> {
     let Some(lines) = lines_value.as_array() else {
         return Err(util::bad(locale, "pu.req_lines_required"));
@@ -109,7 +111,7 @@ async fn save_lines(
              (line_id, requisition_id, material_id, material_code, material_name, material_spec, unit, \
               apply_quantity, approved_quantity, shortage_quantity, required_date, remark, tenant_id, create_by, create_time, update_time, del_flag) \
              VALUES (CAST($1 AS bigint), CAST($2 AS bigint), CAST($3 AS bigint), $4, $5, $6, $7, \
-              CAST($8 AS numeric), 0, 0, CAST($9 AS timestamptz), $10, '000000', 1, now(), now(), '0')",
+              CAST($8 AS numeric), 0, 0, CAST($9 AS timestamptz), $10, $11, 1, now(), now(), '0')",
             &[
                 util::opt(next_line_id),
                 util::opt(req_id),
@@ -121,6 +123,7 @@ async fn save_lines(
                 util::opt(util::format_scaled(qty, 6)),
                 required_date,
                 util::opt(remark),
+                util::opt(tenant),
             ],
         )
         .await?;
@@ -203,6 +206,7 @@ pub async fn get(
 pub async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -214,14 +218,14 @@ pub async fn create(
     let prefix = format!("CGSQ{}", input.req_date.replace('-', ""));
     let req_no = util::next_doc_no(conn, "pu_purchase_requisition", "requisition_no", &prefix).await?;
     let name = input.name.unwrap_or_else(|| format!("采购申请 {req_no}"));
-    save_lines(conn, locale, req_id, body.get("lines").unwrap_or(&Value::Null)).await?;
+    save_lines(conn, locale, req_id, body.get("lines").unwrap_or(&Value::Null), &auth.tenant_id).await?;
     util::exec(
         conn,
         "INSERT INTO pu_purchase_requisition \
          (requisition_id, requisition_no, requisition_name, applicant_name, requisition_date, required_date, source_type, status, remark, \
           tenant_id, create_dept, create_by, create_time, update_time, del_flag) \
          VALUES (CAST($1 AS bigint), $2, $3, $4, CAST($5 AS timestamptz), CAST($6 AS timestamptz), 'MANUAL', 'DRAFT', $7, \
-          '000000', 103, 1, now(), now(), '0')",
+          $8, 103, 1, now(), now(), '0')",
         &[
             util::opt(req_id),
             util::opt(&req_no),
@@ -230,6 +234,7 @@ pub async fn create(
             util::opt(&input.req_date),
             input.required_date,
             util::opt(input.remark),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -241,6 +246,7 @@ pub async fn create(
 pub async fn update(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(req_id): Path<i64>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
@@ -259,7 +265,7 @@ pub async fn update(
         &[util::opt(req_id)],
     )
     .await?;
-    save_lines(conn, locale, req_id, body.get("lines").unwrap_or(&Value::Null)).await?;
+    save_lines(conn, locale, req_id, body.get("lines").unwrap_or(&Value::Null), &auth.tenant_id).await?;
     util::exec(
         conn,
         "UPDATE pu_purchase_requisition SET requisition_name = COALESCE(CAST($2 AS text), requisition_name), \
@@ -455,6 +461,7 @@ pub async fn approve(
 pub async fn convert(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(req_id): Path<i64>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
@@ -522,7 +529,7 @@ pub async fn convert(
     if let Some(date) = expected {
         order_body["expectedArrivalDate"] = json!(date);
     }
-    let order = purchase::create_order_in_conn(conn, locale, &order_body).await?;
+    let order = purchase::create_order_in_conn(conn, locale, &order_body, &auth.tenant_id).await?;
     let order_id = order.get("order_id").and_then(util::value_as_i64).unwrap_or(0);
     let order_no = order.get("order_no").and_then(Value::as_str).unwrap_or("").to_string();
     util::exec(

@@ -81,11 +81,11 @@ print("== 词条与菜单复核 ==")
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)
 d = cov.get("data") or {}
 ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
-check("i18n coverage unchanged: 992 keys / 5952 entries x 6 zero missing", st == 200 and d.get("keyCount") == 992 and d.get("entriesTotal") == 5952 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
+check("i18n coverage unchanged: 995 keys / 5970 entries x 6 zero missing", st == 200 and d.get("keyCount") == 995 and d.get("entriesTotal") == 5970 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
 st, ra = call("/getRouters", token=admin)
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("routers still 7 groups / 89 pages", st == 200 and len(data) == 7 and leaf == 89, (len(data), leaf))
+check("routers still 7 groups / 92 pages", st == 200 and len(data) == 7 and leaf == 92, (len(data), leaf))
 
 # ==================== ② 销售订单与金额错误文案本地化 ====================
 print("== 销售订单 / 金额本地化 ==")

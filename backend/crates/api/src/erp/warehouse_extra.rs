@@ -161,6 +161,7 @@ async fn plan_fields(conn: &mut PgConnection, locale: Locale, body: &Value) -> R
 pub async fn count_create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -174,7 +175,7 @@ pub async fn count_create(
     util::exec(
         conn,
         "INSERT INTO wm_stock_taking_plan (plan_id, plan_code, plan_name, warehouse_id, warehouse_code, warehouse_name, planned_date, status, remark, tenant_id, create_by, create_time, del_flag) \
-         VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, $6, CAST($7 AS timestamptz), 'DRAFT', $8, '000000', 1, now(), '0')",
+         VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, $6, CAST($7 AS timestamptz), 'DRAFT', $8, $9, 1, now(), '0')",
         &[
             util::opt(plan_id),
             util::opt(plan_code),
@@ -184,6 +185,7 @@ pub async fn count_create(
             values[3].clone(),
             values[4].clone(),
             values[5].clone(),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -271,6 +273,7 @@ pub async fn count_remove(
 pub async fn count_load(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(plan_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
@@ -293,10 +296,10 @@ pub async fn count_load(
         "SELECT row_to_json(t)::text FROM ( \
             SELECT material_id, material_code, material_name, material_spec, base_uom_name, COALESCE(location_code, '') AS location_code, \
                    SUM(stock_quantity)::text AS qty, MIN(stock_id) AS stock_id \
-            FROM wm_material_stock WHERE del_flag = '0' AND warehouse_id = CAST($1 AS bigint) AND stock_quantity > 0 \
+            FROM wm_material_stock WHERE del_flag = '0' AND warehouse_id = CAST($1 AS bigint) AND tenant_id = $2 AND stock_quantity > 0 \
             GROUP BY material_id, material_code, material_name, material_spec, base_uom_name, COALESCE(location_code, '') \
             ORDER BY material_id, location_code) t",
-        &[util::opt(warehouse_id)],
+        &[util::opt(warehouse_id), util::opt(&auth.tenant_id)],
     )
     .await?;
     let mut next_line_id = util::next_id(conn, "wm_stock_taking_line", "line_id").await?;
@@ -311,7 +314,7 @@ pub async fn count_load(
             "INSERT INTO wm_stock_taking_line (line_id, plan_id, material_id, material_code, material_name, material_spec, base_uom_name, \
              location_code, stock_id, book_quantity, actual_quantity, difference_quantity, status, tenant_id, create_by, create_time, del_flag) \
              VALUES (CAST($1 AS bigint), CAST($2 AS bigint), CAST($3 AS bigint), $4, $5, $6, $7, $8, CAST($9 AS bigint), \
-             CAST($10 AS numeric), CAST($10 AS numeric), 0, 'PENDING', '000000', 1, now(), '0')",
+             CAST($10 AS numeric), CAST($10 AS numeric), 0, 'PENDING', $11, 1, now(), '0')",
             &[
                 util::opt(next_line_id),
                 util::opt(plan_id),
@@ -323,6 +326,7 @@ pub async fn count_load(
                 location,
                 stock.get("stock_id").and_then(util::value_as_i64).map(|v| v.to_string()),
                 util::opt(util::format_scaled(qty, 6)),
+                util::opt(&auth.tenant_id),
             ],
         )
         .await?;
@@ -396,6 +400,7 @@ pub async fn count_save_lines(
 pub async fn count_post(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(plan_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
@@ -470,7 +475,7 @@ pub async fn count_post(
                         conn,
                         "INSERT INTO wm_material_stock (stock_id, material_id, material_code, material_name, material_spec, base_uom_name, \
                          warehouse_id, warehouse_code, warehouse_name, location_code, stock_quantity, reserved_quantity, tenant_id, create_dept, create_by, create_time, del_flag) \
-                         VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, $10, 0, 0, '000000', 103, 1, now(), '0')",
+                         VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, $10, 0, 0, $11, 103, 1, now(), '0')",
                         &[
                             util::opt(sid),
                             util::opt(material_id),
@@ -482,6 +487,7 @@ pub async fn count_post(
                             warehouse_code.clone(),
                             warehouse_name.clone(),
                             location_code.clone(),
+                            util::opt(&auth.tenant_id),
                         ],
                     )
                     .await?;
@@ -496,7 +502,7 @@ pub async fn count_post(
                  warehouse_id, warehouse_code, warehouse_name, source_doc_type, source_doc_id, source_doc_code, source_doc_line_id, \
                  material_stock_id, tx_flag, tx_quantity, before_quantity, after_quantity, tx_date, erp_date, tenant_id, create_by, create_time, del_flag) \
                  VALUES (CAST($1 AS bigint), 'STOCK_ADJUST', CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, 'WM_STOCK_TAKING', \
-                 CAST($10 AS bigint), $11, CAST($12 AS bigint), CAST($13 AS bigint), 1, CAST($14 AS numeric), CAST($15 AS numeric), CAST($16 AS numeric), now(), now(), '000000', 1, now(), '0')",
+                 CAST($10 AS bigint), $11, CAST($12 AS bigint), CAST($13 AS bigint), 1, CAST($14 AS numeric), CAST($15 AS numeric), CAST($16 AS numeric), now(), now(), $17, 1, now(), '0')",
                 &[
                     util::opt(tx_id),
                     util::opt(material_id),
@@ -514,6 +520,7 @@ pub async fn count_post(
                     util::opt(util::format_scaled(diff, 6)),
                     util::opt(util::format_scaled(before, 6)),
                     util::opt(util::format_scaled(after, 6)),
+                    util::opt(&auth.tenant_id),
                 ],
             )
             .await?;
@@ -570,7 +577,7 @@ pub async fn count_post(
                      warehouse_id, warehouse_code, warehouse_name, source_doc_type, source_doc_id, source_doc_code, source_doc_line_id, \
                      material_stock_id, tx_flag, tx_quantity, before_quantity, after_quantity, tx_date, erp_date, tenant_id, create_by, create_time, del_flag) \
                      VALUES (CAST($1 AS bigint), 'STOCK_ADJUST', CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, 'WM_STOCK_TAKING', \
-                     CAST($10 AS bigint), $11, CAST($12 AS bigint), CAST($13 AS bigint), -1, CAST($14 AS numeric), CAST($15 AS numeric), CAST($16 AS numeric), now(), now(), '000000', 1, now(), '0')",
+                     CAST($10 AS bigint), $11, CAST($12 AS bigint), CAST($13 AS bigint), -1, CAST($14 AS numeric), CAST($15 AS numeric), CAST($16 AS numeric), now(), now(), $17, 1, now(), '0')",
                     &[
                         util::opt(tx_id),
                         util::opt(material_id),
@@ -588,6 +595,7 @@ pub async fn count_post(
                         util::opt(util::format_scaled(take, 6)),
                         util::opt(util::format_scaled(before, 6)),
                         util::opt(util::format_scaled(after, 6)),
+                        util::opt(&auth.tenant_id),
                     ],
                 )
                 .await?;
@@ -733,6 +741,7 @@ fn alert_input(body: &Value, material_required: bool) -> (Option<i64>, AlertInpu
 pub async fn alert_create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -787,7 +796,7 @@ pub async fn alert_create(
         "INSERT INTO wm_stock_alert (alert_id, tenant_id, material_id, material_code, material_name, material_spec, base_uom_name, \
          warehouse_id, warehouse_code, warehouse_name, current_qty, safety_stock, min_stock, max_stock, alert_type, alert_level, \
          handled_flag, remark, create_by, create_time, del_flag) \
-         VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, CAST($10 AS numeric), \
+         VALUES (CAST($1 AS bigint), $17, CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, CAST($10 AS numeric), \
          CAST($11 AS numeric), CAST($12 AS numeric), CAST($13 AS numeric), $14, $15, 0, $16, 1, now(), '0')",
         &[
             util::opt(alert_id),
@@ -806,6 +815,7 @@ pub async fn alert_create(
             alert_type,
             input.alert_level.clone().or_else(|| Some("NORMAL".to_string())),
             input.remark.clone(),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;

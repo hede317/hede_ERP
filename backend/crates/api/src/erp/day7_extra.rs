@@ -140,7 +140,7 @@ pub async fn task_list(State(state): State<AppState>, headers: HeaderMap, Query(
     Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": total, "page": page, "page_size": page_size }))))
 }
 
-pub async fn task_create(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<ListQuery>, Json(body): Json<Value>) -> ApiResult<Value> {
+pub async fn task_create(State(state): State<AppState>, headers: HeaderMap, Extension(auth): Extension<AuthContext>, Query(query): Query<ListQuery>, Json(body): Json<Value>) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let Some(title) = text_of(&body, "title") else {
         return Err(util::bad(locale, "bill.required"));
@@ -155,8 +155,8 @@ pub async fn task_create(State(state): State<AppState>, headers: HeaderMap, Quer
     util::exec(
         conn,
         "INSERT INTO wf_my_business (id, create_by, create_time, process_definition_key, title, data_id, proposer, act_status, task_name, tenant_id, create_dept) \
-         VALUES (CAST($1 AS bigint), 'admin', now(), $2, $3, $4, $5, 'PENDING', $6, '000000', 103)",
-        &[util::opt(id), util::opt(flow_key), util::opt(title), util::opt(data_id), util::opt(proposer), util::opt(task_name)],
+         VALUES (CAST($1 AS bigint), 'admin', now(), $2, $3, $4, $5, 'PENDING', $6, $7, 103)",
+        &[util::opt(id), util::opt(flow_key), util::opt(title), util::opt(data_id), util::opt(proposer), util::opt(task_name), util::opt(&auth.tenant_id)],
     ).await?;
     let row = util::one(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT {TASK_SELECT} FROM wf_my_business WHERE id = CAST($1 AS bigint)) t"), &[util::opt(id)]).await?.unwrap_or(Value::Null);
     tx.commit().await?;
@@ -258,7 +258,7 @@ pub async fn cost_summary(State(state): State<AppState>, headers: HeaderMap, Que
 // 排程求解：贪心串行排产（按工单顺序、每日 8 小时、工序时间 = 计划数量）
 // ---------------------------------------------------------------------------
 
-pub async fn solve_schedule(conn: &mut PgConnection, locale: Locale, plan: &Value) -> Result<(), ApiError> {
+pub async fn solve_schedule(conn: &mut PgConnection, locale: Locale, plan: &Value, tenant: &str) -> Result<(), ApiError> {
     let plan_id = plan.get("plan_id").and_then(util::value_as_i64).unwrap_or(0);
     if plan_id <= 0 {
         return Ok(());
@@ -267,13 +267,13 @@ pub async fn solve_schedule(conn: &mut PgConnection, locale: Locale, plan: &Valu
     let base_date = chrono::NaiveDate::parse_from_str(&start_text, "%Y-%m-%d")
         .unwrap_or_else(|_| chrono::Utc::now().date_naive());
     let workshop = plan.get("workshop_name").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("默认车间").to_string();
-    util::exec(conn, "DELETE FROM prd_schedule_task WHERE plan_id = CAST($1 AS bigint)", &[util::opt(plan_id)]).await?;
+    util::exec(conn, "DELETE FROM prd_schedule_task WHERE plan_id = CAST($1 AS bigint) AND tenant_id = $2", &[util::opt(plan_id), util::opt(tenant)]).await?;
     let orders = util::rows(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT wo_id, wo_no, material_code, material_name, COALESCE(planned_qty, 1)::text AS planned_qty \
-         FROM prd_work_order WHERE del_flag = '0' AND wo_status IN ('CREATED', 'RELEASED', 'IN_PROGRESS') \
+         FROM prd_work_order WHERE del_flag = '0' AND tenant_id = $1 AND wo_status IN ('CREATED', 'RELEASED', 'IN_PROGRESS') \
          ORDER BY plan_start_date NULLS LAST, priority DESC NULLS LAST, wo_id LIMIT 20) t",
-        &[],
+        &[util::opt(tenant)],
     )
     .await?;
     let mut next_task = util::next_id(conn, "prd_schedule_task", "task_id").await?;
@@ -301,7 +301,7 @@ pub async fn solve_schedule(conn: &mut PgConnection, locale: Locale, plan: &Valu
             "INSERT INTO prd_schedule_task (task_id, plan_id, wo_id, wo_no, material_code, material_name, seq_num, process_name, resource_type, resource_name, \
                  setup_hours, process_hours, start_time, end_time, duration_days, delay_flag, tenant_id, create_dept, create_by, create_time, update_time, del_flag) \
              VALUES (CAST($1 AS bigint), CAST($2 AS bigint), CAST($3 AS bigint), $4, $5, $6, CAST($7 AS int), '排产', 'WORKSHOP', $8, 0, \
-                 CAST($9 AS numeric), CAST($10 AS timestamptz), CAST($11 AS timestamptz), CAST($12 AS int), 0, '000000', 103, 1, now(), now(), '0')",
+                 CAST($9 AS numeric), CAST($10 AS timestamptz), CAST($11 AS timestamptz), CAST($12 AS int), 0, $13, 103, 1, now(), now(), '0')",
             &[
                 util::opt(next_task),
                 util::opt(plan_id),
@@ -315,6 +315,7 @@ pub async fn solve_schedule(conn: &mut PgConnection, locale: Locale, plan: &Valu
                 util::opt(start_time.format("%Y-%m-%d %H:%M:%S").to_string()),
                 util::opt(end_time.format("%Y-%m-%d %H:%M:%S").to_string()),
                 util::opt(days),
+                util::opt(tenant),
             ],
         )
         .await?;

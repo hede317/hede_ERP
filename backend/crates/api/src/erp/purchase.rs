@@ -1,7 +1,7 @@
 //! 采购订单（pu_purchase_order / pu_purchase_order_line）：
 //! 分页查询、详情、草稿新增/修改/删除、确认、取消、关闭、收货入库（写库存台账与库存流水）。
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -11,6 +11,7 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::util::{self, ListQuery};
@@ -80,6 +81,7 @@ async fn save_lines(
     locale: Locale,
     order_id: i64,
     lines_value: &Value,
+    tenant: &str,
 ) -> Result<(i128, i64), ApiError> {
     let Some(lines) = lines_value.as_array() else {
         return Err(util::bad(locale, "pu.lines_required"));
@@ -129,7 +131,7 @@ async fn save_lines(
               unit_price, line_amount, sort_order, remark, tenant_id, create_by, create_time, update_time, del_flag) \
              VALUES (CAST($1 AS bigint), CAST($2 AS bigint), CAST($3 AS bigint), $4, $5, $6, $7, \
               CAST($8 AS numeric), 0, 0, 0, 'PENDING', CAST($9 AS numeric), CAST($10 AS numeric), \
-              CAST($11 AS int), $12, '000000', 1, now(), now(), '0')",
+              CAST($11 AS int), $12, $13, 1, now(), now(), '0')",
             &[
                 util::opt(next_line_id),
                 util::opt(order_id),
@@ -155,6 +157,7 @@ async fn save_lines(
                 util::opt(util::cents_str(amount_cents)),
                 util::opt(index + 1),
                 util::opt(remark),
+                util::opt(tenant),
             ],
         )
         .await?;
@@ -232,13 +235,14 @@ pub async fn get(
 pub async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
-    let result = create_order_in_conn(conn, locale, &body).await?;
+    let result = create_order_in_conn(conn, locale, &body, &auth.tenant_id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(result)))
 }
@@ -248,6 +252,7 @@ pub(super) async fn create_order_in_conn(
     conn: &mut PgConnection,
     locale: Locale,
     body: &Value,
+    tenant: &str,
 ) -> Result<Value, ApiError> {
     let vendor_id = body
         .get("vendorId")
@@ -269,7 +274,7 @@ pub(super) async fn create_order_in_conn(
     let prefix = format!("CGDD{}", order_date.replace('-', ""));
     let order_no = util::next_doc_no(conn, "pu_purchase_order", "order_no", &prefix).await?;
     let (_, total_cents) =
-        save_lines(conn, locale, order_id, body.get("lines").unwrap_or(&Value::Null)).await?;
+        save_lines(conn, locale, order_id, body.get("lines").unwrap_or(&Value::Null), tenant).await?;
     util::exec(
         conn,
         "INSERT INTO pu_purchase_order \
@@ -277,7 +282,7 @@ pub(super) async fn create_order_in_conn(
           total_amount, amount_excluding_tax, tax_amount, discount_amount, freight_amount, status, remark, \
           tenant_id, create_dept, create_by, create_time, update_time, del_flag) \
          VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, CAST($6 AS timestamptz), CAST($7 AS timestamptz), 'CNY', 1, \
-          CAST($8 AS numeric), CAST($8 AS numeric), 0, 0, 0, 'DRAFT', $9, '000000', 103, 1, now(), now(), '0')",
+          CAST($8 AS numeric), CAST($8 AS numeric), 0, 0, 0, 'DRAFT', $9, $10, 103, 1, now(), now(), '0')",
         &[
             util::opt(order_id),
             util::opt(&order_no),
@@ -294,6 +299,7 @@ pub(super) async fn create_order_in_conn(
             expected,
             util::opt(util::cents_str(total_cents)),
             util::opt(remark),
+            util::opt(tenant),
         ],
     )
     .await?;
@@ -304,6 +310,7 @@ pub(super) async fn create_order_in_conn(
 pub async fn update(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(order_id): Path<i64>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
@@ -338,7 +345,7 @@ pub async fn update(
     )
     .await?;
     let (_, total_cents) =
-        save_lines(conn, locale, order_id, body.get("lines").unwrap_or(&Value::Null)).await?;
+        save_lines(conn, locale, order_id, body.get("lines").unwrap_or(&Value::Null), &auth.tenant_id).await?;
     util::exec(
         conn,
         "UPDATE pu_purchase_order SET vendor_id = CAST($2 AS bigint), vendor_code = $3, vendor_name = $4, \
@@ -486,6 +493,7 @@ pub async fn close(
 pub async fn receive(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(order_id): Path<i64>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
@@ -650,7 +658,7 @@ pub async fn receive(
                       warehouse_id, warehouse_code, warehouse_name, stock_quantity, reserved_quantity, \
                       tenant_id, create_dept, create_by, create_time, update_time, del_flag) \
                      VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, \
-                      CAST($10 AS numeric), 0, '000000', 103, 1, now(), now(), '0')",
+                      CAST($10 AS numeric), 0, $11, 103, 1, now(), now(), '0')",
                     &[
                         util::opt(stock_id),
                         util::opt(material_id),
@@ -662,6 +670,7 @@ pub async fn receive(
                         warehouse_code.clone(),
                         warehouse_name.clone(),
                         util::opt(util::format_scaled(qty, 6)),
+                        util::opt(&auth.tenant_id),
                     ],
                 )
                 .await?;
@@ -678,7 +687,7 @@ pub async fn receive(
               tx_date, erp_date, tenant_id, create_by, create_time, del_flag) \
              VALUES (CAST($1 AS bigint), 'RECEIVE_IN', CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, \
               'PU_PURCHASE_ORDER', CAST($10 AS bigint), $11, CAST($12 AS bigint), CAST($13 AS bigint), 1, \
-              CAST($14 AS numeric), CAST($15 AS numeric), CAST($16 AS numeric), now(), now(), '000000', 1, now(), '0')",
+              CAST($14 AS numeric), CAST($15 AS numeric), CAST($16 AS numeric), now(), now(), $17, 1, now(), '0')",
             &[
                 util::opt(tx_id),
                 util::opt(material_id),
@@ -696,6 +705,7 @@ pub async fn receive(
                 util::opt(util::format_scaled(qty, 6)),
                 util::opt(util::format_scaled(before, 6)),
                 util::opt(util::format_scaled(after, 6)),
+                util::opt(&auth.tenant_id),
             ],
         )
         .await?;

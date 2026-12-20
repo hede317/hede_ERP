@@ -94,6 +94,7 @@ pub async fn credit_list(
 pub async fn credit_create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -116,8 +117,8 @@ pub async fn credit_create(
     let conn = &mut *tx;
     let exists = util::scalar(
         conn,
-        "SELECT 1::text FROM bd_client WHERE client_id = CAST($1 AS bigint)",
-        &[util::opt(client_id)],
+        "SELECT 1::text FROM bd_client WHERE client_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(client_id), util::opt(&auth.tenant_id)],
     )
     .await?;
     if exists.is_none() {
@@ -128,8 +129,8 @@ pub async fn credit_create(
     util::exec(
         conn,
         "INSERT INTO so_credit_usage (usage_id, tenant_id, client_id, so_id, amount, status, freeze_time, frozen_amount, used_amount, create_dept, create_by, create_time) \
-         VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS bigint), CAST($4 AS numeric), 'FROZEN', now(), CAST($4 AS numeric), 0, 103, 1, now())",
-        &[util::opt(usage_id), util::opt(client_id), util::opt(so_id), util::opt(&amount_str)],
+         VALUES (CAST($1 AS bigint), $5, CAST($2 AS bigint), CAST($3 AS bigint), CAST($4 AS numeric), 'FROZEN', now(), CAST($4 AS numeric), 0, 103, 1, now())",
+        &[util::opt(usage_id), util::opt(client_id), util::opt(so_id), util::opt(&amount_str), util::opt(&auth.tenant_id)],
     )
     .await?;
     let row = credit_row(conn, locale, usage_id).await?;

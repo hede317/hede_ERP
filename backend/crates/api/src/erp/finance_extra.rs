@@ -1,6 +1,6 @@
 //! 财务深化：期间关账/反关账（gl_period + fin_close_log）、应收应付账龄分析、现金流量表（简化：按凭证对方科目分类）。
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::util::{self, ListQuery};
@@ -42,6 +43,7 @@ pub async fn period_list(
 pub async fn period_action(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path((period_id, action)): Path<(i64, String)>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
@@ -105,8 +107,8 @@ pub async fn period_action(
     util::exec(
         conn,
         "INSERT INTO fin_close_log (log_id, tenant_id, period_id, close_type, step, status, message, operator_id, create_dept, create_by, create_time, del_flag) \
-         VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), $3, $3, 'SUCCESS', $4, 1, 103, 1, now(), '0')",
-        &[util::opt(log_id), util::opt(period_id), util::opt(close_type), util::opt(message)],
+         VALUES (CAST($1 AS bigint), $5, CAST($2 AS bigint), $3, $3, 'SUCCESS', $4, 1, 103, 1, now(), '0')",
+        &[util::opt(log_id), util::opt(period_id), util::opt(close_type), util::opt(message), util::opt(&auth.tenant_id)],
     )
     .await?;
     let row = util::one(
@@ -317,11 +319,11 @@ pub(crate) fn micro_to_2dp(micro: i128) -> String {
     util::cents_str((micro / 10_000) as i64)
 }
 
-pub(crate) async fn account_by_code(conn: &mut sqlx::PgConnection, code: &str) -> Result<Option<(i64, String, String)>, sqlx::Error> {
+pub(crate) async fn account_by_code(conn: &mut sqlx::PgConnection, code: &str, tenant: &str) -> Result<Option<(i64, String, String)>, sqlx::Error> {
     let Some(row) = util::one(
         conn,
-        "SELECT row_to_json(t)::text FROM (SELECT account_id, account_code, account_name FROM gl_account WHERE account_code = $1 LIMIT 1) t",
-        &[util::opt(code)],
+        "SELECT row_to_json(t)::text FROM (SELECT account_id, account_code, account_name FROM gl_account WHERE account_code = $1 AND tenant_id = $2 AND del_flag = '0' LIMIT 1) t",
+        &[util::opt(code), util::opt(tenant)],
     )
     .await?
     else {
@@ -334,7 +336,7 @@ pub(crate) async fn account_by_code(conn: &mut sqlx::PgConnection, code: &str) -
     )))
 }
 
-pub(crate) async fn recalc_account(conn: &mut sqlx::PgConnection, period_id: i64, account_id: i64) -> Result<(), sqlx::Error> {
+pub(crate) async fn recalc_account(conn: &mut sqlx::PgConnection, period_id: i64, account_id: i64, tenant: &str) -> Result<(), sqlx::Error> {
     let sums = util::one(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT COALESCE(SUM(l.debit), 0)::text AS d, COALESCE(SUM(l.credit), 0)::text AS c \
@@ -370,9 +372,9 @@ pub(crate) async fn recalc_account(conn: &mut sqlx::PgConnection, period_id: i64
                 conn,
                 "INSERT INTO gl_account_balance (balance_id, tenant_id, period_id, account_id, opening_debit, opening_credit, \
                      period_debit, period_credit, closing_debit, closing_credit, year_opening_debit, year_opening_credit, create_time, update_time) \
-                 VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS bigint), 0, 0, CAST($4 AS numeric), CAST($5 AS numeric), \
+                 VALUES (CAST($1 AS bigint), $6, CAST($2 AS bigint), CAST($3 AS bigint), 0, 0, CAST($4 AS numeric), CAST($5 AS numeric), \
                      GREATEST(CAST($4 AS numeric) - CAST($5 AS numeric), 0), GREATEST(CAST($5 AS numeric) - CAST($4 AS numeric), 0), 0, 0, now(), now())",
-                &[util::opt(balance_id), util::opt(period_id), util::opt(account_id), util::opt(&d), util::opt(&c)],
+                &[util::opt(balance_id), util::opt(period_id), util::opt(account_id), util::opt(&d), util::opt(&c), util::opt(tenant)],
             )
             .await?;
         }
@@ -389,6 +391,7 @@ pub async fn auto_invoice_voucher(
     _locale: Locale,
     table: &str,
     invoice: &Value,
+    tenant: &str,
 ) -> Result<(), ApiError> {
     let id = invoice.get("invoice_id").and_then(util::value_as_i64).unwrap_or(0);
     let no = invoice.get("invoice_no").and_then(Value::as_str).unwrap_or("").to_string();
@@ -429,7 +432,7 @@ pub async fn auto_invoice_voucher(
     };
     let mut lines = Vec::new();
     for (code, debit, credit) in &plan {
-        let Some(acc) = account_by_code(conn, code).await? else {
+        let Some(acc) = account_by_code(conn, code, tenant).await? else {
             return Ok(());
         };
         lines.push((acc, *debit, *credit));
@@ -454,7 +457,7 @@ pub async fn auto_invoice_voucher(
         conn,
         "INSERT INTO gl_voucher (voucher_id, tenant_id, voucher_no, voucher_word, voucher_date, period_id, voucher_source, source_id, source_no, \
              total_debit, total_credit, currency, status, posted_by, posted_time, remark, create_by, create_time, update_time) \
-         VALUES (CAST($1 AS bigint), '000000', $2, '记', CAST($3 AS date), CAST($4 AS bigint), $5, CAST($6 AS bigint), $7, \
+         VALUES (CAST($1 AS bigint), $10, $2, '记', CAST($3 AS date), CAST($4 AS bigint), $5, CAST($6 AS bigint), $7, \
              CAST($8 AS numeric), CAST($8 AS numeric), 'CNY', 'POSTED', 1, now(), $9, 1, now(), now())",
         &[
             util::opt(voucher_id),
@@ -466,6 +469,7 @@ pub async fn auto_invoice_voucher(
             util::opt(&no),
             util::opt(&total_text),
             util::opt(&remark),
+            util::opt(tenant),
         ],
     )
     .await?;
@@ -478,7 +482,7 @@ pub async fn auto_invoice_voucher(
             conn,
             "INSERT INTO gl_voucher_line (line_id, tenant_id, voucher_id, line_no, account_id, account_code, account_name, \
                  summary, debit, credit, currency, amount_currency, exchange_rate, open_item, cleared, sort_order, create_time, update_time) \
-             VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, $7, \
+             VALUES (CAST($1 AS bigint), $11, CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, $7, \
                  CAST($8 AS numeric), CAST($9 AS numeric), 'CNY', CAST($10 AS numeric), 1, '0', '0', CAST($3 AS int), now(), now())",
             &[
                 util::opt(line_id),
@@ -491,13 +495,14 @@ pub async fn auto_invoice_voucher(
                 util::opt(micro_to_2dp(*debit)),
                 util::opt(micro_to_2dp(*credit)),
                 util::opt(&amount_text),
+                util::opt(tenant),
             ],
         )
         .await?;
         line_id += 1;
     }
     for (acc, _, _) in &lines {
-        recalc_account(conn, period_id, acc.0).await?;
+        recalc_account(conn, period_id, acc.0, tenant).await?;
     }
     Ok(())
 }

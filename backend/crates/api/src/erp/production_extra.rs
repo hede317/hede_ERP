@@ -112,6 +112,7 @@ pub async fn prdreturn_get(
 pub async fn prdreturn_create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -143,7 +144,7 @@ pub async fn prdreturn_create(
     util::exec(
         conn,
         "INSERT INTO wm_material_return (return_id, return_no, warehouse_id, warehouse_code, warehouse_name, return_type, source_doc, status, return_date, remark, tenant_id, create_dept, create_by, create_time) \
-         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, $7, 'DRAFT', CAST($8 AS timestamptz), $9, '000000', 103, 1, now())",
+         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, $7, 'DRAFT', CAST($8 AS timestamptz), $9, $10, 103, 1, now())",
         &[
             util::opt(return_id),
             util::opt(return_no),
@@ -154,6 +155,7 @@ pub async fn prdreturn_create(
             source_doc,
             util::opt(return_date),
             util::opt(remark),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -180,7 +182,7 @@ pub async fn prdreturn_create(
         util::exec(
             conn,
             "INSERT INTO wm_material_return_line (line_id, return_id, material_id, material_code, material_name, material_spec, base_uom_id, base_uom_name, quantity, actual_qty, remark, tenant_id, create_dept, create_by, create_time) \
-             VALUES (CAST($1 AS bigint), CAST($2 AS bigint), CAST($3 AS bigint), $4, $5, $6, $7, $8, CAST($9 AS numeric), CAST($9 AS numeric), $10, '000000', 103, 1, now())",
+             VALUES (CAST($1 AS bigint), CAST($2 AS bigint), CAST($3 AS bigint), $4, $5, $6, $7, $8, CAST($9 AS numeric), CAST($9 AS numeric), $10, $11, 103, 1, now())",
             &[
                 util::opt(next_line_id),
                 util::opt(return_id),
@@ -192,6 +194,7 @@ pub async fn prdreturn_create(
                 material.get("unit").and_then(Value::as_str).map(str::to_string),
                 util::opt(util::format_scaled(qty, 6)),
                 util::opt(line_remark),
+                util::opt(&auth.tenant_id),
             ],
         )
         .await?;
@@ -223,6 +226,7 @@ pub async fn prdreturn_remove(
 pub async fn prdreturn_action(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path((return_id, action)): Path<(i64, String)>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
@@ -291,7 +295,7 @@ pub async fn prdreturn_action(
                             conn,
                             "INSERT INTO wm_material_stock (stock_id, material_id, material_code, material_name, material_spec, base_uom_name, \
                              warehouse_id, warehouse_code, warehouse_name, stock_quantity, reserved_quantity, tenant_id, create_dept, create_by, create_time, del_flag) \
-                             VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, CAST($10 AS numeric), 0, '000000', 103, 1, now(), '0')",
+                             VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, CAST($10 AS numeric), 0, $11, 103, 1, now(), '0')",
                             &[
                                 util::opt(sid),
                                 util::opt(material_id),
@@ -303,6 +307,7 @@ pub async fn prdreturn_action(
                                 warehouse_code.clone(),
                                 warehouse_name.clone(),
                                 util::opt(util::format_scaled(qty, 6)),
+                                util::opt(&auth.tenant_id),
                             ],
                         )
                         .await?;
@@ -317,7 +322,7 @@ pub async fn prdreturn_action(
                      warehouse_id, warehouse_code, warehouse_name, source_doc_type, source_doc_id, source_doc_code, source_doc_line_id, \
                      material_stock_id, tx_flag, tx_quantity, before_quantity, after_quantity, tx_date, erp_date, tenant_id, create_by, create_time, del_flag) \
                      VALUES (CAST($1 AS bigint), 'PRD_RETURN', CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, 'WM_MATERIAL_RETURN', \
-                     CAST($10 AS bigint), $11, CAST($12 AS bigint), CAST($13 AS bigint), 1, CAST($14 AS numeric), CAST($15 AS numeric), CAST($16 AS numeric), now(), now(), '000000', 1, now(), '0')",
+                     CAST($10 AS bigint), $11, CAST($12 AS bigint), CAST($13 AS bigint), 1, CAST($14 AS numeric), CAST($15 AS numeric), CAST($16 AS numeric), now(), now(), $17, 1, now(), '0')",
                     &[
                         util::opt(tx_id),
                         util::opt(material_id),
@@ -335,6 +340,7 @@ pub async fn prdreturn_action(
                         util::opt(util::format_scaled(qty, 6)),
                         util::opt(util::format_scaled(before, 6)),
                         util::opt(util::format_scaled(after, 6)),
+                        util::opt(&auth.tenant_id),
                     ],
                 )
                 .await?;
@@ -387,6 +393,7 @@ async fn current_bom(conn: &mut sqlx::PgConnection, material_id: i64) -> Result<
 pub async fn mrp_explode(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -549,12 +556,12 @@ pub async fn mrp_explode(
                                      FROM wm_material_stock s WHERE s.del_flag = '0' AND s.tenant_id = a.tenant_id \
                                        AND s.material_id = a.alt_material_id), 0)::text AS avail \
                     FROM bd_bom_alternative a \
-                    WHERE a.del_flag = '0' AND a.status = 1 AND a.tenant_id = '000000' \
+                    WHERE a.del_flag = '0' AND a.status = 1 AND a.tenant_id = $2 \
                       AND a.detail_id IN (SELECT d.detail_id FROM bd_bom_detail d WHERE d.child_material_id = CAST($1 AS bigint) AND d.del_flag = '0') \
                       AND (a.effective_date IS NULL OR a.effective_date <= CURRENT_DATE) \
                       AND (a.expiry_date IS NULL OR a.expiry_date >= CURRENT_DATE) \
                     ORDER BY a.priority, a.alternative_id LIMIT 1) t",
-                &[util::opt(*mid)],
+                &[util::opt(*mid), util::opt(&auth.tenant_id)],
             )
             .await?;
             if let Some(alt_row) = alt {
@@ -602,7 +609,7 @@ pub async fn mrp_explode(
         conn,
         "INSERT INTO prd_material_requirement (requirement_id, tenant_id, requirement_no, plan_id, plan_no, bom_id, requirement_date, \
              total_material_types, total_required_quantity, source_type, status, planner_name, remark, create_by, create_time, update_time, del_flag) \
-         VALUES (CAST($1 AS bigint), '000000', $2, CAST($3 AS bigint), $4, CAST($5 AS bigint), CAST($6 AS timestamptz), \
+         VALUES (CAST($1 AS bigint), $11, $2, CAST($3 AS bigint), $4, CAST($5 AS bigint), CAST($6 AS timestamptz), \
              CAST($7 AS bigint), CAST($8 AS numeric), 'BOM_EXPLODE', 'DRAFT', $9, $10, 1, now(), now(), '0')",
         &[
             util::opt(requirement_id),
@@ -615,6 +622,7 @@ pub async fn mrp_explode(
             util::opt(util::format_scaled(total_required_micro4, 4)),
             planner_name,
             remark,
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -626,7 +634,7 @@ pub async fn mrp_explode(
             "INSERT INTO prd_material_requirement_detail (detail_id, tenant_id, requirement_id, material_id, material_code, material_name, \
                  material_spec, unit, source_type, bom_quantity, loss_rate, required_quantity, issued_quantity, stock_quantity, shortage_quantity, \
                  lead_time, alt_material_id, alt_material_code, alt_material_name, alt_available_quantity, remark, create_by, create_time, del_flag) \
-             VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS bigint), $4, $5, $6, $7, 'BOM_EXPLODE', \
+             VALUES (CAST($1 AS bigint), $16, CAST($2 AS bigint), CAST($3 AS bigint), $4, $5, $6, $7, 'BOM_EXPLODE', \
                  CAST($8 AS numeric), 0, CAST($8 AS numeric), 0, CAST($9 AS numeric), CAST($10 AS numeric), 0, \
                  CAST($11 AS bigint), $12, $13, CAST($14 AS numeric), $15, 1, now(), '0')",
             &[
@@ -645,6 +653,7 @@ pub async fn mrp_explode(
                 line.alt_name.clone(),
                 util::opt(util::format_scaled(line.alt_qty, 4)),
                 line.remark.clone(),
+                util::opt(&auth.tenant_id),
             ],
         )
         .await?;

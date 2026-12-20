@@ -161,6 +161,7 @@ pub async fn depreciation_list(
 pub async fn depreciation_run(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -258,7 +259,7 @@ pub async fn depreciation_run(
             conn,
             "INSERT INTO fa_depreciation (depreciation_id, tenant_id, asset_id, period_id, depreciation_amount, cumulative_depreciation, \
                  status, version, create_dept, create_by, create_time, update_time, del_flag) \
-             VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS bigint), CAST($4 AS numeric), CAST($5 AS numeric), \
+             VALUES (CAST($1 AS bigint), $6, CAST($2 AS bigint), CAST($3 AS bigint), CAST($4 AS numeric), CAST($5 AS numeric), \
                  'PLANNED', 0, 103, 1, now(), now(), '0')",
             &[
                 util::opt(next_row_id),
@@ -266,6 +267,7 @@ pub async fn depreciation_run(
                 util::opt(period_id),
                 util::opt(util::cents_str(amount as i64)),
                 util::opt(util::cents_str(new_cumulative as i64)),
+                util::opt(&auth.tenant_id),
             ],
         )
         .await?;
@@ -287,6 +289,7 @@ pub async fn depreciation_run(
 pub async fn depreciation_post(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -334,10 +337,10 @@ pub async fn depreciation_post(
     if total_cents <= 0 {
         return Err(util::bad(locale, "fin.amount_invalid"));
     }
-    let Some(debit_acc) = account_by_code(conn, "6602").await? else {
+    let Some(debit_acc) = account_by_code(conn, "6602", &auth.tenant_id).await? else {
         return Err(util::bad(locale, "fin.account_not_found"));
     };
-    let Some(credit_acc) = account_by_code(conn, "1602").await? else {
+    let Some(credit_acc) = account_by_code(conn, "1602", &auth.tenant_id).await? else {
         return Err(util::bad(locale, "fin.account_not_found"));
     };
     let date: String = period
@@ -368,7 +371,7 @@ pub async fn depreciation_post(
         conn,
         "INSERT INTO gl_voucher (voucher_id, tenant_id, voucher_no, voucher_word, voucher_date, period_id, voucher_source, source_id, source_no, \
              total_debit, total_credit, currency, status, posted_by, posted_time, remark, create_by, create_time, update_time) \
-         VALUES (CAST($1 AS bigint), '000000', $2, '记', CAST($3 AS date), CAST($4 AS bigint), 'FA_DEPRECIATION', CAST($4 AS bigint), $5, \
+         VALUES (CAST($1 AS bigint), $8, $2, '记', CAST($3 AS date), CAST($4 AS bigint), 'FA_DEPRECIATION', CAST($4 AS bigint), $5, \
              CAST($6 AS numeric), CAST($6 AS numeric), 'CNY', 'POSTED', 1, now(), $7, 1, now(), now())",
         &[
             util::opt(voucher_id),
@@ -378,6 +381,7 @@ pub async fn depreciation_post(
             util::opt(format!("{fiscal_year}-{period_no:02}")),
             util::opt(&total_text),
             util::opt(&remark),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -393,7 +397,7 @@ pub async fn depreciation_post(
             conn,
             "INSERT INTO gl_voucher_line (line_id, tenant_id, voucher_id, line_no, account_id, account_code, account_name, \
                  summary, debit, credit, currency, amount_currency, exchange_rate, open_item, cleared, sort_order, create_time, update_time) \
-             VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, $7, \
+             VALUES (CAST($1 AS bigint), $11, CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, $7, \
                  CAST($8 AS numeric), CAST($9 AS numeric), 'CNY', CAST($10 AS numeric), 1, '0', '0', CAST($3 AS int), now(), now())",
             &[
                 util::opt(line_id),
@@ -406,6 +410,7 @@ pub async fn depreciation_post(
                 util::opt(debit),
                 util::opt(credit),
                 util::opt(&amount_text),
+                util::opt(&auth.tenant_id),
             ],
         )
         .await?;
@@ -444,8 +449,8 @@ pub async fn depreciation_post(
         )
         .await?;
     }
-    recalc_account(conn, period_id, debit_acc.0).await?;
-    recalc_account(conn, period_id, credit_acc.0).await?;
+    recalc_account(conn, period_id, debit_acc.0, &auth.tenant_id).await?;
+    recalc_account(conn, period_id, credit_acc.0, &auth.tenant_id).await?;
     let items = depreciation_rows(conn, None, None, Some(period_id.to_string()), 200, 0).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(json!({
@@ -563,6 +568,7 @@ pub async fn settlement_list(
 pub async fn settlement_create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -658,7 +664,7 @@ pub async fn settlement_create(
         conn,
         "INSERT INTO fin_settlement (settlement_id, tenant_id, settlement_no, direction, invoice_id, invoice_no, invoice_type, \
              receipt_id, settle_amount, settle_date, operator, remark, settlement_type, create_by, create_time, update_time, del_flag) \
-         VALUES (CAST($1 AS bigint), '000000', $2, $3, CAST($4 AS bigint), $5, $6, CAST($7 AS bigint), CAST($8 AS numeric), \
+         VALUES (CAST($1 AS bigint), $12, $2, $3, CAST($4 AS bigint), $5, $6, CAST($7 AS bigint), CAST($8 AS numeric), \
              CAST($9 AS date), $10, $11, 'RECEIPT', 1, now(), now(), '0')",
         &[
             util::opt(settlement_id),
@@ -672,6 +678,7 @@ pub async fn settlement_create(
             util::opt(&settle_date),
             util::opt(&operator),
             text_of(&body, "remark"),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -808,10 +815,10 @@ pub async fn cost_carryover(
             "message": "no unposted outbound transactions",
         }))));
     }
-    let Some(debit_acc) = account_by_code(conn, "6401").await? else {
+    let Some(debit_acc) = account_by_code(conn, "6401", &auth.tenant_id).await? else {
         return Err(util::not_found(locale, "fin.account_not_found"));
     };
-    let Some(credit_acc) = account_by_code(conn, "1405").await? else {
+    let Some(credit_acc) = account_by_code(conn, "1405", &auth.tenant_id).await? else {
         return Err(util::not_found(locale, "fin.account_not_found"));
     };
     let amount_str = util::cents_str(total_cents as i64);
@@ -889,8 +896,8 @@ pub async fn cost_carryover(
         ],
     )
     .await?;
-    recalc_account(conn, period_id, debit_acc.0).await?;
-    recalc_account(conn, period_id, credit_acc.0).await?;
+    recalc_account(conn, period_id, debit_acc.0, &auth.tenant_id).await?;
+    recalc_account(conn, period_id, credit_acc.0, &auth.tenant_id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(json!({
         "created": true,

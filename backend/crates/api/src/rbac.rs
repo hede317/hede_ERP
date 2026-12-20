@@ -4,8 +4,10 @@
 //! - 写操作（POST/PUT/DELETE/PATCH）自动记录 `sys_oper_log` 操作日志；
 //! - 把 `AuthContext` 注入请求扩展，供处理器读取当前用户。
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::HashSet;
+#[cfg(test)]
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use axum::body::{to_bytes, Body};
@@ -749,7 +751,8 @@ pub async fn resolve_data_scope(pool: &PgPool, auth: &AuthContext, resource: &st
     }
 }
 
-/// 请求防重放 nonce 记录：同一 key 在有效期内只允许一次。
+/// 请求防重放 nonce 记录：同一 key 在有效期内只允许一次（纯逻辑单测保留；运行时走 CacheStore::set_nx）。
+#[cfg(test)]
 fn remember_nonce(map: &mut HashMap<String, i64>, key: &str, now: i64) -> bool {
     map.retain(|_, expires| *expires > now);
     if map.contains_key(key) {
@@ -759,7 +762,8 @@ fn remember_nonce(map: &mut HashMap<String, i64>, key: &str, now: i64) -> bool {
     true
 }
 
-/// 滑动窗口限流（每分钟每用户 limit 次；limit <= 0 表示仅记录不限流）。
+/// 滑动窗口限流纯逻辑（单测保留；运行时走 CacheStore::incr 固定分钟窗口）。
+#[cfg(test)]
 fn rate_limit_allow(map: &mut HashMap<i64, Vec<i64>>, user_id: i64, now: i64, limit: i64) -> bool {
     if map.len() > 50_000 {
         map.clear();
@@ -773,8 +777,68 @@ fn rate_limit_allow(map: &mut HashMap<i64, Vec<i64>>, user_id: i64, now: i64, li
     true
 }
 
-static REQUEST_NONCES: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
-static RATE_BUCKETS: OnceLock<Mutex<HashMap<i64, Vec<i64>>>> = OnceLock::new();
+/// Day 15：导出等旁路接口复用字段级权限——按用户角色加载其全部 HIDDEN / MASK 字段（不区分表作用域路径）。
+/// 返回 (hidden, masked)，键同时包含下划线与驼峰两种写法。
+pub(crate) async fn load_role_field_perms(
+    pool: &PgPool,
+    tenant: &str,
+    role_keys: &[String],
+) -> (HashSet<String>, HashSet<String>) {
+    let mut hidden: HashSet<String> = HashSet::new();
+    let mut masked: HashSet<String> = HashSet::new();
+    if role_keys.is_empty() {
+        return (hidden, masked);
+    }
+    let roles: HashSet<&str> = role_keys.iter().map(String::as_str).collect();
+    let rows = sqlx::query("SELECT role_key, field_name, perm_type FROM sys_field_perm WHERE tenant_id = $1")
+        .bind(tenant)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    for row in rows {
+        let role: String = row.try_get("role_key").unwrap_or_default();
+        if !roles.contains(role.as_str()) {
+            continue;
+        }
+        let field: String = row.try_get("field_name").unwrap_or_default();
+        let perm_type: String = row.try_get::<String, _>("perm_type").unwrap_or_default().to_uppercase();
+        for variant in [field.clone(), perm_camel(&field)] {
+            match perm_type.as_str() {
+                "HIDDEN" => {
+                    hidden.insert(variant);
+                }
+                "MASK" => {
+                    masked.insert(variant);
+                }
+                _ => {}
+            }
+        }
+    }
+    (hidden, masked)
+}
+
+/// Day 15：把 HIDDEN / MASK 规则应用到查询结果行（供报表/导出等不经过中间件 JSON 脱敏的路径复用）。
+pub(crate) fn apply_field_perms_to_rows(
+    rows: &mut [Value],
+    hidden: &HashSet<String>,
+    masked: &HashSet<String>,
+) {
+    if hidden.is_empty() && masked.is_empty() {
+        return;
+    }
+    for row in rows.iter_mut() {
+        strip_json_keys(row, hidden);
+        mask_json_keys(row, masked);
+    }
+}
+
+/// Day 15：从列清单中剔除 HIDDEN 列（报表 CSV/XLSX 表头同步隐藏）。
+pub(crate) fn strip_hidden_columns(columns: &mut Vec<String>, hidden: &HashSet<String>) {
+    if hidden.is_empty() {
+        return;
+    }
+    columns.retain(|column| !hidden.contains(column));
+}
 
 fn strip_json_keys(value: &mut Value, keys: &HashSet<String>) {
     if keys.is_empty() {
@@ -883,27 +947,21 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
         if (now - timestamp).abs() > 300 {
             return error_response(StatusCode::BAD_REQUEST, t(locale, "security.replay"));
         }
-        let nonce_key = format!("{}:{}", ctx.user_id, nonce);
-        let mut nonces = REQUEST_NONCES
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
-        if !remember_nonce(&mut nonces, &nonce_key, now) {
+        // Day 15：nonce 经 CacheStore::set_nx 落 Redis（未配置 Redis 时回退内存），多实例同样生效。
+        let nonce_key = format!("{}{}:{}", crate::cache::NONCE_PREFIX, ctx.user_id, nonce);
+        if !state.cache.set_nx(&nonce_key, "1", 600) {
             return error_response(StatusCode::BAD_REQUEST, t(locale, "security.replay"));
         }
     }
-    // Day 14：可选接口限流（HEDE_ERP_RATE_LIMIT_PER_MIN > 0 时按用户每分钟滑动窗口限流）
+    // Day 14/15：可选接口限流（HEDE_ERP_RATE_LIMIT_PER_MIN > 0 时按用户每分钟固定窗口计数，Redis INCR 原子实现）
     let rate_limit = std::env::var("HEDE_ERP_RATE_LIMIT_PER_MIN")
         .ok()
         .and_then(|value| value.trim().parse::<i64>().ok())
         .unwrap_or(0);
     if rate_limit > 0 {
-        let now = chrono::Utc::now().timestamp();
-        let mut buckets = RATE_BUCKETS
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
-        if !rate_limit_allow(&mut buckets, ctx.user_id, now, rate_limit) {
+        let window = chrono::Utc::now().timestamp() / 60;
+        let rate_key = format!("{}{}:{}", crate::cache::RATE_LIMIT_PREFIX, ctx.user_id, window);
+        if state.cache.incr(&rate_key, 60) > rate_limit {
             return error_response(StatusCode::TOO_MANY_REQUESTS, t(locale, "security.rate_limited"));
         }
     }

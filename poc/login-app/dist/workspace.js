@@ -517,6 +517,9 @@
     Array.prototype.forEach.call(document.querySelectorAll("[data-i18n-aria-label]"), function (el) {
       el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria-label")));
     });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-i18n-placeholder]"), function (el) {
+      el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
+    });
     nav.setAttribute("aria-label", t("mainNav"));
     logoutBtn.textContent = t("logout");
     boot.textContent = t("loadingWorkspace");
@@ -648,6 +651,7 @@
     var body = await api("GET", "/erp/so/orderheader/list?pageNum=1&pageSize=50");
     var rows = Array.isArray(body.rows) ? body.rows : [];
     var total = Number(body.total) || 0;
+    var canReserve = root.can ? root.can("wm:reservation:edit") : true;
     var html = rows
       .map(function (row) {
         var cls = ORDER_TAG_CLASS[row.orderStatus] || "tag--muted";
@@ -659,6 +663,9 @@
           "<td>" + escapeHtml(row.currency || "—") + "</td>" +
           '<td class="num">' + escapeHtml(root.formatMoney(row.totalAmount)) + "</td>" +
           '<td class="num">' + escapeHtml(root.formatDate(row.orderDate)) + "</td>" +
+          (canReserve
+            ? '<td class="actions-cell"><button type="button" class="btn-link" data-reserve="' + escapeHtml(row.soId) + '">' + escapeHtml(t("autoReserveBtn")) + "</button></td>"
+            : "") +
           "</tr>"
         );
       })
@@ -670,10 +677,34 @@
       '<span class="panel-note">' + escapeHtml(t("totalRecords", { n: total })) + "</span></div>" +
       '<div class="table-wrap"><table><thead><tr>' +
       "<th>" + escapeHtml(t("colOrderNo")) + "</th><th>" + escapeHtml(t("colCustomer")) + "</th><th>" + escapeHtml(t("colOrderStatus")) +
-      "</th><th>" + escapeHtml(t("colCurrency")) + '</th><th class="num">' + escapeHtml(t("colTotalAmount")) + '</th><th class="num">' + escapeHtml(t("colOrderDate")) + "</th>" +
+      "</th><th>" + escapeHtml(t("colCurrency")) + '</th><th class="num">' + escapeHtml(t("colTotalAmount")) + '</th><th class="num">' + escapeHtml(t("colOrderDate")) +
+      "</th>" + (canReserve ? "<th>" + escapeHtml(t("actions")) + "</th>" : "") +
       "</tr></thead><tbody>" +
-      (html || '<tr><td colspan="6" class="empty">' + escapeHtml(t("noData")) + "</td></tr>") +
+      (html || '<tr><td colspan="' + (canReserve ? 7 : 6) + '" class="empty">' + escapeHtml(t("noData")) + "</td></tr>") +
       "</tbody></table></div></section>";
+    if (canReserve) {
+      Array.prototype.forEach.call(container.querySelectorAll("[data-reserve]"), function (button) {
+        button.addEventListener("click", async function () {
+          var soId = button.getAttribute("data-reserve");
+          if (!(await root.confirm(t("autoReserveConfirm"), t("autoReserveBtn")))) return;
+          button.disabled = true;
+          try {
+            var result = await api("POST", "/api/v1/erp/wm/reservations/auto-reserve", { so_id: soId });
+            var data = (result && result.data) || {};
+            var shortfalls = Array.isArray(data.shortfalls) ? data.shortfalls.length : 0;
+            if (shortfalls > 0) {
+              root.toast(t("autoReservePartial", { n: data.createdCount || 0, qty: data.totalReserved || "0", shortage: shortfalls }), "success");
+            } else {
+              root.toast(t("autoReserveDone", { n: data.createdCount || 0, qty: data.totalReserved || "0" }), "success");
+            }
+          } catch (error) {
+            root.toast(t("opFailed", { msg: error.message }), "error");
+          } finally {
+            button.disabled = false;
+          }
+        });
+      });
+    }
   }
 
   async function renderSystem(container) {
@@ -755,6 +786,124 @@
     }
     backToLogin();
   });
+
+  // ==================== Day 15：全局搜索（顶栏，后端按模块权限 + 角色菜单过滤） ====================
+  var searchInput = document.getElementById("global-search-input");
+  var searchResults = document.getElementById("global-search-results");
+  var searchTimer = null;
+  var searchSeq = 0;
+
+  function findMenuPath(parts) {
+    var keys = Object.keys(state.flat || {});
+    for (var i = 0; i < keys.length; i++) {
+      var path = keys[i];
+      for (var j = 0; j < parts.length; j++) {
+        if (path.indexOf(parts[j]) >= 0) return path;
+      }
+    }
+    return "";
+  }
+
+  function searchRowHtml(group, row) {
+    var code = "";
+    var title = "";
+    var sub = "";
+    var path = "";
+    if (group === "materials") {
+      code = row.material_code || "";
+      title = row.material_name || code;
+      sub = row.material_spec || "";
+      path = state.flat["/bd/material"] ? "/bd/material" : findMenuPath(["material"]);
+    } else if (group === "clients") {
+      code = row.client_code || "";
+      title = row.client_name || code;
+      path = findMenuPath(["/bd/client", "client"]);
+    } else if (group === "salesOrders") {
+      code = row.so_no || "";
+      title = row.client_name || "";
+      sub = row.order_status ? enumLabel("order", row.order_status) : "";
+      path = findMenuPath(["orderheader", "order/index"]);
+    } else if (group === "workOrders") {
+      code = row.wo_no || "";
+      title = row.material_name || "";
+      sub = row.wo_status ? enumLabel("status", row.wo_status) : "";
+      path = findMenuPath(["work-order", "work_order"]);
+    } else if (group === "menus") {
+      title = row.menu_name || row.path || "";
+      sub = row.path || "";
+      path = row.path && state.flat[row.path] && row.menu_type === "C" ? row.path : "";
+    }
+    var left =
+      "<span>" + (code ? '<span class="search-item-code">' + escapeHtml(code) + "</span>" : "") + escapeHtml(title) + "</span>" +
+      (sub ? '<span class="search-item-sub">' + escapeHtml(sub) + "</span>" : "");
+    if (path) {
+      return '<button type="button" class="search-item" data-path="' + escapeHtml(path) + '">' + left + "</button>";
+    }
+    return '<div class="search-item">' + left + "</div>";
+  }
+
+  async function runGlobalSearch(keyword) {
+    var seq = ++searchSeq;
+    if (!keyword) {
+      searchResults.hidden = true;
+      searchResults.innerHTML = "";
+      return;
+    }
+    try {
+      var body = await api("GET", "/api/v1/search?keyword=" + encodeURIComponent(keyword) + "&limit=5");
+      if (seq !== searchSeq) return;
+      var groups = (body && body.data && body.data.groups) || {};
+      var html = "";
+      [
+        ["materials", "globalSearchGroupMaterials"],
+        ["clients", "globalSearchGroupClients"],
+        ["salesOrders", "globalSearchGroupSalesOrders"],
+        ["workOrders", "globalSearchGroupWorkOrders"],
+        ["menus", "globalSearchGroupMenus"],
+      ].forEach(function (pair) {
+        var items = Array.isArray(groups[pair[0]]) ? groups[pair[0]] : [];
+        if (!items.length) return;
+        html +=
+          '<div class="search-group" data-group="' + pair[0] + '"><div class="search-group-title">' + escapeHtml(t(pair[1])) + "</div>" +
+          items.map(function (row) { return searchRowHtml(pair[0], row); }).join("") +
+          "</div>";
+      });
+      if (!html) html = '<div class="search-empty">' + escapeHtml(t("globalSearchEmpty")) + "</div>";
+      searchResults.innerHTML = html;
+      searchResults.hidden = false;
+      Array.prototype.forEach.call(searchResults.querySelectorAll("button[data-path]"), function (button) {
+        button.addEventListener("click", function () {
+          searchResults.hidden = true;
+          searchInput.value = "";
+          navigate(button.getAttribute("data-path"));
+        });
+      });
+    } catch (error) {
+      if (seq !== searchSeq) return;
+      searchResults.innerHTML = '<div class="search-empty">' + escapeHtml(t("opFailed", { msg: error.message })) + "</div>";
+      searchResults.hidden = false;
+    }
+  }
+
+  if (searchInput && searchResults) {
+    searchInput.addEventListener("input", function () {
+      window.clearTimeout(searchTimer);
+      var keyword = searchInput.value.trim();
+      searchTimer = window.setTimeout(function () { runGlobalSearch(keyword); }, 200);
+    });
+    searchInput.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        window.clearTimeout(searchTimer);
+        runGlobalSearch(searchInput.value.trim());
+      } else if (event.key === "Escape") {
+        searchResults.hidden = true;
+      }
+    });
+    document.addEventListener("click", function (event) {
+      var host = document.getElementById("global-search");
+      if (host && !host.contains(event.target)) searchResults.hidden = true;
+    });
+  }
 
   if (langSelect) {
     var populateLocales = function () {

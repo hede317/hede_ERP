@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use chrono::Utc;
@@ -18,6 +18,7 @@ use sqlx::{PgConnection, Row};
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 // ---------------------------------------------------------------------------
@@ -208,6 +209,7 @@ pub async fn list_accounts(
 pub async fn create_account(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<LangQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -275,8 +277,8 @@ pub async fn create_account(
     exec(
         conn,
         "INSERT INTO gl_account (account_id, tenant_id, account_code, account_name, account_type, balance_dir, parent_id, level_num, is_leaf, status, currency) \
-         VALUES (CAST($1 AS bigint), '000000', $2, $3, $4, $5, CAST($6 AS bigint), CAST($7 AS int), '1', '0', $8)",
-        &[opt(account_id), opt(&code), opt(&name), opt(&account_type), opt(&balance_dir), opt(parent_id), opt(level_num), opt(&currency)],
+         VALUES (CAST($1 AS bigint), $9, $2, $3, $4, $5, CAST($6 AS bigint), CAST($7 AS int), '1', '0', $8)",
+        &[opt(account_id), opt(&code), opt(&name), opt(&account_type), opt(&balance_dir), opt(parent_id), opt(level_num), opt(&currency), opt(&auth.tenant_id)],
     )
     .await?;
     for item in Locale::ALL {
@@ -726,6 +728,7 @@ async fn insert_voucher(
     source_no: Option<&str>,
     remark: &str,
     validated: &ValidatedVoucher,
+    tenant: &str,
 ) -> Result<(i64, String), ApiError> {
     let period = period_by_date(conn, voucher_date)
         .await?
@@ -750,7 +753,7 @@ async fn insert_voucher(
         conn,
         "INSERT INTO gl_voucher (voucher_id, tenant_id, voucher_no, voucher_word, voucher_date, period_id, \
              voucher_source, source_id, source_no, total_debit, total_credit, currency, status, remark, create_by, create_time, update_time) \
-         VALUES (CAST($1 AS bigint), '000000', $2, $3, CAST($4 AS date), CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, \
+         VALUES (CAST($1 AS bigint), $12, $2, $3, CAST($4 AS date), CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, \
              CAST($9 AS numeric), CAST($10 AS numeric), 'CNY', 'DRAFT', $11, 1, now(), now())",
         &[
             opt(voucher_id),
@@ -764,6 +767,7 @@ async fn insert_voucher(
             opt(format_cents(validated.total_debit)),
             opt(format_cents(validated.total_credit)),
             opt(remark),
+            opt(tenant),
         ],
     )
     .await?;
@@ -776,7 +780,7 @@ async fn insert_voucher(
             conn,
             "INSERT INTO gl_voucher_line (line_id, tenant_id, voucher_id, line_no, account_id, account_code, account_name, \
                  summary, debit, credit, currency, amount_currency, exchange_rate, open_item, cleared, sort_order, create_time, update_time) \
-             VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, \
+             VALUES (CAST($1 AS bigint), $11, CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, \
                  $7, CAST($8 AS numeric), CAST($9 AS numeric), 'CNY', CAST($10 AS numeric), 1, '0', '0', CAST($3 AS int), now(), now())",
             &[
                 opt(line_id),
@@ -789,6 +793,7 @@ async fn insert_voucher(
                 opt(format_cents(line.debit)),
                 opt(format_cents(line.credit)),
                 opt(format_cents(amount_currency)),
+                opt(tenant),
             ],
         )
         .await?;
@@ -802,6 +807,7 @@ async fn recalc_balance(
     conn: &mut PgConnection,
     period_id: i64,
     account_id: i64,
+    tenant: &str,
 ) -> Result<(), sqlx::Error> {
     let sums = one(
         conn,
@@ -844,10 +850,10 @@ async fn recalc_balance(
                 conn,
                 "INSERT INTO gl_account_balance (balance_id, tenant_id, period_id, account_id, opening_debit, opening_credit, \
                      period_debit, period_credit, closing_debit, closing_credit, year_opening_debit, year_opening_credit, create_time, update_time) \
-                 VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS bigint), 0, 0, \
+                 VALUES (CAST($1 AS bigint), $6, CAST($2 AS bigint), CAST($3 AS bigint), 0, 0, \
                      CAST($4 AS numeric), CAST($5 AS numeric), \
                      GREATEST(CAST($4 AS numeric) - CAST($5 AS numeric), 0), GREATEST(CAST($5 AS numeric) - CAST($4 AS numeric), 0), 0, 0, now(), now())",
-                &[opt(balance_id), opt(period_id), opt(account_id), opt(&debit_text), opt(&credit_text)],
+                &[opt(balance_id), opt(period_id), opt(account_id), opt(&debit_text), opt(&credit_text), opt(tenant)],
             )
             .await?;
         }
@@ -859,6 +865,7 @@ async fn post_voucher_in_tx(
     conn: &mut PgConnection,
     voucher_id: i64,
     locale: Locale,
+    tenant: &str,
 ) -> Result<(), ApiError> {
     let voucher = voucher_row(conn, voucher_id)
         .await?
@@ -915,7 +922,7 @@ async fn post_voucher_in_tx(
     .await?;
     for item in accounts {
         if let Some(account_id) = item.get("account_id").and_then(Value::as_i64) {
-            recalc_balance(conn, period_id, account_id).await?;
+            recalc_balance(conn, period_id, account_id, tenant).await?;
         }
     }
     Ok(())
@@ -924,6 +931,7 @@ async fn post_voucher_in_tx(
 pub async fn create_voucher(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<LangQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -954,6 +962,7 @@ pub async fn create_voucher(
         None,
         &remark,
         &validated,
+        &auth.tenant_id,
     )
     .await?;
     tx.commit().await?;
@@ -968,6 +977,7 @@ pub async fn create_voucher(
 pub async fn update_voucher(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(voucher_id): Path<i64>,
     Query(query): Query<LangQuery>,
     Json(body): Json<Value>,
@@ -1041,7 +1051,7 @@ pub async fn update_voucher(
             conn,
             "INSERT INTO gl_voucher_line (line_id, tenant_id, voucher_id, line_no, account_id, account_code, account_name, \
                  summary, debit, credit, currency, amount_currency, exchange_rate, open_item, cleared, sort_order, create_time, update_time) \
-             VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, \
+             VALUES (CAST($1 AS bigint), $11, CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, \
                  $7, CAST($8 AS numeric), CAST($9 AS numeric), 'CNY', CAST($10 AS numeric), 1, '0', '0', CAST($3 AS int), now(), now())",
             &[
                 opt(line_id),
@@ -1054,6 +1064,7 @@ pub async fn update_voucher(
                 opt(format_cents(line.debit)),
                 opt(format_cents(line.credit)),
                 opt(format_cents(amount_currency)),
+                opt(&auth.tenant_id),
             ],
         )
         .await?;
@@ -1071,12 +1082,13 @@ pub async fn update_voucher(
 pub async fn post_voucher(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(voucher_id): Path<i64>,
     Query(query): Query<LangQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
-    post_voucher_in_tx(&mut tx, voucher_id, locale).await?;
+    post_voucher_in_tx(&mut tx, voucher_id, locale, &auth.tenant_id).await?;
     tx.commit().await?;
     let mut conn = state.pool.acquire().await?;
     let mut voucher = voucher_row(&mut conn, voucher_id)
@@ -1090,6 +1102,7 @@ pub async fn post_voucher(
 pub async fn unpost_voucher(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(voucher_id): Path<i64>,
     Query(query): Query<LangQuery>,
 ) -> ApiResult<Value> {
@@ -1119,7 +1132,7 @@ pub async fn unpost_voucher(
     .await?;
     for item in accounts {
         if let Some(account_id) = item.get("account_id").and_then(Value::as_i64) {
-            recalc_balance(conn, period_id, account_id).await?;
+            recalc_balance(conn, period_id, account_id, &auth.tenant_id).await?;
         }
     }
     tx.commit().await?;
@@ -1489,12 +1502,12 @@ pub async fn list_receipts(
     })))
 }
 
-async fn account_by_code(conn: &mut PgConnection, code: &str) -> Result<Option<(i64, String)>, sqlx::Error> {
+async fn account_by_code(conn: &mut PgConnection, code: &str, tenant: &str) -> Result<Option<(i64, String)>, sqlx::Error> {
     let found = one(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT account_id, account_name FROM gl_account \
-         WHERE account_code = $1 AND del_flag = '0' AND status = '0' LIMIT 1) t",
-        &[opt(code)],
+         WHERE account_code = $1 AND tenant_id = $2 AND del_flag = '0' AND status = '0' LIMIT 1) t",
+        &[opt(code), opt(tenant)],
     )
     .await?;
     Ok(found.and_then(|item| {
@@ -1508,6 +1521,7 @@ async fn account_by_code(conn: &mut PgConnection, code: &str) -> Result<Option<(
 pub async fn create_receipt(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<LangQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -1621,7 +1635,7 @@ pub async fn create_receipt(
         conn,
         "INSERT INTO fin_receipt (receipt_id, tenant_id, receipt_no, receipt_type, direction, client_id, vendor_id, payer_name, \
              amount, settled_amount, currency, exchange_rate, source, status, receipt_date, remark, create_by, create_time, update_time) \
-         VALUES (CAST($1 AS bigint), '000000', $2, $3, $4, CAST($5 AS bigint), CAST($6 AS bigint), $7, \
+         VALUES (CAST($1 AS bigint), $11, $2, $3, $4, CAST($5 AS bigint), CAST($6 AS bigint), $7, \
              CAST($8 AS numeric), 0, 'CNY', 1, 'MANUAL', 'CONFIRMED', CAST($9 AS date), $10, 1, now(), now())",
         &[
             opt(receipt_id),
@@ -1634,6 +1648,7 @@ pub async fn create_receipt(
             opt(&amount_text),
             opt(&receipt_date),
             opt(&remark),
+            opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -1647,10 +1662,10 @@ pub async fn create_receipt(
         } else {
             ("2202", cash_code, "VENDOR", vendor_id)
         };
-        let debit_account = account_by_code(conn, debit_code)
+        let debit_account = account_by_code(conn, debit_code, &auth.tenant_id)
             .await?
             .ok_or_else(|| bad(locale, "fin.posting_account_missing"))?;
-        let credit_account = account_by_code(conn, credit_code)
+        let credit_account = account_by_code(conn, credit_code, &auth.tenant_id)
             .await?
             .ok_or_else(|| bad(locale, "fin.posting_account_missing"))?;
         let summary = format!("{receipt_no} {payer_name}");
@@ -1691,6 +1706,7 @@ pub async fn create_receipt(
             },
             &lines,
             auto_post,
+            &auth.tenant_id,
         )
         .await?;
         voucher_id = Some(created_id);
@@ -1738,6 +1754,7 @@ async fn insert_generated_voucher(
     remark: &str,
     lines: &[LineSpec],
     post: bool,
+    tenant: &str,
 ) -> Result<(i64, String), ApiError> {
     let period = period_by_date(conn, voucher_date)
         .await?
@@ -1764,7 +1781,7 @@ async fn insert_generated_voucher(
         conn,
         "INSERT INTO gl_voucher (voucher_id, tenant_id, voucher_no, voucher_word, voucher_date, period_id, \
              voucher_source, source_id, source_no, total_debit, total_credit, currency, status, remark, create_by, create_time, update_time) \
-         VALUES (CAST($1 AS bigint), '000000', $2, $3, CAST($4 AS date), CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, \
+         VALUES (CAST($1 AS bigint), $12, $2, $3, CAST($4 AS date), CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, \
              CAST($9 AS numeric), CAST($10 AS numeric), 'CNY', 'DRAFT', $11, 1, now(), now())",
         &[
             opt(voucher_id),
@@ -1778,6 +1795,7 @@ async fn insert_generated_voucher(
             opt(format_cents(total_debit)),
             opt(format_cents(total_credit)),
             opt(remark),
+            opt(tenant),
         ],
     )
     .await?;
@@ -1789,7 +1807,7 @@ async fn insert_generated_voucher(
             conn,
             "INSERT INTO gl_voucher_line (line_id, tenant_id, voucher_id, line_no, account_id, account_code, account_name, \
                  summary, debit, credit, currency, amount_currency, exchange_rate, partner_id, partner_type, open_item, cleared, sort_order, create_time, update_time) \
-             VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, \
+             VALUES (CAST($1 AS bigint), $13, CAST($2 AS bigint), CAST($3 AS int), CAST($4 AS bigint), $5, $6, \
                  $7, CAST($8 AS numeric), CAST($9 AS numeric), 'CNY', CAST($10 AS numeric), 1, CAST($11 AS bigint), $12, '0', '0', CAST($3 AS int), now(), now())",
             &[
                 opt(line_id),
@@ -1804,13 +1822,14 @@ async fn insert_generated_voucher(
                 opt(format_cents(amount_currency)),
                 line.partner_id.map(|value| value.to_string()),
                 line.partner_type.map(|value| value.to_string()),
+                opt(tenant),
             ],
         )
         .await?;
         line_id += 1;
     }
     if post {
-        post_voucher_in_tx(conn, voucher_id, locale).await?;
+        post_voucher_in_tx(conn, voucher_id, locale, tenant).await?;
     }
     Ok((voucher_id, voucher_no))
 }

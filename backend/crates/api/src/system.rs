@@ -1121,13 +1121,8 @@ pub async fn export_oper_logs(
         }
         return Ok(response);
     }
-    let csv_escape = |text: &str| -> String {
-        if text.contains(',') || text.contains('"') || text.contains('\n') || text.contains('\r') {
-            format!("\"{}\"", text.replace('"', "\"\""))
-        } else {
-            text.to_string()
-        }
-    };
+    // Day 15：复用统一 CSV 转义（防公式注入 + RFC4180）
+    let csv_escape = |text: &str| -> String { crate::erp::util::csv_escape(text) };
     let cell_text = |value: Option<&Value>| -> String {
         match value {
             None | Some(Value::Null) => String::new(),
@@ -1279,6 +1274,7 @@ pub async fn list_dict_types(
 pub async fn create_dict_type(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -1304,12 +1300,13 @@ pub async fn create_dict_type(
     util::exec(
         conn,
         "INSERT INTO sys_dict_type (dict_id, tenant_id, dict_name, dict_type, create_dept, create_by, create_time, remark) \
-         VALUES (CAST($1 AS bigint), '000000', $2, $3, 103, 1, now(), $4)",
+         VALUES (CAST($1 AS bigint), $5, $2, $3, 103, 1, now(), $4)",
         &[
             util::opt(dict_id),
             util::opt(&dict_name),
             util::opt(&dict_type),
             util::opt(remark),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -1492,6 +1489,7 @@ async fn ensure_dict_type(conn: &mut PgConnection, locale: Locale, dict_type: &s
 pub async fn create_dict_data(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -1514,7 +1512,7 @@ pub async fn create_dict_data(
     util::exec(
         conn,
         "INSERT INTO sys_dict_data (dict_code, tenant_id, dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, create_dept, create_by, create_time, remark) \
-         VALUES (CAST($1 AS bigint), '000000', CAST($2 AS int), $3, $4, $5, $6, $7, $8, 103, 1, now(), $9)",
+         VALUES (CAST($1 AS bigint), $10, CAST($2 AS int), $3, $4, $5, $6, $7, $8, 103, 1, now(), $9)",
         &[
             util::opt(dict_code),
             util::opt(dict_sort),
@@ -1525,6 +1523,7 @@ pub async fn create_dict_data(
             util::opt(list_class),
             util::opt(is_default),
             util::opt(remark),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -1653,6 +1652,7 @@ pub async fn list_configs(
 pub async fn create_config(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -1680,7 +1680,7 @@ pub async fn create_config(
     util::exec(
         conn,
         "INSERT INTO sys_config (config_id, tenant_id, config_name, config_key, config_value, config_type, create_dept, create_by, create_time, remark) \
-         VALUES (CAST($1 AS bigint), '000000', $2, $3, $4, $5, 103, 1, now(), $6)",
+         VALUES (CAST($1 AS bigint), $7, $2, $3, $4, $5, 103, 1, now(), $6)",
         &[
             util::opt(config_id),
             util::opt(&config_name),
@@ -1688,6 +1688,7 @@ pub async fn create_config(
             util::opt(&config_value),
             util::opt(config_type),
             util::opt(remark),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;

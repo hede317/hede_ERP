@@ -228,6 +228,7 @@ async fn release_reserved(
 pub async fn reservation_create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -295,7 +296,7 @@ pub async fn reservation_create(
         "INSERT INTO wm_stock_reservation (reservation_id, tenant_id, reservation_no, material_id, material_code, material_name, \
              material_spec, base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, \
              remark, create_dept, create_by, create_time, update_time, del_flag) \
-         VALUES (CAST($1 AS bigint), '000000', $2, CAST($3 AS bigint), $4, $5, $6, $7, CAST($8 AS bigint), $9, $10, \
+         VALUES (CAST($1 AS bigint), $15, $2, CAST($3 AS bigint), $4, $5, $6, $7, CAST($8 AS bigint), $9, $10, \
              CAST($11 AS numeric), 'ACTIVE', $12, $13, $14, 103, 1, now(), now(), '0')",
         &[
             util::opt(reservation_id),
@@ -312,6 +313,7 @@ pub async fn reservation_create(
             text_of(&body, "source_doc_type").or_else(|| Some("MANUAL".to_string())),
             text_of(&body, "source_doc_no"),
             text_of(&body, "remark"),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -577,6 +579,7 @@ pub async fn reservation_remove(
 pub async fn reservation_action(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path((id, action)): Path<(i64, String)>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
@@ -673,7 +676,7 @@ pub async fn reservation_action(
                   tx_date, erp_date, tenant_id, create_by, create_time, del_flag) \
                  VALUES (CAST($1 AS bigint), 'RESERVE_OUT', CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, \
                   'WM_RESERVATION', CAST($10 AS bigint), $11, 0, CAST($12 AS bigint), -1, \
-                  CAST($13 AS numeric), CAST($14 AS numeric), CAST($15 AS numeric), now(), now(), '000000', 1, now(), '0')",
+                  CAST($13 AS numeric), CAST($14 AS numeric), CAST($15 AS numeric), now(), now(), $16, 1, now(), '0')",
                 &[
                     util::opt(tx_id),
                     util::opt(material_id),
@@ -690,6 +693,7 @@ pub async fn reservation_action(
                     util::opt(util::format_scaled(take, 6)),
                     util::opt(util::format_scaled(before_qty, 6)),
                     util::opt(util::format_scaled(after_qty, 6)),
+                    util::opt(&auth.tenant_id),
                 ],
             )
             .await?;
@@ -793,6 +797,7 @@ bill_api!(SN, sn_list, sn_get, sn_create, sn_update, sn_remove, sn_action);
 pub async fn sn_generate(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -905,7 +910,7 @@ pub async fn sn_generate(
             "INSERT INTO wm_sn (sn_id, tenant_id, sn_code, material_id, material_code, material_name, material_spec, \
                  warehouse_id, warehouse_code, warehouse_name, status, source_doc_type, source_doc_no, rule_id, \
                  production_date, expiry_date, remark, identity_version, create_dept, create_by, create_time, update_time, del_flag) \
-             VALUES (CAST($1 AS bigint), '000000', $2, CAST($3 AS bigint), $4, $5, $6, CAST($7 AS bigint), $8, $9, \
+             VALUES (CAST($1 AS bigint), $16, $2, CAST($3 AS bigint), $4, $5, $6, CAST($7 AS bigint), $8, $9, \
                  'REGISTERED', $10, $11, CAST($12 AS bigint), CAST($13 AS date), CAST($14 AS date), $15, 1, 103, 1, now(), now(), '0')",
             &[
                 util::opt(sn_id),
@@ -923,6 +928,7 @@ pub async fn sn_generate(
                 production_date.clone(),
                 expiry_date.clone(),
                 remark.clone(),
+                util::opt(&auth.tenant_id),
             ],
         )
         .await?;

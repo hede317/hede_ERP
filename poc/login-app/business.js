@@ -4771,7 +4771,12 @@
       return "<tr><td class=\"mono\">" + esc(r.material_code || "—") + "</td><td>" + esc(r.material_name || "—") + '</td><td class="num">' + esc(formatQty(r.quantity)) + '</td><td class="num">' + esc(root.formatMoney(r.amount)) + '</td><td class="num">' + esc(r.avg_cost || "—") + "</td></tr>";
     }).join("");
     container.innerHTML =
-      pageHead(t("costTitle"), t("costDesc"), '<button type="button" class="btn" id="cost-variance-btn">' + esc(t("costVariance")) + "</button>") +
+      pageHead(
+        t("costTitle"),
+        t("costDesc"),
+        '<button type="button" class="btn btn--primary" id="cost-carryover-btn">' + esc(t("costCarryoverBtn")) + "</button>" +
+          '<button type="button" class="btn" id="cost-variance-btn">' + esc(t("costVariance")) + "</button>"
+      ) +
       '<section class="panel"><div class="detail-grid">' +
       '<div class="detail-item"><span class="detail-label">' + esc(t("costTotalQty")) + '</span><span class="detail-value num" id="cost-total-qty">' + esc(formatQty(data.totalQuantity || 0)) + "</span></div>" +
       '<div class="detail-item"><span class="detail-label">' + esc(t("costTotalAmount")) + '</span><span class="detail-value num" id="cost-total-amount">' + esc(root.formatMoney(data.totalAmount || 0)) + "</span></div>" +
@@ -4780,6 +4785,26 @@
       (rows || '<tr><td colspan="5" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div></section>";
     var varBtn = container.querySelector("#cost-variance-btn");
     if (varBtn) varBtn.addEventListener("click", function () { openCostVariance(); });
+    // Day 15：销售成本结转凭证（6401/1405）
+    var carryBtn = container.querySelector("#cost-carryover-btn");
+    if (carryBtn) carryBtn.addEventListener("click", async function () {
+      if (!(await root.confirm(t("costCarryoverConfirm"), t("costCarryoverBtn")))) return;
+      carryBtn.disabled = true;
+      try {
+        var carryRes = await api("POST", "/api/v1/erp/fin/cost-carryover", { date: todayStr() });
+        var carryData = (carryRes && carryRes.data) || {};
+        if (carryData.created) {
+          root.toast(t("costCarryoverDone", { no: carryData.voucherNo || "", n: carryData.txCount || 0, amount: carryData.amount || "0" }), "success");
+        } else {
+          root.toast(t("costCarryoverNone"), "success");
+        }
+        await renderCost(container);
+      } catch (error) {
+        root.toast(t("opFailed", { msg: error.message }), "error");
+      } finally {
+        carryBtn.disabled = false;
+      }
+    });
   }
   root.registerPage("erp/cost/index", renderCost);
 
@@ -6088,4 +6113,330 @@
   root.registerPage("erp/stock/index", renderStock);
   root.registerPage("erp/stock-tx/index", renderStockTx);
   root.registerPage("erp/work-order/index", renderWorkOrders);
+
+  // ==================== Day 15：AQL 抽样计划（/prd/sampling-plans） ====================
+  var samplingState = { page: 1, keyword: "" };
+
+  async function renderSamplingPlans(container) {
+    var query = "?page=" + samplingState.page + "&pageSize=10&keyword=" + encodeURIComponent(samplingState.keyword);
+    var body = await api("GET", "/api/v1/erp/qc/sampling-plans" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && samplingState.page > 1) { samplingState.page = 1; return renderSamplingPlans(container); }
+    var reload = function () { return renderSamplingPlans(container); };
+    var rows = items.map(function (r) {
+      var actions = "";
+      if (can("qc:sampling:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(r.plan_id) + '">' + esc(t("edit")) + "</button>";
+      if (can("qc:sampling:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(r.plan_id) + '">' + esc(t("delete")) + "</button>";
+      var rangeText = esc(formatQty(r.lot_min || 0)) + " ~ " + (r.lot_max === null || r.lot_max === undefined ? "∞" : esc(formatQty(r.lot_max)));
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.plan_code || "—") + "</td>" +
+        "<td>" + esc(r.plan_name || "—") + "</td>" +
+        "<td>" + (r.material_code ? '<span class="mono">' + esc(r.material_code) + "</span> " + esc(r.material_name || "") : esc(t("samplingGeneral"))) + "</td>" +
+        '<td><span class="tag tag--info">' + esc(r.inspection_type || "ALL") + "</span></td>" +
+        '<td class="num">' + esc(r.aql || "—") + "</td>" +
+        '<td class="num">' + rangeText + "</td>" +
+        '<td class="num">' + esc(formatQty(r.sample_size || 0)) + "</td>" +
+        '<td class="num">' + esc(formatQty(r.accept_qty || 0)) + "</td>" +
+        '<td class="num">' + esc(formatQty(r.reject_qty || 0)) + "</td>" +
+        '<td><span class="tag ' + (r.status === "ACTIVE" ? "tag--ok" : "tag--muted") + '">' + esc(r.status || "—") + "</span></td>" +
+        '<td class="actions-cell">' + (actions || "—") + "</td></tr>"
+      );
+    }).join("");
+    var headActions = "";
+    if (can("qc:sampling:add")) headActions += '<button type="button" class="btn btn--primary" id="sp-new-btn">' + esc(t("newSamplingPlan")) + "</button>";
+    headActions += '<button type="button" class="btn" id="sp-resolve-btn">' + esc(t("samplingResolveTitle")) + "</button>";
+    container.innerHTML =
+      pageHead(t("samplingTitle"), t("samplingDesc"), headActions) +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="sp-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(samplingState.keyword) + '">' +
+      '<button type="button" class="btn" id="sp-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="sp-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr>' +
+      "<th>" + esc(t("colPlanCode")) + "</th><th>" + esc(t("colPlanName")) + "</th><th>" + esc(t("colMaterial")) + "</th>" +
+      "<th>" + esc(t("colInspectionType")) + '</th><th class="num">' + esc(t("colAql")) + '</th><th class="num">' + esc(t("colLotRange")) +
+      '</th><th class="num">' + esc(t("colSampleSize")) + '</th><th class="num">' + esc(t("colAcceptQty")) + '</th><th class="num">' + esc(t("colRejectQty")) +
+      "</th><th>" + esc(t("colStatus")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="11" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      "</tbody></table></div>" + pagerHtml("sp", samplingState.page, pages, total) + "</section>";
+    var newBtn = container.querySelector("#sp-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { openSamplingEditor(null, reload); });
+    container.querySelector("#sp-resolve-btn").addEventListener("click", function () { openSamplingResolve(); });
+    var searchInput = container.querySelector("#sp-search");
+    var doSearch = function () { samplingState.keyword = searchInput.value.trim(); samplingState.page = 1; reload(); };
+    container.querySelector("#sp-search-btn").addEventListener("click", doSearch);
+    searchInput.addEventListener("keydown", function (e) { if (e.key === "Enter") doSearch(); });
+    container.querySelector("#sp-reset-btn").addEventListener("click", function () { samplingState.keyword = ""; samplingState.page = 1; reload(); });
+    bindPager(container, "sp", samplingState, pages, reload);
+    var byId = {};
+    items.forEach(function (r) { byId[String(r.plan_id)] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var act = button.getAttribute("data-act");
+        try {
+          if (act === "edit") { openSamplingEditor(byId[String(id)], reload); return; }
+          if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+          await api("DELETE", "/api/v1/erp/qc/sampling-plans/" + id);
+          root.toast(t("deletedOk"), "success");
+          await reload();
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  async function openSamplingEditor(row, onDone) {
+    var isEdit = !!row;
+    var options = await fetchOptions(true);
+    var typeOptions = [{ value: "ALL", label: "ALL" }, { value: "IQC", label: "IQC" }, { value: "IPQC", label: "IPQC" }, { value: "OQC", label: "OQC" }];
+    root.openModal({
+      title: isEdit ? t("editSamplingPlan") : t("newSamplingPlan"),
+      size: "lg",
+      body:
+        '<div class="form-grid">' +
+        fieldHtml(t("colPlanName"), '<input class="input" id="sp-name" value="' + esc(row ? row.plan_name || "" : "") + '">', { required: true, full: true }) +
+        fieldHtml(t("colMaterial"), selectHtml("sp-material", docOptions(options, "material"), row && row.material_id !== null && row.material_id !== undefined ? row.material_id : ""), { full: true }) +
+        fieldHtml(t("colInspectionType"), selectHtml("sp-type", typeOptions, row ? row.inspection_type || "ALL" : "ALL"), { required: true }) +
+        fieldHtml(t("colAql"), '<input class="input" id="sp-aql" value="' + esc(row ? row.aql || "" : "2.5") + '">') +
+        fieldHtml(t("colLotMin"), '<input class="input input--num" id="sp-lotmin" inputmode="decimal" value="' + esc(row ? formatQty(row.lot_min || 0) : "0") + '">') +
+        fieldHtml(t("colLotMax"), '<input class="input input--num" id="sp-lotmax" inputmode="decimal" value="' + esc(row && row.lot_max !== null && row.lot_max !== undefined ? formatQty(row.lot_max) : "") + '">') +
+        fieldHtml(t("colSampleSize"), '<input class="input input--num" id="sp-sample" inputmode="decimal" value="' + esc(row ? formatQty(row.sample_size || 0) : "50") + '">', { required: true }) +
+        fieldHtml(t("colAcceptQty"), '<input class="input input--num" id="sp-accept" inputmode="decimal" value="' + esc(row ? formatQty(row.accept_qty || 0) : "1") + '">', { required: true }) +
+        fieldHtml(t("colRejectQty"), '<input class="input input--num" id="sp-reject" inputmode="decimal" value="' + esc(row ? formatQty(row.reject_qty || 0) : "2") + '">', { required: true }) +
+        fieldHtml(t("colRemark"), '<input class="input" id="sp-remark" value="' + esc(row ? row.remark || "" : "") + '">', { full: true }) +
+        '</div><p class="modal-error" id="sp-error"></p>',
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"), kind: "primary", id: "sp-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#sp-error");
+            errEl.textContent = "";
+            var payload = {
+              planName: h.body.querySelector("#sp-name").value.trim(),
+              materialId: h.body.querySelector("#sp-material").value,
+              inspectionType: h.body.querySelector("#sp-type").value,
+              aql: h.body.querySelector("#sp-aql").value.trim(),
+              lotMin: h.body.querySelector("#sp-lotmin").value.trim(),
+              lotMax: h.body.querySelector("#sp-lotmax").value.trim(),
+              sampleSize: h.body.querySelector("#sp-sample").value.trim(),
+              acceptQty: h.body.querySelector("#sp-accept").value.trim(),
+              rejectQty: h.body.querySelector("#sp-reject").value.trim(),
+              remark: h.body.querySelector("#sp-remark").value.trim(),
+            };
+            if (!payload.planName || !payload.sampleSize || !payload.acceptQty || !payload.rejectQty) { errEl.textContent = t("billRequired"); return; }
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/erp/qc/sampling-plans/" + row.plan_id, payload);
+              else await api("POST", "/api/v1/erp/qc/sampling-plans", payload);
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+
+  async function openSamplingResolve() {
+    var options = await fetchOptions(true);
+    var typeOptions = [{ value: "ALL", label: "ALL" }, { value: "IQC", label: "IQC" }, { value: "IPQC", label: "IPQC" }, { value: "OQC", label: "OQC" }];
+    var modal = root.openModal({
+      title: t("samplingResolveTitle"),
+      body:
+        '<div class="form-grid">' +
+        fieldHtml(t("colMaterial"), selectHtml("sr-material", docOptions(options, "material"), ""), { full: true }) +
+        fieldHtml(t("colInspectionType"), selectHtml("sr-type", typeOptions, "IQC"), { required: true }) +
+        fieldHtml(t("colLotSize"), '<input class="input input--num" id="sr-lot" inputmode="decimal" value="100">', { required: true }) +
+        '</div><div id="sr-result" class="detail-grid"></div><p class="modal-error" id="sr-error"></p>',
+      footer: [
+        { label: t("close"), onClick: function (h) { h.close(); } },
+        { label: t("samplingResolveBtn"), kind: "primary", id: "sr-run", onClick: async function (h, btn) {
+          var errEl = h.body.querySelector("#sr-error"); errEl.textContent = "";
+          var materialId = h.body.querySelector("#sr-material").value;
+          var type = h.body.querySelector("#sr-type").value;
+          var lot = h.body.querySelector("#sr-lot").value.trim();
+          if (!lot) { errEl.textContent = t("billRequired"); return; }
+          btn.disabled = true;
+          try {
+            var q = "inspectionType=" + encodeURIComponent(type) + "&lotSize=" + encodeURIComponent(lot) + (materialId ? "&materialId=" + encodeURIComponent(materialId) : "");
+            var res = await api("GET", "/api/v1/erp/qc/sampling-plans/resolve?" + q);
+            var plan = (res && res.data) || {};
+            h.body.querySelector("#sr-result").innerHTML =
+              '<div class="detail-item"><span class="detail-label">' + esc(t("colPlanCode")) + '</span><span class="detail-value mono">' + esc(plan.plan_code || "—") + "</span></div>" +
+              '<div class="detail-item"><span class="detail-label">' + esc(t("colPlanName")) + '</span><span class="detail-value">' + esc(plan.plan_name || "—") + "</span></div>" +
+              '<div class="detail-item"><span class="detail-label">' + esc(t("colSampleSize")) + '</span><span class="detail-value num">' + esc(formatQty(plan.sample_size || 0)) + "</span></div>" +
+              '<div class="detail-item"><span class="detail-label">' + esc(t("colAcceptQty")) + '</span><span class="detail-value num">' + esc(formatQty(plan.accept_qty || 0)) + "</span></div>" +
+              '<div class="detail-item"><span class="detail-label">' + esc(t("colRejectQty")) + '</span><span class="detail-value num">' + esc(formatQty(plan.reject_qty || 0)) + "</span></div>" +
+              '<div class="detail-item"><span class="detail-label">' + esc(t("colAql")) + '</span><span class="detail-value num">' + esc(plan.aql || "—") + "</span></div>";
+          } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+        } },
+      ],
+    });
+    return modal;
+  }
+  root.registerPage("erp/sampling/index", renderSamplingPlans);
+
+  // ==================== Day 15：行级数据作用域（/system/data-scopes） ====================
+  var scopeState = { page: 1, keyword: "" };
+
+  async function renderDataScopes(container) {
+    var query = "?page=" + scopeState.page + "&pageSize=10&keyword=" + encodeURIComponent(scopeState.keyword);
+    var body = await api("GET", "/api/v1/system/data-scopes" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && scopeState.page > 1) { scopeState.page = 1; return renderDataScopes(container); }
+    var reload = function () { return renderDataScopes(container); };
+    var rows = items.map(function (r) {
+      var actions = "";
+      if (can("system:scope:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(r.scope_id) + '">' + esc(t("edit")) + "</button>";
+      if (can("system:scope:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(r.scope_id) + '">' + esc(t("delete")) + "</button>";
+      var typeLabel = r.scope_type === "SELF" ? t("scopeSelf") : r.scope_type === "DEPT" ? t("scopeDept") : t("scopeAll");
+      var typeClass = r.scope_type === "ALL" ? "tag--ok" : r.scope_type === "DEPT" ? "tag--warn" : "tag--info";
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.role_key) + "</td>" +
+        '<td class="mono">' + esc(r.resource) + "</td>" +
+        '<td><span class="tag ' + typeClass + '">' + esc(typeLabel) + "</span></td>" +
+        "<td>" + esc(r.remark || "—") + "</td>" +
+        '<td class="num">' + esc(root.formatDateTime(r.create_time)) + "</td>" +
+        '<td class="actions-cell">' + (actions || "—") + "</td></tr>"
+      );
+    }).join("");
+    container.innerHTML =
+      pageHead(t("scopeTitle"), t("scopeDesc"), can("system:scope:add") ? '<button type="button" class="btn btn--primary" id="ds-new-btn">' + esc(t("newDataScope")) + "</button>" : "") +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="ds-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(scopeState.keyword) + '">' +
+      '<button type="button" class="btn" id="ds-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="ds-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colRoleKey")) + "</th><th>" + esc(t("colResource")) + "</th><th>" + esc(t("colScopeType")) + "</th><th>" + esc(t("colRemark")) + '</th><th class="num">' + esc(t("colCreatedAt")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="6" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" + pagerHtml("ds", scopeState.page, pages, total) + "</section>";
+    var newBtn = container.querySelector("#ds-new-btn");
+    if (newBtn) newBtn.addEventListener("click", function () { openDataScopeEditor(null, reload); });
+    var input = container.querySelector("#ds-search");
+    var go = function () { scopeState.keyword = input.value.trim(); scopeState.page = 1; reload(); };
+    container.querySelector("#ds-search-btn").addEventListener("click", go);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
+    container.querySelector("#ds-reset-btn").addEventListener("click", function () { scopeState.keyword = ""; scopeState.page = 1; reload(); });
+    bindPager(container, "ds", scopeState, pages, reload);
+    var byId = {};
+    items.forEach(function (r) { byId[String(r.scope_id)] = r; });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        var act = button.getAttribute("data-act");
+        try {
+          if (act === "edit") { openDataScopeEditor(byId[String(id)], reload); return; }
+          if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
+          await api("DELETE", "/api/v1/system/data-scopes/" + id);
+          root.toast(t("deletedOk"), "success");
+          await reload();
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+
+  function openDataScopeEditor(row, onDone) {
+    var isEdit = !!row;
+    var roleOptions = ["admin", "buyer", "keeper", "finance", "translator"].map(function (key) { return { value: key, label: key }; });
+    var typeOptions = [{ value: "ALL", label: t("scopeAll") }, { value: "SELF", label: t("scopeSelf") }, { value: "DEPT", label: t("scopeDept") }];
+    root.openModal({
+      title: isEdit ? t("editDataScope") : t("newDataScope"),
+      body:
+        '<div class="form-grid">' +
+        fieldHtml(t("colRoleKey"), selectHtml("ds-role", roleOptions, row ? row.role_key : "keeper"), { required: true }) +
+        fieldHtml(t("colResource"), '<input class="input" id="ds-resource" placeholder="so_sales_order" value="' + esc(row ? row.resource : "so_sales_order") + '">', { required: true }) +
+        fieldHtml(t("colScopeType"), selectHtml("ds-type", typeOptions, row ? row.scope_type : "SELF"), { required: true }) +
+        fieldHtml(t("colRemark"), '<input class="input" id="ds-remark" value="' + esc(row ? row.remark || "" : "") + '">', { full: true }) +
+        '</div><p class="modal-error" id="ds-error"></p>',
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("save"), kind: "primary", id: "ds-save",
+          onClick: async function (h, btn) {
+            var errEl = h.body.querySelector("#ds-error"); errEl.textContent = "";
+            var payload = {
+              roleKey: h.body.querySelector("#ds-role").value,
+              resource: h.body.querySelector("#ds-resource").value.trim(),
+              scopeType: h.body.querySelector("#ds-type").value,
+              remark: h.body.querySelector("#ds-remark").value.trim(),
+            };
+            if (!payload.resource) { errEl.textContent = t("billRequired"); return; }
+            btn.disabled = true;
+            try {
+              if (isEdit) await api("PUT", "/api/v1/system/data-scopes/" + row.scope_id, payload);
+              else await api("POST", "/api/v1/system/data-scopes", payload);
+              root.toast(t("savedOk"), "success");
+              h.close();
+              await onDone();
+            } catch (error) { errEl.textContent = error.message; } finally { btn.disabled = false; }
+          },
+        },
+      ],
+    });
+  }
+  root.registerPage("system/data-scopes", renderDataScopes);
+
+  // ==================== Day 15：事件死信重放（/system/dead-letters） ====================
+  var deadState = { page: 1, keyword: "" };
+
+  async function renderDeadLetters(container) {
+    var query = "?page=" + deadState.page + "&pageSize=10&keyword=" + encodeURIComponent(deadState.keyword);
+    var body = await api("GET", "/api/v1/erp/events/dead" + query);
+    var data = body.data || {};
+    var items = Array.isArray(data.items) ? data.items : [];
+    var total = Number(data.total) || 0;
+    var pages = Math.max(1, Math.ceil(total / (Number(data.page_size) || 10)));
+    if (items.length === 0 && total > 0 && deadState.page > 1) { deadState.page = 1; return renderDeadLetters(container); }
+    var reload = function () { return renderDeadLetters(container); };
+    var rows = items.map(function (r) {
+      var actions = "";
+      if (can("system:event:replay")) actions += '<button type="button" class="btn-link" data-act="replay" data-id="' + esc(r.message_id) + '">' + esc(t("deadReplay")) + "</button>";
+      return (
+        "<tr>" +
+        '<td class="mono">' + esc(r.message_id) + "</td>" +
+        '<td class="mono">' + esc(r.topic || "—") + (r.tag ? ' <span class="tag tag--muted">' + esc(r.tag) + "</span>" : "") + "</td>" +
+        '<td><span class="tag tag--danger">' + esc(r.status || "DEAD") + "</span></td>" +
+        '<td class="num">' + esc(r.retry_count === null || r.retry_count === undefined ? 0 : r.retry_count) + " / " + esc(r.max_retry === null || r.max_retry === undefined ? "—" : r.max_retry) + "</td>" +
+        '<td class="num">' + esc(root.formatDateTime(r.available_time)) + "</td>" +
+        '<td><span class="cell-clip" title="' + esc(r.payload || "") + '">' + esc(String(r.payload || "").slice(0, 80)) + "</span></td>" +
+        '<td class="actions-cell">' + (actions || "—") + "</td></tr>"
+      );
+    }).join("");
+    container.innerHTML =
+      pageHead(t("deadTitle"), t("deadDesc")) +
+      '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
+      '<input class="input input--search" id="dl-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(deadState.keyword) + '">' +
+      '<button type="button" class="btn" id="dl-search-btn">' + esc(t("search")) + "</button>" +
+      '<button type="button" class="btn" id="dl-reset-btn">' + esc(t("reset")) + "</button>" +
+      '</div><span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span></div>" +
+      '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colMessageId")) + "</th><th>" + esc(t("colTopic")) + "</th><th>" + esc(t("colStatus")) + '</th><th class="num">' + esc(t("colRetry")) + '</th><th class="num">' + esc(t("colAvailableTime")) + "</th><th>" + esc(t("colPayload")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" + pagerHtml("dl", deadState.page, pages, total) + "</section>";
+    var input = container.querySelector("#dl-search");
+    var go = function () { deadState.keyword = input.value.trim(); deadState.page = 1; reload(); };
+    container.querySelector("#dl-search-btn").addEventListener("click", go);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
+    container.querySelector("#dl-reset-btn").addEventListener("click", function () { deadState.keyword = ""; deadState.page = 1; reload(); });
+    bindPager(container, "dl", deadState, pages, reload);
+    Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
+      button.addEventListener("click", async function () {
+        var id = button.getAttribute("data-id");
+        try {
+          if (!(await root.confirm(t("deadReplayConfirm"), t("deadReplay")))) return;
+          await api("POST", "/api/v1/erp/events/" + id + "/replay", {});
+          root.toast(t("deadReplayDone"), "success");
+          await reload();
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
+    });
+  }
+  root.registerPage("system/dead-letters", renderDeadLetters);
 })();

@@ -1,7 +1,7 @@
 //! 原 Vue 前端的兼容层：路径与原 Spring Controller 对齐（/erp/...），
 //! 响应改为 RuoYi 风格的 {code,msg,data} 与 {code,msg,rows,total}。
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use hede_ERP_common::i18n::{t, Locale};
@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::erp::material::MaterialListQuery;
 use crate::erp::page_params;
 use crate::erp::sales_order::{ActionQuery, OrderListQuery};
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 fn ok<T: Serialize>(data: T) -> Json<Value> {
@@ -53,10 +54,12 @@ pub fn router() -> Router<AppState> {
 
 async fn material_list(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<MaterialListQuery>,
 ) -> Json<Value> {
     let (page, page_size) = page_params(query.page, query.page_size);
-    match material::list(&state.pool, query.keyword, query.status, page, page_size, "000000").await {
+    // Day 15：租户取当前登录用户上下文，不再硬编码 "000000"
+    match material::list(&state.pool, query.keyword, query.status, page, page_size, &auth.tenant_id).await {
         Ok((items, total)) => table(items, total),
         Err(err) => fail(AppError::from(err)),
     }
@@ -64,9 +67,10 @@ async fn material_list(
 
 async fn material_get(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(material_id): Path<i64>,
 ) -> Json<Value> {
-    match material::get(&state.pool, material_id, "000000").await {
+    match material::get(&state.pool, material_id, &auth.tenant_id).await {
         Ok(Some(item)) => ok(item),
         Ok(None) => fail(AppError::NotFound(t(Locale::Zh, "material.not_found").to_string())),
         Err(err) => fail(AppError::from(err)),
@@ -75,9 +79,10 @@ async fn material_get(
 
 async fn material_add(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Json(payload): Json<MaterialCreate>,
 ) -> Json<Value> {
-    match material::create(&state.pool, payload, "000000", Locale::Zh).await {
+    match material::create(&state.pool, payload, &auth.tenant_id, Locale::Zh).await {
         Ok(item) => ok(item),
         Err(err) => fail(err),
     }
@@ -85,9 +90,10 @@ async fn material_add(
 
 async fn material_edit(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Json(payload): Json<MaterialUpdate>,
 ) -> Json<Value> {
-    match material::update(&state.pool, payload, "000000", Locale::Zh).await {
+    match material::update(&state.pool, payload, &auth.tenant_id, Locale::Zh).await {
         Ok(item) => ok(item),
         Err(err) => fail(err),
     }
@@ -95,6 +101,7 @@ async fn material_edit(
 
 async fn material_remove(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Path(ids): Path<String>,
 ) -> Json<Value> {
     let parsed: Result<Vec<i64>, _> = ids
@@ -103,7 +110,7 @@ async fn material_remove(
         .map(|value| value.trim().parse::<i64>())
         .collect();
     match parsed {
-        Ok(ids) if !ids.is_empty() => match material::soft_delete(&state.pool, &ids, "000000").await {
+        Ok(ids) if !ids.is_empty() => match material::soft_delete(&state.pool, &ids, &auth.tenant_id).await {
             Ok(deleted) => ok(json!({"deleted": deleted})),
             Err(err) => fail(AppError::from(err)),
         },

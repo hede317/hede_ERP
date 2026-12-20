@@ -590,7 +590,7 @@ pub async fn is_admin(pool: &sqlx::PgPool, user_id: i64) -> bool {
 }
 
 /// 无角色限制时返回 None（管理员）；否则返回角色被授予的菜单 ID 集合。
-async fn allowed_menu_ids(pool: &sqlx::PgPool, user_id: i64) -> Option<std::collections::HashSet<i64>> {
+pub(crate) async fn allowed_menu_ids(pool: &sqlx::PgPool, user_id: i64) -> Option<std::collections::HashSet<i64>> {
     if is_admin(pool, user_id).await {
         return None;
     }

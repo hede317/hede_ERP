@@ -54,7 +54,7 @@ pub async fn post_list(State(state): State<AppState>, headers: HeaderMap, Query(
     Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": total, "page": page, "page_size": page_size }))))
 }
 
-pub async fn post_create(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<ListQuery>, Json(body): Json<Value>) -> ApiResult<Value> {
+pub async fn post_create(State(state): State<AppState>, headers: HeaderMap, Extension(auth): Extension<AuthContext>, Query(query): Query<ListQuery>, Json(body): Json<Value>) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let (Some(code), Some(name)) = (text_of(&body, "post_code"), text_of(&body, "post_name")) else {
         return Err(util::bad(locale, "bill.required"));
@@ -65,7 +65,7 @@ pub async fn post_create(State(state): State<AppState>, headers: HeaderMap, Quer
     util::exec(
         conn,
         "INSERT INTO sys_post (post_id, tenant_id, dept_id, post_code, post_category, post_name, post_sort, status, remark, create_dept, create_by, create_time) \
-         VALUES (CAST($1 AS bigint), '000000', CAST($2 AS bigint), $3, $4, $5, CAST($6 AS int), $7, $8, 103, 1, now())",
+         VALUES (CAST($1 AS bigint), $9, CAST($2 AS bigint), $3, $4, $5, CAST($6 AS int), $7, $8, 103, 1, now())",
         &[
             util::opt(post_id),
             util::opt(int_of(&body, "dept_id").unwrap_or(0)),
@@ -75,6 +75,7 @@ pub async fn post_create(State(state): State<AppState>, headers: HeaderMap, Quer
             util::opt(int_of(&body, "post_sort").unwrap_or(0)),
             Some(text_of(&body, "status").unwrap_or_else(|| "0".to_string())),
             text_of(&body, "remark"),
+            util::opt(&auth.tenant_id),
         ],
     ).await?;
     let row = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT post_id, dept_id, post_code, post_category, post_name, post_sort, status, remark, create_time FROM sys_post WHERE post_id = CAST($1 AS bigint)) t", &[util::opt(post_id)]).await?.unwrap_or(Value::Null);
@@ -148,7 +149,7 @@ pub async fn notice_get(State(state): State<AppState>, headers: HeaderMap, Path(
     Ok(Json(ApiEnvelope::ok(row)))
 }
 
-pub async fn notice_create(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<ListQuery>, Json(body): Json<Value>) -> ApiResult<Value> {
+pub async fn notice_create(State(state): State<AppState>, headers: HeaderMap, Extension(auth): Extension<AuthContext>, Query(query): Query<ListQuery>, Json(body): Json<Value>) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let Some(title) = text_of(&body, "notice_title") else {
         return Err(util::bad(locale, "bill.required"));
@@ -159,7 +160,7 @@ pub async fn notice_create(State(state): State<AppState>, headers: HeaderMap, Qu
     util::exec(
         conn,
         "INSERT INTO sys_notice (notice_id, tenant_id, notice_title, notice_type, notice_content, status, remark, create_dept, create_by, create_time) \
-         VALUES (CAST($1 AS bigint), '000000', $2, $3, convert_to($4, 'UTF8'), $5, $6, 103, 1, now())",
+         VALUES (CAST($1 AS bigint), $7, $2, $3, convert_to($4, 'UTF8'), $5, $6, 103, 1, now())",
         &[
             util::opt(notice_id),
             util::opt(title),
@@ -167,6 +168,7 @@ pub async fn notice_create(State(state): State<AppState>, headers: HeaderMap, Qu
             Some(text_of(&body, "notice_content").unwrap_or_default()),
             Some(text_of(&body, "status").unwrap_or_else(|| "0".into())),
             text_of(&body, "remark"),
+            util::opt(&auth.tenant_id),
         ],
     ).await?;
     let row = util::one(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT {NOTICE_COLS} FROM sys_notice WHERE notice_id = CAST($1 AS bigint)) t"), &[util::opt(notice_id)]).await?.unwrap_or(Value::Null);

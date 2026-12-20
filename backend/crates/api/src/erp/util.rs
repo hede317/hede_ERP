@@ -288,3 +288,57 @@ pub fn optional_date(locale: Locale, raw: Option<&str>) -> Result<Option<String>
         }
     }
 }
+
+/// Day 15：CSV 单元格转义（防公式注入 + RFC4180 引号转义）。
+/// 以 `= + - @`、Tab、CR 开头的值若为纯数字则保留（负数/正数），否则前置单引号 `'` 中和公式；
+/// 随后若包含逗号/引号/换行/回车，用双引号包裹并把内部双引号翻倍。
+pub fn csv_escape(text: &str) -> String {
+    let first = text.chars().next();
+    let risky = matches!(first, Some('=' | '+' | '-' | '@' | '\t' | '\r'));
+    let is_plain_number = {
+        let trimmed = text.trim();
+        let unsigned = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+        let mut parts = unsigned.splitn(2, '.');
+        let whole = parts.next().unwrap_or("");
+        let frac = parts.next();
+        !whole.is_empty()
+            && whole.chars().all(|c| c.is_ascii_digit())
+            && frac
+                .map(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()))
+                .unwrap_or(true)
+    };
+    let safe = if risky && !is_plain_number {
+        format!("'{text}")
+    } else {
+        text.to_string()
+    };
+    if safe.contains(',') || safe.contains('"') || safe.contains('\n') || safe.contains('\r') {
+        format!("\"{}\"", safe.replace('"', "\"\""))
+    } else {
+        safe
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::csv_escape;
+
+    #[test]
+    fn csv_escape_neutralizes_formulas() {
+        assert_eq!(csv_escape("=1+1"), "'=1+1");
+        assert_eq!(csv_escape("+SUM(A1)"), "'+SUM(A1)");
+        assert_eq!(csv_escape("-2+3"), "'-2+3");
+        assert_eq!(csv_escape("@cmd"), "'@cmd");
+        assert_eq!(csv_escape("\t=1"), "'\t=1");
+        assert_eq!(csv_escape("=HYPERLINK(\"http://x\")"), "\"'=HYPERLINK(\"\"http://x\"\")\"");
+    }
+
+    #[test]
+    fn csv_escape_keeps_numbers_and_quotes_text() {
+        assert_eq!(csv_escape("-123.45"), "-123.45");
+        assert_eq!(csv_escape("+100"), "+100");
+        assert_eq!(csv_escape("a,b"), "\"a,b\"");
+        assert_eq!(csv_escape("say \"hi\""), "\"say \"\"hi\"\"\"");
+        assert_eq!(csv_escape("普通文本"), "普通文本");
+    }
+}

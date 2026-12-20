@@ -241,6 +241,7 @@ async fn save_lines(
     locale: Locale,
     issue_id: i64,
     lines_value: &Value,
+    tenant: &str,
 ) -> Result<(i128, i64), ApiError> {
     let Some(lines) = lines_value.as_array() else {
         return Err(util::bad(locale, "wm.lines_required"));
@@ -282,7 +283,7 @@ async fn save_lines(
              (line_id, issue_id, line_no, material_id, material_code, material_name, material_spec, base_uom_name, \
               quantity_issue, quantity_ordered, unit_price, line_amount, tenant_id, create_by, create_time, update_time, del_flag) \
              VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, CAST($4 AS bigint), $5, $6, $7, $8, \
-              CAST($9 AS numeric), 0, CAST($10 AS numeric), CAST($11 AS numeric), '000000', 1, now(), now(), '0')",
+              CAST($9 AS numeric), 0, CAST($10 AS numeric), CAST($11 AS numeric), $12, 1, now(), now(), '0')",
             &[
                 util::opt(next_line_id),
                 util::opt(issue_id),
@@ -307,6 +308,7 @@ async fn save_lines(
                 util::opt(util::format_scaled(qty, 6)),
                 util::opt(util::cents_str(price_cents)),
                 util::opt(util::cents_str(amount_cents)),
+                util::opt(tenant),
             ],
         )
         .await?;
@@ -405,6 +407,7 @@ async fn load_people(
 pub async fn issue_create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -428,14 +431,14 @@ pub async fn issue_create(
     let prefix = format!("XSCK{}", issue_date.replace('-', ""));
     let issue_code = util::next_doc_no(conn, "wm_sales_issue", "issue_code", &prefix).await?;
     let (total_qty, total_cents) =
-        save_lines(conn, locale, issue_id, body.get("lines").unwrap_or(&Value::Null)).await?;
+        save_lines(conn, locale, issue_id, body.get("lines").unwrap_or(&Value::Null), &auth.tenant_id).await?;
     util::exec(
         conn,
         "INSERT INTO wm_sales_issue \
          (issue_id, issue_code, issue_name, so_no, client_id, client_code, client_name, warehouse_id, warehouse_code, warehouse_name, \
           issue_date, total_quantity, total_amount, status, remark, tenant_id, create_dept, create_by, create_time, update_time, del_flag) \
          VALUES (CAST($1 AS bigint), $2, $2, $3, CAST($4 AS bigint), $5, $6, CAST($7 AS bigint), $8, $9, \
-          CAST($10 AS date), CAST($11 AS numeric), CAST($12 AS numeric), 'DRAFT', $13, '000000', 103, 1, now(), now(), '0')",
+          CAST($10 AS date), CAST($11 AS numeric), CAST($12 AS numeric), 'DRAFT', $13, $14, 103, 1, now(), now(), '0')",
         &[
             util::opt(issue_id),
             util::opt(&issue_code),
@@ -450,6 +453,7 @@ pub async fn issue_create(
             util::opt(util::format_scaled(total_qty, 6)),
             util::opt(util::cents_str(total_cents)),
             util::opt(remark),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;
@@ -461,6 +465,7 @@ pub async fn issue_create(
 pub async fn issue_update(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(issue_id): Path<i64>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
@@ -492,7 +497,7 @@ pub async fn issue_update(
     )
     .await?;
     let (total_qty, total_cents) =
-        save_lines(conn, locale, issue_id, body.get("lines").unwrap_or(&Value::Null)).await?;
+        save_lines(conn, locale, issue_id, body.get("lines").unwrap_or(&Value::Null), &auth.tenant_id).await?;
     util::exec(
         conn,
         "UPDATE wm_sales_issue SET so_no = $2, client_id = CAST($3 AS bigint), client_code = $4, client_name = $5, \
@@ -599,6 +604,7 @@ pub async fn issue_cancel(
 pub async fn issue_confirm(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(issue_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
@@ -729,7 +735,7 @@ pub async fn issue_confirm(
                   tx_date, erp_date, tenant_id, create_by, create_time, del_flag) \
                  VALUES (CAST($1 AS bigint), 'SALES_OUT', CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), $8, $9, $10, \
                   'WM_SALES_ISSUE', CAST($11 AS bigint), $12, CAST($13 AS bigint), CAST($14 AS bigint), -1, \
-                  CAST($15 AS numeric), CAST($16 AS numeric), CAST($17 AS numeric), now(), now(), '000000', 1, now(), '0')",
+                  CAST($15 AS numeric), CAST($16 AS numeric), CAST($17 AS numeric), now(), now(), $18, 1, now(), '0')",
                 &[
                     util::opt(tx_id),
                     util::opt(material_id),
@@ -748,6 +754,7 @@ pub async fn issue_confirm(
                     util::opt(util::format_scaled(take, 6)),
                     util::opt(util::format_scaled(before, 6)),
                     util::opt(util::format_scaled(after, 6)),
+                    util::opt(&auth.tenant_id),
                 ],
             )
             .await?;

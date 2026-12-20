@@ -1,7 +1,7 @@
 //! 生产工单（prd_work_order）：分页查询、详情（含 BOM 明细）、创建/修改/删除草稿、
 //! 下达（RELEASED）、开工（IN_PROGRESS）、完工（COMPLETED）、关闭（CLOSED）、取消（CANCELLED）。
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
@@ -11,6 +11,7 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 use super::util::{self, ListQuery};
@@ -193,6 +194,7 @@ pub async fn get(
 pub async fn create(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
@@ -214,7 +216,7 @@ pub async fn create(
          (wo_id, tenant_id, wo_no, material_id, material_code, material_name, material_spec, \
           planned_qty, completed_qty, scrap_qty, unit_name, plan_start_date, plan_end_date, wo_status, \
           workshop_name, bom_id, bom_name, bom_version, priority, remark, create_dept, create_by, create_time, update_time, del_flag) \
-         VALUES (CAST($1 AS bigint), '000000', $2, CAST($3 AS bigint), $4, $5, $6, CAST($7 AS numeric), 0, 0, $8, \
+         VALUES (CAST($1 AS bigint), $16, $2, CAST($3 AS bigint), $4, $5, $6, CAST($7 AS numeric), 0, 0, $8, \
           CAST($9 AS timestamptz), CAST($10 AS timestamptz), 'CREATED', $11, CAST($12 AS bigint), $13, $14, 0, $15, \
           103, 1, now(), now(), '0')",
         &[
@@ -233,6 +235,7 @@ pub async fn create(
             bom.and_then(|value| value.get("bom_name")).and_then(Value::as_str).map(str::to_string),
             bom.and_then(|value| value.get("bom_version")).and_then(Value::as_str).map(str::to_string),
             util::opt(input.remark),
+            util::opt(&auth.tenant_id),
         ],
     )
     .await?;

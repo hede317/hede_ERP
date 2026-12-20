@@ -2,7 +2,7 @@
 //! 安全约束：仅允许单条 SELECT / WITH 查询，拒绝多语句与写操作关键字；结果最多返回 500 行。
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::Response;
 use axum::Json;
@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use crate::bill_api;
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
+use crate::rbac::{self, AuthContext};
 use crate::routes::AppState;
 use crate::xlsx::{self, Cell};
 
@@ -61,11 +62,7 @@ fn xml_escape(text: &str) -> String {
 }
 
 fn csv_escape(text: &str) -> String {
-    if text.contains(',') || text.contains('"') || text.contains('\n') || text.contains('\r') {
-        format!("\"{}\"", text.replace('"', "\"\""))
-    } else {
-        text.to_string()
-    }
+    util::csv_escape(text)
 }
 
 fn cell_text(value: Option<&Value>) -> String {
@@ -113,16 +110,37 @@ async fn load_report_dataset(
     Ok((code, columns, rows))
 }
 
+/// Day 15：报表输出脱敏 —— 非 admin 用户按角色字段级权限（HIDDEN 剔除列 / MASK 脱敏）处理行与列，
+/// 避免 CSV / Excel / XLSX 导出旁路绕过全局中间件的字段权限。
+async fn apply_report_perms(
+    state: &AppState,
+    auth: &AuthContext,
+    columns: &mut Vec<String>,
+    rows: &mut Vec<Value>,
+) {
+    if auth.is_admin {
+        return;
+    }
+    let (hidden, masked) = rbac::load_role_field_perms(&state.pool, &auth.tenant_id, &auth.role_keys).await;
+    if hidden.is_empty() && masked.is_empty() {
+        return;
+    }
+    rbac::apply_field_perms_to_rows(rows, &hidden, &masked);
+    rbac::strip_hidden_columns(columns, &hidden);
+}
+
 /// 运行报表：GET /api/v1/erp/rpt/definitions/{id}/run?format=csv 可导出 CSV 文本（在 JSON 的 csv 字段中）。
 pub async fn report_run(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(report_id): Path<i64>,
     Query(query): Query<RunQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut conn = state.pool.acquire().await?;
-    let (_code, columns, rows) = load_report_dataset(&mut conn, locale, report_id).await?;
+    let (_code, mut columns, mut rows) = load_report_dataset(&mut conn, locale, report_id).await?;
+    apply_report_perms(&state, &auth, &mut columns, &mut rows).await;
     if query.format.as_deref() == Some("csv") {
         let mut out = String::new();
         out.push_str(&columns.iter().map(|c| csv_escape(c)).collect::<Vec<_>>().join(","));
@@ -192,12 +210,14 @@ pub async fn report_run(
 pub async fn report_export(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(report_id): Path<i64>,
     Query(query): Query<RunQuery>,
 ) -> Result<Response, ApiError> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut conn = state.pool.acquire().await?;
-    let (code, columns, rows) = load_report_dataset(&mut conn, locale, report_id).await?;
+    let (code, mut columns, mut rows) = load_report_dataset(&mut conn, locale, report_id).await?;
+    apply_report_perms(&state, &auth, &mut columns, &mut rows).await;
     let mut sheet_rows: Vec<Vec<Cell>> = Vec::with_capacity(rows.len());
     for row in &rows {
         let mut cells: Vec<Cell> = Vec::with_capacity(columns.len());
@@ -233,6 +253,7 @@ pub async fn report_export(
 pub async fn report_chart(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(report_id): Path<i64>,
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Value> {
@@ -248,7 +269,8 @@ pub async fn report_chart(
         "bar".to_string()
     };
     let mut conn = state.pool.acquire().await?;
-    let (code, columns, rows) = load_report_dataset(&mut conn, locale, report_id).await?;
+    let (code, mut columns, mut rows) = load_report_dataset(&mut conn, locale, report_id).await?;
+    apply_report_perms(&state, &auth, &mut columns, &mut rows).await;
     let x_col = params
         .get("x")
         .or_else(|| params.get("xAxis"))

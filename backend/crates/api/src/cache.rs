@@ -11,6 +11,8 @@ pub const CAPTCHA_PREFIX: &str = "hederp:captcha:";
 pub const LOGIN_GUARD_PREFIX: &str = "hederp:loginguard:";
 pub const SESSION_PREFIX: &str = "hederp:session:";
 pub const REVOKED_PREFIX: &str = "hederp:revoked:";
+pub const NONCE_PREFIX: &str = "hederp:nonce:";
+pub const RATE_LIMIT_PREFIX: &str = "hederp:ratelimit:";
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -326,6 +328,79 @@ impl CacheStore {
         }
         count
     }
+
+    /// Day 15：SET NX（防重放 nonce）——key 不存在时写入并返回 true，已存在返回 false。
+    /// Redis 使用 `SET key value EX ttl NX` 原子实现；内存后端同样按过期时间判断。
+    pub fn set_nx(&self, key: &str, value: &str, ttl_secs: u64) -> bool {
+        let ttl = ttl_secs.max(1);
+        match &self.backend {
+            Backend::Memory(store) => {
+                let Ok(mut map) = store.lock() else {
+                    return false;
+                };
+                let now = now_ms();
+                if let Some(entry) = map.get(key) {
+                    if entry.expires_at_ms == 0 || entry.expires_at_ms > now {
+                        return false;
+                    }
+                }
+                map.insert(
+                    key.to_string(),
+                    MemEntry {
+                        value: value.to_string(),
+                        expires_at_ms: now + ttl * 1000,
+                    },
+                );
+                true
+            }
+            Backend::Redis(client) => {
+                let ttl_text = ttl.to_string();
+                matches!(
+                    client.command(&["SET", key, value, "EX", &ttl_text, "NX"]),
+                    Ok(Resp::Simple(_))
+                )
+            }
+        }
+    }
+
+    /// Day 15：原子自增（限流计数）——首次写入设置过期时间，返回自增后的值。
+    /// Redis 使用 `INCR` + 首次 `EXPIRE`；内存后端等价实现。
+    pub fn incr(&self, key: &str, ttl_secs: u64) -> i64 {
+        let ttl = ttl_secs.max(1);
+        match &self.backend {
+            Backend::Memory(store) => {
+                let Ok(mut map) = store.lock() else {
+                    return 0;
+                };
+                let now = now_ms();
+                let current = match map.get(key) {
+                    Some(item) if item.expires_at_ms == 0 || item.expires_at_ms > now => {
+                        item.value.parse::<i64>().unwrap_or(0)
+                    }
+                    _ => 0,
+                } + 1;
+                map.insert(
+                    key.to_string(),
+                    MemEntry {
+                        value: current.to_string(),
+                        expires_at_ms: now + ttl * 1000,
+                    },
+                );
+                current
+            }
+            Backend::Redis(client) => {
+                let count = match client.command(&["INCR", key]) {
+                    Ok(Resp::Int(value)) => value,
+                    _ => 0,
+                };
+                if count == 1 {
+                    let ttl_text = ttl.to_string();
+                    let _ = client.command(&["EXPIRE", key, &ttl_text]);
+                }
+                count
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -394,5 +469,29 @@ impl CacheStore {
 
     pub fn is_revoked(&self, jti: &str) -> bool {
         self.get(&format!("{REVOKED_PREFIX}{jti}")).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_nx_allows_once_and_expires() {
+        let cache = CacheStore::memory();
+        assert!(cache.set_nx("hederp:nonce:u1:n1", "1", 60));
+        assert!(!cache.set_nx("hederp:nonce:u1:n1", "1", 60));
+        assert!(cache.set_nx("hederp:nonce:u1:n2", "1", 60));
+        cache.del("hederp:nonce:u1:n1");
+        assert!(cache.set_nx("hederp:nonce:u1:n1", "1", 60));
+    }
+
+    #[test]
+    fn incr_counts_with_ttl() {
+        let cache = CacheStore::memory();
+        assert_eq!(cache.incr("hederp:ratelimit:u1:100", 60), 1);
+        assert_eq!(cache.incr("hederp:ratelimit:u1:100", 60), 2);
+        assert_eq!(cache.incr("hederp:ratelimit:u1:100", 60), 3);
+        assert_eq!(cache.incr("hederp:ratelimit:u2:100", 60), 1);
     }
 }

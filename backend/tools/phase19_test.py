@@ -525,8 +525,8 @@ call(f"/api/v1/erp/so/orderheader/close/{so_a_id}", "PUT", {"reason": "T19 clean
 print("== ⑦ 词条复核 ==")
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)
 covd = cov.get("data") or {}
-check("i18n coverage unchanged: 992 keys / 5952 entries x 6 zero missing",
-      st == 200 and covd.get("keyCount") == 992 and covd.get("entriesTotal") == 5952 and all(v == 0 for v in covd.get("missing", {}).values()),
+check("i18n coverage unchanged: 995 keys / 5970 entries x 6 zero missing",
+      st == 200 and covd.get("keyCount") == 995 and covd.get("entriesTotal") == 5970 and all(v == 0 for v in covd.get("missing", {}).values()),
       (covd.get("keyCount"), covd.get("missing")))
 
 print()

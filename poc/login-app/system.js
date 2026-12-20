@@ -850,7 +850,7 @@
       head =
         "<th>" + esc(t("colLogTime")) + "</th><th>" + esc(t("colLogUser")) + "</th><th>" + esc(t("colLogMethod")) + "</th>" +
         "<th>" + esc(t("colLogAction")) + "</th><th>" + esc(t("colLogPath")) + "</th><th>" + esc(t("colLogResult")) + "</th>" +
-        '<th class="num">' + esc(t("colLogCost")) + "</th>";
+        '<th class="num">' + esc(t("colLogCost")) + "</th><th>" + esc(t("actions")) + "</th>";
       rows = items
         .map(function (x) {
           var ok = Number(x.status) === 0;
@@ -864,6 +864,7 @@
             '<td><span class="tag ' + (ok ? "tag--ok" : "tag--danger") + '">' + esc(ok ? t("logSuccess") : t("logFail")) + "</span>" +
             (ok ? "" : ' <span class="field-hint">' + esc(x.error_msg || "") + "</span>") + "</td>" +
             '<td class="num">' + esc(x.cost_time === null || x.cost_time === undefined ? "—" : x.cost_time) + "</td>" +
+            '<td class="actions-cell"><button type="button" class="btn-link" data-log-detail="' + esc(x.oper_id) + '">' + esc(t("logDetail")) + "</button></td>" +
             "</tr>"
           );
         })
@@ -897,11 +898,12 @@
       '<button type="button" class="btn" id="log-search-btn">' + esc(t("search")) + "</button>" +
       '<button type="button" class="btn" id="log-reset-btn">' + esc(t("reset")) + "</button>" +
       (isOper ? '<button type="button" class="btn" id="log-export-btn">' + esc(t("logExportXlsx")) + "</button>" : "") +
+      (isOper ? '<button type="button" class="btn" id="log-export-csv-btn">' + esc(t("logExportCsv")) + "</button>" : "") +
       "</div>" +
       '<span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span>" +
       "</div>" +
       '<div class="table-wrap"><table><thead><tr>' + head + "</tr></thead><tbody>" +
-      (rows || '<tr><td colspan="7" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      (rows || '<tr><td colspan="' + (isOper ? 8 : 5) + '" class="empty">' + esc(t("noData")) + "</td></tr>") +
       "</tbody></table></div>" +
       pagerHtml("log", logState.page, pages, total) +
       "</section>";
@@ -953,6 +955,52 @@
         URL.revokeObjectURL(exportLink);
         root.toast(t("logExportedXlsx"), "success");
       } catch (error) { root.toast(error.message, "error"); } finally { logExportBtn.disabled = false; }
+    });
+    // Day 15：操作日志 CSV 导出（后端统一防公式注入转义）
+    var logExportCsvBtn = container.querySelector("#log-export-csv-btn");
+    if (logExportCsvBtn) logExportCsvBtn.addEventListener("click", async function () {
+      logExportCsvBtn.disabled = true;
+      try {
+        var csvRes = await api("GET", "/api/v1/system/oper-logs/export?format=csv&keyword=" + encodeURIComponent(logState.keyword));
+        var csvText = (csvRes && csvRes.data && csvRes.data.csv) || "";
+        var csvBlob = new Blob([csvText], { type: "text/csv;charset=utf-8" });
+        var csvLink = URL.createObjectURL(csvBlob);
+        var csvAnchor = document.createElement("a"); csvAnchor.href = csvLink; csvAnchor.download = "oper-logs.csv";
+        document.body.appendChild(csvAnchor); csvAnchor.click(); document.body.removeChild(csvAnchor);
+        URL.revokeObjectURL(csvLink);
+        root.toast(t("logExportedCsv"), "success");
+      } catch (error) { root.toast(error.message, "error"); } finally { logExportCsvBtn.disabled = false; }
+    });
+    // Day 15：操作日志详情弹窗
+    Array.prototype.forEach.call(container.querySelectorAll("[data-log-detail]"), function (button) {
+      button.addEventListener("click", async function () {
+        var logId = button.getAttribute("data-log-detail");
+        try {
+          var detailRes = await api("GET", "/api/v1/system/oper-logs/" + logId);
+          var row = (detailRes && detailRes.data) || {};
+          var kv = function (label, value) {
+            return '<div class="detail-item"><span class="detail-label">' + esc(label) + '</span><span class="detail-value">' + esc(value === null || value === undefined || value === "" ? "—" : value) + "</span></div>";
+          };
+          var okStatus = Number(row.status) === 0;
+          var body =
+            '<div class="detail-grid">' +
+            kv(t("colLogTime"), root.formatDateTime(row.oper_time)) +
+            kv(t("colLogUser"), row.oper_name) +
+            kv(t("colLogMethod"), row.request_method) +
+            kv(t("colLogAction"), row.title) +
+            kv(t("colLogPath"), row.oper_url) +
+            kv(t("colLogIp"), row.oper_ip) +
+            kv(t("colLogResult"), okStatus ? t("logSuccess") : t("logFail")) +
+            kv(t("colLogCost"), row.cost_time) +
+            "</div>" +
+            '<div class="detail-grid">' +
+            '<div class="detail-item" style="grid-column:1/-1"><span class="detail-label">' + esc(t("logParam")) + '</span><pre class="log-detail-json">' + esc(row.oper_param || "—") + "</pre></div>" +
+            '<div class="detail-item" style="grid-column:1/-1"><span class="detail-label">' + esc(t("logResult")) + '</span><pre class="log-detail-json">' + esc(row.json_result || "—") + "</pre></div>" +
+            (row.error_msg ? '<div class="detail-item" style="grid-column:1/-1"><span class="detail-label">' + esc(t("logError")) + '</span><pre class="log-detail-json">' + esc(row.error_msg) + "</pre></div>" : "") +
+            "</div>";
+          root.openModal({ title: t("logDetailTitle") + " · " + (row.oper_id || logId), size: "lg", body: body, footer: [{ label: t("close"), onClick: function (h) { h.close(); } }] });
+        } catch (error) { root.toast(t("opFailed", { msg: error.message }), "error"); }
+      });
     });
     container.querySelector("#log-prev").addEventListener("click", function () {
       if (logState.page > 1) {

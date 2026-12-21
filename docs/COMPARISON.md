@@ -449,7 +449,7 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 2. **真实大模型与向量库**：需 LLM API Key/额度与向量数据库（如 pgvector/Milvus/Qdrant）及 Embedding 模型；当前已做 OpenAI 兼容 `llm_complete` 可选接入与本地哈希词袋向量检索，未配置自动回退轻量模式。
 3. **真实中间件集群联调**：MinIO/S3、RocketMQ、EMQX/MQTT Broker、Flowable 集群需要服务器/Docker 资源与网络；当前已完成 SigV4 客户端（含 mock S3 测试）、事件队列、内嵌 MQTT Broker（含单测）、BPMN 引擎的本地可运行实现，尚未做集群高可用/压测/故障演练。
 4. **MES/物联网硬件**：OPC-UA/Modbus/PLC 采集网关、扫码枪、电子秤、摄像头（RTSP/GB28181 信令）、传感器等需要硬件与现场网络；当前以工单/报工/检验/安灯/遥测上报模拟数据闭环。
-5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 92 个元数据驱动六语言页面 + 通用数据表浏览器 + 561 个接口提供等价能力，而非像素级忠实复刻。
+5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 101 个六语言静态路由页面 + 通用数据表浏览器 + 639 个接口方法提供等价能力，并按 Batch B 逐模块 1:1 复刻（Day 16 已交付 `erp/wm` 第一批 12 Controller / 77 接口 / 9 页）。
 6. **生产部署加固与凭据**：必须替换演示账号、JWT 密钥、支付回调密钥，设置 `HEDE_ERP_ENV=production`、关闭验证码调试、配置 CORS 白名单/HTTPS/域名/备份与监控；这些依赖上线环境而非仓库代码，`/system/security/posture` 可逐项自检评分。
 7. **资质与外部系统直连**：银行银企直连、电子发票/税务接口、短信/邮件通道、统一身份认证（SSO/OAuth/LDAP）需要第三方授权与合规资质。
 8. **全量历史数据迁移**：仅迁移 25 张基础业务表；其余 600+ 表结构可通用访问，但真实历史数据清洗与专用业务规则需业务方提供数据字典与样本。
@@ -528,3 +528,16 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 安全收口 | 全局搜索按模块权限（`erp:material:`/`erp:client:`/`erp:so:`/`so:`/`prd:`）+ 角色菜单过滤；报表 JSON/CSV/Excel/原生 XLSX/图表输出复用字段级权限 HIDDEN/MASK；`erp::util::csv_escape` 统一防公式注入（= + - @ Tab CR 前置单引号）；清理约 50 处 `'000000'` 租户硬编码（租户一律取 `AuthContext`，`account_by_code`/`recalc_account` 按租户）；`CacheStore::set_nx/incr` 将防重放 nonce 与限流落 Redis |
 | 前端补齐 | 顶栏全局搜索、销售订单自动预留按钮、成本结转按钮、AQL 抽样计划页、行级数据作用域页、事件死信管理页、操作日志详情弹窗与 CSV 导出；`DICT18` 61 键 × 6 语言 |
 | 迁移与验收 | 迁移 `024_day15_frontend_pages_seed.sql`（页面 829~831 + 按钮 832~838 + 18 条菜单词条）；`phase20_test.py` 35/35、`e2e_phase17.py` 21/21；干净库 37 套 1,669 项全绿（后端 20 套 1,263 + 前端 17 套 406）；`cargo test` 18 项；最终干净库 671 表 / 371 菜单（6+92+273）/ 5,970 词条 995 键零缺失 |
+
+## Day 16 批次：erp/wm 仓储核心 1:1 复刻（第一批，2026-12-21）
+
+| 项 | 内容 |
+| --- | --- |
+| 范围依据 | `docs/coverage-matrix.json`：`erp/wm` 原版 58 Controller / 315 方法级接口；Day 16 前仅 11 控制器命中、精确匹配 0；本批按 Batch B 路线从缺口积分最高（409.5）的 `erp/wm` 开始 1:1 复刻 |
+| 后端（12 Controller / 77 接口） | `WmWarehouseController` 12（list/export/tree/assignment departments+managers/get/edit/3d/create/update/regenerate-code/remove）；`WmStorageAreaController` 7；`WmStorageLocationController` 9（含 batch-generate `R行C列L层`）；`WmArrivalNoticeController` 10（含 submit/receive/close-remainder/proc）；`WmArrivalNoticeLineController` 6；`WmPutawayRuleController` 6 + `WmPutawayRecommendationController` 2（GET/POST 同源容量推荐）；`WmPickingRuleController` 6；`WmBarcodeController` 6；`MaterialCodeController` 1（code/resolve）；`WmSnController` 9（事实不可变/禁删/手工操作拒绝/label）；`WmInventoryReportController` 3（summary/aging/turnover）。全部参数绑定 + `AuthContext.tenant_id` 隔离；导出为原生 XLSX（复用 `xlsx.rs`）；错误走 `common/src/i18n.rs` 新增 34 个 `wm.*` 键 |
+| 权限与种子 | 迁移 `025_day16_wm_master_seed.sql`：页面 840~848（/wm/warehouse、/wm/storage-area、/wm/storage-location、/wm/arrival-notice、/wm/putaway-rule、/wm/picking-rule、/wm/barcode、/wm/sn-archive、/wm/report）+ 按钮 850~881（`wm:warehouse:*`、`wm:storagearea:*`、`wm:storagelocation:*`、`wm:arrivalnotice:*`、`wm:putawayRule:*`、`wm:pickingRule:*`、`wm:barcode:*`、`wm:sn:*`）；`rbac.rs` 写接口按按钮权限点强制校验；六语言菜单词条 54 条；管理员/租户二管理员/仓管员授权 |
+| 数据与基础修复 | 修复 `infra::sales_order::list` 未按 `tenant_id` 过滤（`/api/v1/erp/so/orderheader/list` 与 legacy `/erp/so/orderheader/list` 均按登录租户隔离）；`migrate_mysql_data.py` 默认表补 `wm_storage_area`（26 行，182 个库位不再悬空，业务数据表 25→26）；`/api/v1/erp/common/options` 增补 `categories` |
+| 前端 | 新增 `poc/login-app/wm.js`（9 页面：仓库设置/库区/库位批量生成/到货通知/上架规则与推荐/拣货规则/条码/序列号档案/库存报表）+ `WM_TEXTS` 106 键 × 6 语言（`i18n.extend` 新增导出）+ `build.mjs`/`workspace.html` 接入；含英文与 RTL 验证 |
+| 验收 | `phase21_test.py` 137/137；`e2e_phase18.py` 39/39；干净库 39 套 1,845 项全绿（后端 21 套 1,400 + 前端 18 套 445）；`cargo test` 18 项；最终干净库（迁移 001~025）671 表 / 412 菜单（6 目录 + 101 页 + 305 按钮）/ 6,024 词条 1,004 键零缺失 / 2 租户 6 角色 6 用户 / 26 表业务数据 |
+| 覆盖变化 | 接口方法 561→639；精确匹配 19→96（+77）；控制器级命中 73→87（+14）；控制器级覆盖接口 672→754；`erp/wm`：控制器命中 11→25/58、接口命中 79→161、精确匹配 0→77、缺口 315→238、缺口积分 409.5→309.4；下一批继续 `erp/wm` 剩余（收货/检验/退货/生产收领退/委外/PDA/对账/估值等 33 Controller / 238 接口）或切入 `erp/prd` |
+| 已知边界 | 到货通知 `submit` 在无流程引擎回调条件下直接置 `APPROVED`（保留 `select_flow_id` 与 `proc` 查询）；`receive` 仅生成/复用草稿收货单与行（收货过账/检验/上架属后续批次）；上架推荐未实现原始容量未知时的“占用未知”细分（统一按 measure unknown 拒绝）；SN 标签返回标签 JSON 负载（不生成二维码 PNG） |

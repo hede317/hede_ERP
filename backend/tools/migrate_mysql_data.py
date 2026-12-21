@@ -30,6 +30,7 @@ DEFAULT_TABLES = [
     "bd_client",
     "bd_vendor",
     "wm_warehouse",
+    "wm_storage_area",
     "wm_storage_location",
     "gl_voucher",
     "gl_voucher_line",

@@ -24,10 +24,10 @@ const LINE_COLS: &str = "line_id, tenant_id, so_id, line_no, material_id, materi
     requested_date, promise_date, fulfilled_qty, production_qty, purchase_qty, reserved_qty, \
     line_status, linked_mo_id, warehouse_id, sort_order, remark, create_time, del_flag";
 
-const HEADER_LIST_FILTER: &str = "del_flag = '0' \
-    AND ($1::text IS NULL OR so_no ILIKE '%' || $1 || '%' OR COALESCE(client_name,'') ILIKE '%' || $1 || '%') \
-    AND ($2::text IS NULL OR order_status = $2) \
-    AND ($3::bigint IS NULL OR sales_rep_id = $3)";
+const HEADER_LIST_FILTER: &str = "del_flag = '0' AND tenant_id = $1 \
+    AND (CAST($2 AS text) IS NULL OR so_no ILIKE '%' || $2 || '%' OR COALESCE(client_name,'') ILIKE '%' || $2 || '%') \
+    AND (CAST($3 AS text) IS NULL OR order_status = $3) \
+    AND (CAST($4 AS bigint) IS NULL OR sales_rep_id = CAST($4 AS bigint))";
 
 fn amount_inputs(lines: &[SalesOrderLineInput]) -> Vec<LineInput> {
     lines
@@ -47,6 +47,7 @@ fn default_line_no(index: usize) -> String {
 
 pub async fn list(
     pool: &PgPool,
+    tenant_id: &str,
     keyword: Option<String>,
     status: Option<String>,
     sales_rep_id: Option<i64>,
@@ -56,9 +57,10 @@ pub async fn list(
     let offset = (page - 1) * page_size;
     let sql = format!(
         "SELECT {HEADER_COLS} FROM so_sales_order_header WHERE {HEADER_LIST_FILTER} \
-         ORDER BY so_id DESC LIMIT $4 OFFSET $5"
+         ORDER BY so_id DESC LIMIT $5 OFFSET $6"
     );
     let items = sqlx::query_as::<_, SalesOrderHeader>(sqlx::AssertSqlSafe(sql))
+        .bind(tenant_id)
         .bind(keyword.clone())
         .bind(status.clone())
         .bind(sales_rep_id)
@@ -70,6 +72,7 @@ pub async fn list(
     let count_sql =
         format!("SELECT COUNT(*) FROM so_sales_order_header WHERE {HEADER_LIST_FILTER}");
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql))
+        .bind(tenant_id)
         .bind(keyword)
         .bind(status)
         .bind(sales_rep_id)

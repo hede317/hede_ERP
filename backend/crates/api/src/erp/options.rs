@@ -53,6 +53,11 @@ pub async fn list(
          WHERE b.del_flag = '0' AND b.tenant_id = '{tenant}' ORDER BY b.bom_id DESC"
     );
     let boms = agg(&mut conn, &boms_sql).await?;
+    let categories_sql = format!(
+        "SELECT category_id, category_code, category_name FROM bd_material_category \
+         WHERE del_flag = '0' AND tenant_id = '{tenant}' ORDER BY category_code NULLS LAST, category_id"
+    );
+    let categories = agg(&mut conn, &categories_sql).await?;
     let tx_sql = format!(
         "SELECT DISTINCT tx_type FROM wm_material_stock_tx WHERE tx_type IS NOT NULL AND tx_type <> '' AND tenant_id = '{tenant}' ORDER BY tx_type"
     );
@@ -66,6 +71,7 @@ pub async fn list(
         "clients": clients,
         "materials": materials,
         "warehouses": warehouses,
+        "categories": categories,
         "boms": boms,
         "stockTxTypes": tx_types,
         "workshops": workshops,

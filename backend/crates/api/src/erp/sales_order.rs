@@ -62,7 +62,7 @@ pub async fn list(
         DataScope::SelfOnly => Some(auth.user_id),
         DataScope::All => None,
     };
-    let (items, total) = sales_order::list(&state.pool, query.keyword, query.status, rep_filter, page, page_size).await?;
+    let (items, total) = sales_order::list(&state.pool, &auth.tenant_id, query.keyword, query.status, rep_filter, page, page_size).await?;
     Ok(Json(ApiEnvelope::ok(PageData { items, total, page, page_size })))
 }
 

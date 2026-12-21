@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-20 22:32:59",
+  "generated_at": "2026-12-21 19:24:43",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 561,
+    "current_routes": 639,
     "current_tables": 671,
-    "current_menu_pages": 92,
-    "exact_matched_endpoints": 19,
-    "controller_matched_endpoints": 672,
-    "controllers_matched": 73,
+    "current_menu_pages": 101,
+    "exact_matched_endpoints": 96,
+    "controller_matched_endpoints": 754,
+    "controllers_matched": 87,
     "matched_tables": 639
   },
   "families": {
@@ -1516,14 +1516,14 @@
     },
     "erp/wm": {
       "controllers": 58,
-      "controllers_matched": 11,
+      "controllers_matched": 25,
       "endpoints": 315,
-      "endpoints_in_matched_controllers": 79,
-      "exact_matched": 0,
-      "missing": 315,
-      "cur_family_endpoints": 79,
+      "endpoints_in_matched_controllers": 161,
+      "exact_matched": 77,
+      "missing": 238,
+      "cur_family_endpoints": 157,
       "status": "部分实现（控制器对应）",
-      "score": 409.5,
+      "score": 309.4,
       "missing_controllers": [
         "AppPdaBasedataController",
         "AppPdaHandoverController",
@@ -1532,54 +1532,34 @@
         "AppPdaReturnController",
         "AppPdaStocktakingController",
         "AppPdaTodoController",
-        "MaterialCodeController",
-        "SerialIdentityController",
         "TraceRepairController",
-        "WmArrivalNoticeController",
-        "WmArrivalNoticeLineController",
-        "WmBarcodeController",
         "WmCertifiedArrivalNoticeController",
         "WmCertifiedReceiptDraftController",
         "WmCertifiedReceiptPostingController",
         "WmCertifiedReceiptRecoveryController",
         "WmCertifiedWarehouseReadController",
-        "WmInventoryReportController",
         "WmMaterialHandoverController",
         "WmMaterialReceiveController",
         "WmMaterialReceiveDetailController",
         "WmMaterialReceiveLineController",
         "WmMaterialReturnController",
         "WmMaterialReturnQualityController",
-        "WmPickingRuleController",
         "WmProductionIssueController",
         "WmProductionRecptController",
         "WmProductionRecptOrdinaryController",
-        "WmPutawayRecommendationController",
-        "WmPutawayRuleController",
         "WmRawCodeLabelController",
         "WmReceiptAmountCorrectionController",
         "WmSerialSelectionController",
-        "WmSnController",
         "WmStockAlertController",
         "WmStockReconciliationController",
         "WmStockTakingPlanController",
         "WmStockTakingRecountController",
-        "WmStorageAreaController",
-        "WmStorageLocationController",
         "WmSubcontractIssueController",
         "WmSubcontractReceiveController",
         "WmTraceAuthorizationController",
-        "WmValuationController",
-        "WmWarehouseController",
-        "WmWarehouseTwinController"
+        "WmValuationController"
       ],
       "sample_missing": [
-        {
-          "method": "POST",
-          "path": "/erp/wm/code/resolve",
-          "controller": "MaterialCodeController",
-          "perms": []
-        },
         {
           "method": "POST",
           "path": "/erp/wm/sn/reserve",
@@ -1631,42 +1611,50 @@
         },
         {
           "method": "GET",
-          "path": "/erp/wm/arrivalnotice/list",
-          "controller": "WmArrivalNoticeController",
+          "path": "/erp/wm/batch/list",
+          "controller": "WmBatchController",
           "perms": [
-            "wm:arrivalnotice:list"
+            "wm:batch:list"
           ]
         },
         {
           "method": "POST",
-          "path": "/erp/wm/arrivalnotice/export",
-          "controller": "WmArrivalNoticeController",
+          "path": "/erp/wm/batch/export",
+          "controller": "WmBatchController",
           "perms": [
-            "wm:arrivalnotice:export"
+            "wm:batch:export"
           ]
         },
         {
           "method": "GET",
-          "path": "/erp/wm/arrivalnotice/{id}",
-          "controller": "WmArrivalNoticeController",
+          "path": "/erp/wm/batch/{id}",
+          "controller": "WmBatchController",
           "perms": [
-            "wm:arrivalnotice:query"
+            "wm:batch:query"
           ]
         },
         {
           "method": "POST",
-          "path": "/erp/wm/arrivalnotice",
-          "controller": "WmArrivalNoticeController",
+          "path": "/erp/wm/batch",
+          "controller": "WmBatchController",
           "perms": [
-            "wm:arrivalnotice:add"
+            "wm:batch:add"
           ]
         },
         {
           "method": "PUT",
-          "path": "/erp/wm/arrivalnotice",
-          "controller": "WmArrivalNoticeController",
+          "path": "/erp/wm/batch",
+          "controller": "WmBatchController",
           "perms": [
-            "wm:arrivalnotice:edit"
+            "wm:batch:edit"
+          ]
+        },
+        {
+          "method": "DELETE",
+          "path": "/erp/wm/batch/{ids}",
+          "controller": "WmBatchController",
+          "perms": [
+            "wm:batch:remove"
           ]
         }
       ]
@@ -5585,6 +5573,396 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/erp/wm/warehouse/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/warehouse/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/warehouse/tree",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/warehouse/assignment/departments",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/warehouse/assignment/managers",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/warehouse",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/warehouse",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/warehouse/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/warehouse/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/warehouse/{id}/edit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/warehouse/{id}/3d",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/warehouse/{id}/regenerate-code",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/storagearea/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/storagearea/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/storagearea/list-by-warehouse/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/storagearea",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/storagearea",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/storagearea/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/storagearea/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/storagelocation/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/storagelocation/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/storagelocation/batch-generate",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/storagelocation/list-by-warehouse/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/storagelocation/list-by-area/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/storagelocation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/storagelocation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/storagelocation/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/storagelocation/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/arrivalnotice/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/arrivalnotice/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/arrivalnotice",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/arrivalnotice",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/arrivalnotice/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/arrivalnotice/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/arrivalnotice/{id}/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/arrivalnotice/{id}/receive",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/arrivalnotice/{id}/close-remainder",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/arrivalnotice/{id}/proc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/arrivalnoticeline/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/arrivalnoticeline/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/arrivalnoticeline",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/arrivalnoticeline",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/arrivalnoticeline/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/arrivalnoticeline/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/putawayrule/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/putawayrule/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/putawayrule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/putawayrule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/putawayrule/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/putawayrule/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/putaway-rule/recommendation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/putaway-rule/recommendation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/pickingrule/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/pickingrule/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/pickingrule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/pickingrule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/pickingrule/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/pickingrule/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/barcode/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/barcode/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/barcode",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/barcode",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/barcode/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/barcode/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/code/resolve",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sn/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/sn/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/sn",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/sn",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/sn/bindStock",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/sn/changeStatus",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/sn/unbindStock/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sn/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/sn/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sn/{id}/label",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/report/summary",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/report/aging",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/report/turnover",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/integration/webhooks",
       "file": "integration.rs"
     },
@@ -5843,6 +6221,17 @@
     "erp/wm|stocktx": 1,
     "erp/wm|salesissue": 8,
     "erp/prd|workorder": 10,
+    "erp/wm|warehouse": 12,
+    "erp/wm|storagearea": 7,
+    "erp/wm|storagelocation": 9,
+    "erp/wm|arrivalnotice": 10,
+    "erp/wm|arrivalnoticeline": 6,
+    "erp/wm|putawayrule": 8,
+    "erp/wm|pickingrule": 6,
+    "erp/wm|barcode": 6,
+    "erp/wm|code": 1,
+    "erp/wm|sn": 10,
+    "erp/wm|report": 3,
     "admin|integration": 13
   },
   "original_controllers": [

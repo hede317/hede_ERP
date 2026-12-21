@@ -282,6 +282,130 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
     if path.starts_with("/api/v1/erp/prd/bom-alternatives/") && is_del {
         return Some(&["prd:bom:alternate"]);
     }
+    // Day 16：erp/wm 仓储核心模块按钮级权限点（与原版 @SaCheckPermission 对齐）
+    if path.starts_with("/api/v1/erp/wm/warehouse") {
+        if path.ends_with("/regenerate-code") {
+            return Some(&["wm:warehouse:edit"]);
+        }
+        if path.ends_with("/export") {
+            return Some(&["wm:warehouse:export"]);
+        }
+        if path == "/api/v1/erp/wm/warehouse" && is_post {
+            return Some(&["wm:warehouse:add"]);
+        }
+        if is_del {
+            return Some(&["wm:warehouse:remove"]);
+        }
+        return Some(&["wm:warehouse:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/storagearea") {
+        if path.ends_with("/export") {
+            return Some(&["wm:storagearea:export"]);
+        }
+        if path == "/api/v1/erp/wm/storagearea" && is_post {
+            return Some(&["wm:storagearea:add"]);
+        }
+        if is_del {
+            return Some(&["wm:storagearea:remove"]);
+        }
+        return Some(&["wm:storagearea:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/storagelocation") {
+        if path.ends_with("/batch-generate") {
+            return Some(&["wm:storagelocation:add"]);
+        }
+        if path.ends_with("/export") {
+            return Some(&["wm:storagelocation:export"]);
+        }
+        if path == "/api/v1/erp/wm/storagelocation" && is_post {
+            return Some(&["wm:storagelocation:add"]);
+        }
+        if is_del {
+            return Some(&["wm:storagelocation:remove"]);
+        }
+        return Some(&["wm:storagelocation:edit"]);
+    }
+    if path == "/api/v1/erp/wm/arrivalnotice" || path.starts_with("/api/v1/erp/wm/arrivalnotice/") {
+        if path.ends_with("/submit") {
+            return Some(&["wm:arrivalnotice:submit"]);
+        }
+        if path.ends_with("/receive") {
+            return Some(&["wm:arrivalnotice:query", "wm:receive:list", "wm:receive:query", "wm:receive:add"]);
+        }
+        if path.ends_with("/close-remainder") {
+            return Some(&["wm:arrivalnotice:edit"]);
+        }
+        if path.ends_with("/export") {
+            return Some(&["wm:arrivalnotice:export"]);
+        }
+        if path == "/api/v1/erp/wm/arrivalnotice" && is_post {
+            return Some(&["wm:arrivalnotice:add"]);
+        }
+        if is_del {
+            return Some(&["wm:arrivalnotice:remove"]);
+        }
+        return Some(&["wm:arrivalnotice:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/arrivalnoticeline") {
+        if path.ends_with("/export") {
+            return Some(&["wm:arrivalnotice:export"]);
+        }
+        if path == "/api/v1/erp/wm/arrivalnoticeline" && is_post {
+            return Some(&["wm:arrivalnotice:add"]);
+        }
+        if is_del {
+            return Some(&["wm:arrivalnotice:remove"]);
+        }
+        return Some(&["wm:arrivalnotice:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/putawayrule") || path.starts_with("/api/v1/erp/wm/putaway-rule") {
+        if path.ends_with("/recommendation") {
+            return Some(&["wm:putawayRule:query"]);
+        }
+        if path.ends_with("/export") {
+            return Some(&["wm:putawayRule:export"]);
+        }
+        if path == "/api/v1/erp/wm/putawayrule" && is_post {
+            return Some(&["wm:putawayRule:add"]);
+        }
+        if is_del {
+            return Some(&["wm:putawayRule:remove"]);
+        }
+        return Some(&["wm:putawayRule:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/pickingrule") || path.starts_with("/api/v1/erp/wm/picking-rule") {
+        if path.ends_with("/export") {
+            return Some(&["wm:pickingRule:export"]);
+        }
+        if path == "/api/v1/erp/wm/pickingrule" && is_post {
+            return Some(&["wm:pickingRule:add"]);
+        }
+        if is_del {
+            return Some(&["wm:pickingRule:remove"]);
+        }
+        return Some(&["wm:pickingRule:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/barcode") {
+        if path.ends_with("/export") {
+            return Some(&["wm:barcode:export"]);
+        }
+        if path == "/api/v1/erp/wm/barcode" && is_post {
+            return Some(&["wm:barcode:add"]);
+        }
+        if is_del {
+            return Some(&["wm:barcode:remove"]);
+        }
+        return Some(&["wm:barcode:edit"]);
+    }
+    if path == "/api/v1/erp/wm/sn" || path.starts_with("/api/v1/erp/wm/sn/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:sn:export"]);
+        }
+        if is_del {
+            return Some(&["wm:sn:remove"]);
+        }
+        return Some(&["wm:sn:edit"]);
+    }
     None
 }
 

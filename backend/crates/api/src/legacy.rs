@@ -120,11 +120,13 @@ async fn material_remove(
 
 async fn order_list(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<OrderListQuery>,
 ) -> Json<Value> {
     let (page, page_size) = page_params(query.page, query.page_size);
     match sales_order::list(
         &state.pool,
+        &auth.tenant_id,
         query.keyword,
         query.status,
         None,

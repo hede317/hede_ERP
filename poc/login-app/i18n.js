@@ -8473,6 +8473,12 @@
     formatDateTime: formatDateTime,
     formatDate: formatDate,
     loadEntries: loadEntries,
+    extend: function (dict) {
+      Object.keys(dict || {}).forEach(function (code) {
+        if (!DICT[code]) return;
+        Object.keys(dict[code]).forEach(function (key) { DICT[code][key] = dict[code][key]; });
+      });
+    },
     has: function (key) { return DICT[current][key] !== undefined || extra[key] !== undefined; }
   };
 })(window);

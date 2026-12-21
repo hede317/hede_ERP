@@ -289,8 +289,8 @@ check("translator routers exclude new pages", "/prd/sampling-plans" not in tr2 a
 st, r = call("/api/v1/system/i18n/coverage", token=admin)
 cov = r.get("data") or {}
 ns = {n.get("namespace"): n for n in (cov.get("namespaces") or [])}
-check("i18n coverage 995 keys / 5970 entries zero missing", st == 200 and cov.get("keyCount") == 995 and cov.get("entriesTotal") == 5970 and all(v == 0 for v in (cov.get("missing") or {}).values()), (cov.get("keyCount"), cov.get("entriesTotal"), cov.get("missing")))
-check("menu namespace keys 364", (ns.get("menu") or {}).get("keys") == 364, {k: v.get("keys") for k, v in ns.items()})
+check("i18n coverage 1004 keys / 6024 entries zero missing", st == 200 and cov.get("keyCount") == 1004 and cov.get("entriesTotal") == 6024 and all(v == 0 for v in (cov.get("missing") or {}).values()), (cov.get("keyCount"), cov.get("entriesTotal"), cov.get("missing")))
+check("menu namespace keys 373", (ns.get("menu") or {}).get("keys") == 373, {k: v.get("keys") for k, v in ns.items()})
 
 print()
 print("Day 15 phase20 result: PASS %d / FAIL %d" % (P, F))

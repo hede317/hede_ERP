@@ -76,7 +76,7 @@ def main():
     check("buyer roles & perms", info_b["data"]["roles"] == ["buyer"] and "pu:order:list" in info_b["data"]["permissions"] and "fin:voucher:list" not in info_b["data"]["permissions"], info_b["data"])
     _, ra = call("/getRouters?lang=zh", token=admin)
     groups = [r["path"] for r in ra["data"]]
-    check("admin routers 7 top / 101 pages", len(ra["data"]) == 7 and page_count(ra["data"]) == 101, (groups, page_count(ra["data"])))
+    check("admin routers 7 top / 107 pages", len(ra["data"]) == 7 and page_count(ra["data"]) == 107, (groups, page_count(ra["data"])))
     check("admin routers have pu/prd/system-users", "/pu" in groups and "/prd" in groups and any(c["path"] == "/system/users" for r in ra["data"] for c in r.get("children", [])), groups)
     _, rb = call("/getRouters?lang=en", token=buyer)
     b_groups = [r["path"] for r in rb["data"]]
@@ -124,12 +124,12 @@ def main():
     print("== System: roles CRUD ==")
     _, r = call("/api/v1/system/roles?page=1&pageSize=20", token=admin)
     check("roles list 5", r["data"]["total"] == 5, r["data"].get("total"))
-    st, r = call("/api/v1/system/roles", "POST", {"roleName": "临时角色", "roleKey": "temp_role", "roleSort": 9, "menuIds": [1, 100, 101]}, token=admin)
-    check("create role", st == 200 and r["data"]["role_key"] == "temp_role" and sorted(r["data"]["menu_ids"]) == [1, 100, 101], r)
+    st, r = call("/api/v1/system/roles", "POST", {"roleName": "临时角色", "roleKey": "temp_role", "roleSort": 9, "menuIds": [1, 100, 107]}, token=admin)
+    check("create role", st == 200 and r["data"]["role_key"] == "temp_role" and sorted(r["data"]["menu_ids"]) == [1, 100, 107], r)
     temp_role = r["data"]["role_id"] if st == 200 else 0
     st, r = call("/api/v1/system/roles", "POST", {"roleName": "dup", "roleKey": "temp_role"}, token=admin)
     check("duplicate role key rejected", st == 400, r)
-    st, r = call(f"/api/v1/system/roles/{temp_role}", "PUT", {"roleName": "临时角色改", "menuIds": [1, 100, 101, 201]}, token=admin)
+    st, r = call(f"/api/v1/system/roles/{temp_role}", "PUT", {"roleName": "临时角色改", "menuIds": [1, 100, 107, 201]}, token=admin)
     check("update role", st == 200 and r["data"]["role_name"] == "临时角色改" and 201 in r["data"]["menu_ids"], r)
     st, r = call(f"/api/v1/system/roles/{temp_role}", "DELETE", token=admin)
     check("delete role", st == 200, r)
@@ -140,7 +140,7 @@ def main():
 
     print("== System: menus CRUD ==")
     _, r = call("/api/v1/system/menus?lang=en", token=admin)
-    check("menus list 412 localized (pages + buttons)", len(r["data"]) == 412 and any(m["menu_id"] == 501 and m["title"] == "Purchase Orders" for m in r["data"]) and any(m["menu_id"] == 511 and m["perms"] == "pu:order:add" for m in r["data"]), len(r["data"]))
+    check("menus list 431 localized (pages + buttons)", len(r["data"]) == 431 and any(m["menu_id"] == 501 and m["title"] == "Purchase Orders" for m in r["data"]) and any(m["menu_id"] == 511 and m["perms"] == "pu:order:add" for m in r["data"]), len(r["data"]))
     st, r = call("/api/v1/system/menus?lang=zh", "POST", {"menuName": "测试页面", "parentId": 400, "orderNum": 9, "path": "/system/test", "component": "system/test", "menuType": "C", "icon": "system", "perms": "system:test:list"}, token=admin)
     check("create menu", st == 200 and r["data"]["menu_name"] == "测试页面", r)
     test_menu = r["data"]["menu_id"] if st == 200 else 0

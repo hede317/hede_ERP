@@ -406,6 +406,70 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
         }
         return Some(&["wm:sn:edit"]);
     }
+    // Day 17 / Batch B-2：erp/wm 第二批按钮级权限点
+    if path.starts_with("/api/v1/app/pda/") {
+        if path.ends_with("/recount") {
+            return Some(&["wm:stocktaking:recount"]);
+        }
+        return Some(&["wm:stocktaking:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/stocktaking") {
+        if path.ends_with("/recount") {
+            return Some(&["wm:stocktaking:recount"]);
+        }
+        if path.ends_with("/export") {
+            return Some(&["wm:stocktaking:export"]);
+        }
+        if path == "/api/v1/erp/wm/stocktaking" && is_post {
+            return Some(&["wm:stocktaking:add"]);
+        }
+        if is_del {
+            return Some(&["wm:stocktaking:remove"]);
+        }
+        return Some(&["wm:stocktaking:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/reconciliation") {
+        if path.ends_with("/export") {
+            return Some(&["wm:reconciliation:export"]);
+        }
+        if is_del {
+            return Some(&["wm:reconciliation:remove"]);
+        }
+        return Some(&["wm:reconciliation:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/valuation") {
+        if path.ends_with("/export") {
+            return Some(&["wm:valuation:export"]);
+        }
+        return Some(&["wm:valuation:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/stock-alert") {
+        if path.ends_with("/export") {
+            return Some(&["wm:stockAlert:export"]);
+        }
+        if is_del {
+            return Some(&["wm:stockAlert:remove"]);
+        }
+        return Some(&["wm:stockAlert:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/return-quality") {
+        return Some(&["wm:materialReturn:qualityRelease"]);
+    }
+    if path == "/api/v1/erp/wm/return" || path.starts_with("/api/v1/erp/wm/return/") {
+        if path == "/api/v1/erp/wm/return" && is_post {
+            return Some(&["wm:materialReturn:add"]);
+        }
+        return Some(&["wm:materialReturn:edit"]);
+    }
+    if path == "/api/v1/erp/wm/handover" || path.starts_with("/api/v1/erp/wm/handover/") {
+        if path == "/api/v1/erp/wm/handover" && is_post {
+            return Some(&["wm:materialHandover:add"]);
+        }
+        return Some(&["wm:materialHandover:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/trace/repair/audit") {
+        return Some(&["wm:trace:audit"]);
+    }
     None
 }
 

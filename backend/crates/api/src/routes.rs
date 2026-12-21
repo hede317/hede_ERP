@@ -53,6 +53,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/api/v1/system/i18n", i18n_admin::router())
         .nest("/api/v1/system", system::router())
         .nest("/api/v1/erp", erp::router())
+        .nest("/api/v1/app/pda", erp::pda_router())
         .nest("/api/v1/integration", integration::router())
         .nest("/erp", legacy::router())
         .with_state(state)

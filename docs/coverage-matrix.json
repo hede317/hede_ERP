@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-21 19:24:43",
+  "generated_at": "2026-12-21 20:24:41",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 639,
+    "current_routes": 682,
     "current_tables": 671,
-    "current_menu_pages": 101,
-    "exact_matched_endpoints": 96,
-    "controller_matched_endpoints": 754,
-    "controllers_matched": 87,
+    "current_menu_pages": 107,
+    "exact_matched_endpoints": 138,
+    "controller_matched_endpoints": 806,
+    "controllers_matched": 98,
     "matched_tables": 639
   },
   "families": {
@@ -1516,21 +1516,18 @@
     },
     "erp/wm": {
       "controllers": 58,
-      "controllers_matched": 25,
+      "controllers_matched": 36,
       "endpoints": 315,
-      "endpoints_in_matched_controllers": 161,
-      "exact_matched": 77,
-      "missing": 238,
-      "cur_family_endpoints": 157,
+      "endpoints_in_matched_controllers": 213,
+      "exact_matched": 119,
+      "missing": 196,
+      "cur_family_endpoints": 200,
       "status": "部分实现（控制器对应）",
-      "score": 309.4,
+      "score": 254.8,
       "missing_controllers": [
         "AppPdaBasedataController",
-        "AppPdaHandoverController",
         "AppPdaIssueController",
         "AppPdaReceiveController",
-        "AppPdaReturnController",
-        "AppPdaStocktakingController",
         "AppPdaTodoController",
         "TraceRepairController",
         "WmCertifiedArrivalNoticeController",
@@ -1538,26 +1535,18 @@
         "WmCertifiedReceiptPostingController",
         "WmCertifiedReceiptRecoveryController",
         "WmCertifiedWarehouseReadController",
-        "WmMaterialHandoverController",
         "WmMaterialReceiveController",
         "WmMaterialReceiveDetailController",
         "WmMaterialReceiveLineController",
-        "WmMaterialReturnController",
-        "WmMaterialReturnQualityController",
         "WmProductionIssueController",
         "WmProductionRecptController",
         "WmProductionRecptOrdinaryController",
         "WmRawCodeLabelController",
         "WmReceiptAmountCorrectionController",
         "WmSerialSelectionController",
-        "WmStockAlertController",
-        "WmStockReconciliationController",
-        "WmStockTakingPlanController",
-        "WmStockTakingRecountController",
         "WmSubcontractIssueController",
         "WmSubcontractReceiveController",
-        "WmTraceAuthorizationController",
-        "WmValuationController"
+        "WmTraceAuthorizationController"
       ],
       "sample_missing": [
         {
@@ -1583,30 +1572,6 @@
           "controller": "SerialIdentityController",
           "perms": [
             "wm:sn:edit"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/wm/trace/repair/runs",
-          "controller": "TraceRepairController",
-          "perms": [
-            "wm:trace:query"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/wm/trace/repair/runs/{id}",
-          "controller": "TraceRepairController",
-          "perms": [
-            "wm:trace:query"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/wm/trace/repair/audit",
-          "controller": "TraceRepairController",
-          "perms": [
-            "wm:trace:audit"
           ]
         },
         {
@@ -1655,6 +1620,30 @@
           "controller": "WmBatchController",
           "perms": [
             "wm:batch:remove"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/wm/batch/code/{batchCode}",
+          "controller": "WmBatchController",
+          "perms": [
+            "wm:batch:query"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/erp/wm/batch/createBatch",
+          "controller": "WmBatchController",
+          "perms": [
+            "wm:batch:add"
+          ]
+        },
+        {
+          "method": "PUT",
+          "path": "/erp/wm/batch/updateQuantity",
+          "controller": "WmBatchController",
+          "perms": [
+            "wm:batch:edit"
           ]
         }
       ]
@@ -3360,6 +3349,11 @@
       "method": "DELETE",
       "path": "/api/v1/system/configs/{config_id}",
       "file": "system.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stocktaking/{id}/recount",
+      "file": "erp/mod.rs"
     },
     {
       "method": "GET",
@@ -5963,6 +5957,216 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/erp/wm/stocktaking/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stocktaking/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/stocktaking/generateLines/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/stocktaking/postAdjustment/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stocktaking/submit/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/stocktaking/proc/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stocktaking",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/stocktaking",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/stocktaking/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/stocktaking/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/stocktaking/{id}/recount",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/reconciliation/latest-run",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/reconciliation/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/reconciliation/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/reconciliation/reconcile",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/reconciliation/reconcile/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/reconciliation/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/reconciliation/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/valuation/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/valuation/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/valuation/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/stock-alert/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stock-alert/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stock-alert/check",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stock-alert/handle/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/stock-alert",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/stock-alert/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/stock-alert/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/return/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/return/issue-sources",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/return/target-locations",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/return",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/return/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/return-quality/{id}/lines/{line_id}/release",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/handover/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/handover",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/handover/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/code/label/material/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/code/label/document/{doc_type}/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/trace/repair/runs",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/trace/repair/runs/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/trace/repair/audit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/integration/webhooks",
       "file": "integration.rs"
     },
@@ -6126,6 +6330,7 @@
     "system|cache": 2,
     "system|security": 1,
     "system|config": 4,
+    "erp/wm|stocktaking": 12,
     "erp/bd|material": 10,
     "erp/so|orderheader": 19,
     "erp/fin|account": 4,
@@ -6229,9 +6434,16 @@
     "erp/wm|putawayrule": 8,
     "erp/wm|pickingrule": 6,
     "erp/wm|barcode": 6,
-    "erp/wm|code": 1,
+    "erp/wm|code": 3,
     "erp/wm|sn": 10,
     "erp/wm|report": 3,
+    "erp/wm|reconciliation": 7,
+    "erp/wm|valuation": 3,
+    "erp/wm|stockalert": 7,
+    "erp/wm|return": 5,
+    "erp/wm|returnquality": 1,
+    "erp/wm|handover": 3,
+    "erp/wm|trace": 3,
     "admin|integration": 13
   },
   "original_controllers": [

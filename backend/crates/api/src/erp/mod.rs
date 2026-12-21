@@ -29,6 +29,11 @@ pub mod warehouse_day8;
 pub mod warehouse_docs;
 pub mod warehouse_extra;
 pub mod wm_master;
+pub mod wm_ops;
+
+pub fn pda_router() -> Router<AppState> {
+    Router::new().route("/wm/stocktaking/{id}/recount", post(wm_ops::stocktaking_recount))
+}
 
 use axum::routing::{get, post, put};
 use axum::Router;
@@ -508,6 +513,45 @@ pub fn router() -> Router<AppState> {
         .route("/wm/report/summary", get(wm_master::inventory_report_summary))
         .route("/wm/report/aging", get(wm_master::inventory_report_aging))
         .route("/wm/report/turnover", get(wm_master::inventory_report_turnover))
+        // ---- Day 17 / Batch B-2：erp/wm 仓储第二批（原版 10 Controller / 43 路由） ----
+        .route("/wm/stocktaking/list", get(wm_ops::stocktaking_list))
+        .route("/wm/stocktaking/export", post(wm_ops::stocktaking_export))
+        .route("/wm/stocktaking/generateLines/{id}", put(wm_ops::stocktaking_generate_lines))
+        .route("/wm/stocktaking/postAdjustment/{id}", put(wm_ops::stocktaking_post_adjustment))
+        .route("/wm/stocktaking/submit/{id}", post(wm_ops::stocktaking_submit))
+        .route("/wm/stocktaking/proc/{id}", get(wm_ops::stocktaking_proc))
+        .route("/wm/stocktaking", post(wm_ops::stocktaking_create).put(wm_ops::stocktaking_update))
+        .route("/wm/stocktaking/{id}", get(wm_ops::stocktaking_get).delete(wm_ops::stocktaking_remove))
+        .route("/wm/stocktaking/{id}/recount", put(wm_ops::stocktaking_recount))
+        .route("/wm/reconciliation/latest-run", get(wm_ops::reconciliation_latest_run))
+        .route("/wm/reconciliation/list", get(wm_ops::reconciliation_list))
+        .route("/wm/reconciliation/export", post(wm_ops::reconciliation_export))
+        .route("/wm/reconciliation/reconcile", post(wm_ops::reconciliation_reconcile))
+        .route("/wm/reconciliation/reconcile/{id}", post(wm_ops::reconciliation_reconcile_material))
+        .route("/wm/reconciliation/{id}", get(wm_ops::reconciliation_get).delete(wm_ops::reconciliation_remove))
+        .route("/wm/valuation/list", get(wm_ops::valuation_list))
+        .route("/wm/valuation/export", post(wm_ops::valuation_export))
+        .route("/wm/valuation/{id}", get(wm_ops::valuation_get))
+        .route("/wm/stock-alert/list", get(wm_ops::stock_alert_list))
+        .route("/wm/stock-alert/export", post(wm_ops::stock_alert_export))
+        .route("/wm/stock-alert/check", post(wm_ops::stock_alert_check))
+        .route("/wm/stock-alert/handle/{id}", post(wm_ops::stock_alert_handle))
+        .route("/wm/stock-alert", put(wm_ops::stock_alert_update))
+        .route("/wm/stock-alert/{id}", get(wm_ops::stock_alert_get).delete(wm_ops::stock_alert_remove))
+        .route("/wm/return/list", get(wm_ops::material_return_list))
+        .route("/wm/return/issue-sources", get(wm_ops::material_return_issue_sources))
+        .route("/wm/return/target-locations", get(wm_ops::material_return_target_locations))
+        .route("/wm/return", post(wm_ops::material_return_create))
+        .route("/wm/return/{id}", get(wm_ops::material_return_get))
+        .route("/wm/return-quality/{id}/lines/{line_id}/release", post(wm_ops::material_return_quality_release))
+        .route("/wm/handover/list", get(wm_ops::material_handover_list))
+        .route("/wm/handover", post(wm_ops::material_handover_create))
+        .route("/wm/handover/{id}", get(wm_ops::material_handover_get))
+        .route("/wm/code/label/material/{id}", get(wm_ops::code_label_material))
+        .route("/wm/code/label/document/{doc_type}/{id}", get(wm_ops::code_label_document))
+        .route("/wm/trace/repair/runs", get(wm_ops::trace_repair_runs))
+        .route("/wm/trace/repair/runs/{id}", get(wm_ops::trace_repair_run_detail))
+        .route("/wm/trace/repair/audit", post(wm_ops::trace_repair_audit))
 }
 
 pub(crate) fn page_params(page: Option<i64>, page_size: Option<i64>) -> (i64, i64) {

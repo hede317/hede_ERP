@@ -1,6 +1,6 @@
 # hede_ERP 原版复刻覆盖矩阵（机器生成）
 
-> 生成时间：2026-12-21 19:24:43　生成命令：`python3 backend/tools/coverage_matrix.py`
+> 生成时间：2026-12-21 20:24:41　生成命令：`python3 backend/tools/coverage_matrix.py`
 > 原版仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/nexus-erp`　当前仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/hede_ERP`
 > 本文件由脚本扫描源码与数据库生成，可随时复跑核对；机器可读明细见 [coverage-matrix.json](coverage-matrix.json)。
 
@@ -8,11 +8,11 @@
 
 | 维度 | 原版 NexusERP | hede_ERP 现状 | 覆盖率 / 说明 |
 | --- | --- | --- | --- |
-| Controller | **404 个**（`*Controller.java`） | Rust 按领域模块组织（`backend/crates/api/src/erp/*` 等） | 控制器级对应 **87 / 403**（21.6%，启发式：同 scope 资源名匹配） |
-| 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **639 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **96** 个（3.6%）；控制器级覆盖接口 **754** 个（28.2%） |
-| 前端 Vue 文件 | **679 个**（`plus-ui/src/**/*.vue`，其中 `views/` 477 个） | 静态六语言前端 + 动态菜单 **101 个页面**（另有 6 目录 + 305 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |
+| Controller | **404 个**（`*Controller.java`） | Rust 按领域模块组织（`backend/crates/api/src/erp/*` 等） | 控制器级对应 **98 / 403**（24.3%，启发式：同 scope 资源名匹配） |
+| 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **682 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **138** 个（5.2%）；控制器级覆盖接口 **806** 个（30.1%） |
+| 前端 Vue 文件 | **679 个**（`plus-ui/src/**/*.vue`，其中 `views/` 477 个） | 静态六语言前端 + 动态菜单 **107 个页面**（另有 6 目录 + 318 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |
 | 数据表 | **639 张**（`script/sql/**/*.sql` 去重） | **671 张**（db，不含 `_sqlx_migrations`） | 原版表已建 **639 / 639**（100.0%）；扩展表 **32** 张（国际化/对接/工作流/扩展模块） |
-| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **6024 条**；迁移至 **V25**；2 租户 / 6 角色 / 6 用户 | 六语言差异化能力 |
+| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **6060 条**；迁移至 **V26**；2 租户 / 6 角色 / 6 用户 | 六语言差异化能力 |
 
 > 口径说明：原版接口数按源码注解逐个解析（去注释；一个方法注解若声明多个 HTTP method 分别计数）；当前接口数按 `.route(...)` 注册的 HTTP 方法解析。两边的数字都可以用本脚本复跑核对。
 
@@ -23,7 +23,7 @@
 | 优先级 | 模块族 | 原版接口 | 精确匹配 | 控制器对应 | 当前同模块接口 | 状态 | 缺口积分 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `mes` | 506 | 0 | 11/75 | 52 | 部分实现（控制器对应） | 607.2 |
-| 2 | `erp/wm` | 315 | 77 | 25/58 | 157 | 部分实现（控制器对应） | 309.4 |
+| 2 | `erp/wm` | 315 | 119 | 36/58 | 200 | 部分实现（控制器对应） | 254.8 |
 | 3 | `ai` | 246 | 0 | 0/36 | 15 | 同模块已起步（资源未对上） | 246.0 |
 | 4 | `system` | 176 | 1 | 13/27 | 75 | 部分实现（控制器对应） | 210.0 |
 | 5 | `erp/prd` | 140 | 0 | 2/16 | 63 | 部分实现（控制器对应） | 182.0 |
@@ -55,7 +55,7 @@
 | 模块族 | 未覆盖接口 | 控制器命中 | 未对应 Controller（前 8） | 未覆盖接口样本（method path） |
 | --- | --- | --- | --- | --- |
 | `mes` | 506 | 11/75 | AppPdaEqController、AppPdaEqMaintController、AppPdaQcAqlController、AppPdaReportController、AppPdaScheduleV2Controller、AppPdaSnController、BusinessLabelPrintController、DcCollectionPointController | `GET /mes/eq/equipment/{equipmentId}/bindings`<br>`POST /mes/eq/equipment/{equipmentId}/bindings`<br>`POST /mes/eq/equipment/{equipmentId}/bindings/{bindingId}/unbind`<br>`GET /mes/eq/equipment/{equipmentId}/incidents` |
-| `erp/wm` | 238 | 25/58 | AppPdaBasedataController、AppPdaHandoverController、AppPdaIssueController、AppPdaReceiveController、AppPdaReturnController、AppPdaStocktakingController、AppPdaTodoController、TraceRepairController | `POST /erp/wm/sn/reserve`<br>`POST /erp/wm/sn/{identityId}/retire`<br>`POST /erp/wm/sn/{identityId}/aliases`<br>`GET /erp/wm/trace/repair/runs` |
+| `erp/wm` | 196 | 36/58 | AppPdaBasedataController、AppPdaIssueController、AppPdaReceiveController、AppPdaTodoController、TraceRepairController、WmCertifiedArrivalNoticeController、WmCertifiedReceiptDraftController、WmCertifiedReceiptPostingController | `POST /erp/wm/sn/reserve`<br>`POST /erp/wm/sn/{identityId}/retire`<br>`POST /erp/wm/sn/{identityId}/aliases`<br>`GET /erp/wm/batch/list` |
 | `ai` | 246 | 0/36 | AiAbRunController、AiAbTestController、AiApplicationController、AiAssistantPresetController、AiCallLedgerController、AiChatController、AiChatRequestController、AiConfigController | `GET /ai/ab-test/capabilities`<br>`POST /ai/ab-test/{definitionId}/runs`<br>`GET /ai/ab-test/runs`<br>`GET /ai/ab-test/runs/{runId}` |
 | `system` | 175 | 13/27 | AppAgreementController、SysAutoCodeController、SysAutoCodePartController、SysAutoCodeRuleController、SysClientController、SysDicAreaController、SysDictDataController、SysDictTypeController | `POST /app/agreement/agree`<br>`GET /app/agreement/agreed`<br>`GET /app/notice/latest`<br>`GET /monitor/cache` |
 | `erp/prd` | 140 | 2/16 | PrdCapacityCalendarController、PrdDirectComponentLinkController、PrdMaterialRequirementController、PrdProductionReportController、PrdReworkOrderController、PrdScheduleController、PrdScheduleV2Controller、PrdShortageRiskController | `GET /erp/prd/capacityCalendar/list`<br>`POST /erp/prd/capacityCalendar/export`<br>`GET /erp/prd/capacityCalendar/{calendarId}`<br>`POST /erp/prd/capacityCalendar` |
@@ -110,14 +110,14 @@
 | `views/mes/ncr` | 6 |
 | `views/mes/dc` | 5 |
 
-- 当前 `sys_menu` 页面 101 个（六语言动态菜单，方案 B 静态页），按菜单 path 首段分布：`/system` 28、`/wm` 21、`/prd` 19、`/fin` 14、`/so` 8、`/pu` 6、`/bd` 4、`/index` 1
+- 当前 `sys_menu` 页面 107 个（六语言动态菜单，方案 B 静态页），按菜单 path 首段分布：`/system` 28、`/wm` 27、`/prd` 19、`/fin` 14、`/so` 8、`/pu` 6、`/bd` 4、`/index` 1
 
 ## 6. 下一批执行建议（由矩阵自动排序）
 
 | 批次 | 范围 | 依据 |
 | --- | --- | --- |
 | Batch A（安全/质量收口） | 已完成（Day 15）：搜索权限过滤、导出 HIDDEN/MASK 与 CSV 注入、租户硬编码清理、nonce/限流 Redis 化、Day 14 新功能 7 个前端页 | 不新增路由但消除 P0/P1 风险；后续每批继续滚动复查 |
-| Batch B（ERP 主链 1:1） | `erp/wm`（缺 238）、`erp/prd`（缺 140）、`erp/bd`（缺 138）、`erp/pu`（缺 114）、`erp/sch`（缺 109）、`erp/fin`（缺 81） | 缺口积分最高的 ERP 核心域 |
+| Batch B（ERP 主链 1:1） | `erp/wm`（缺 196）、`erp/prd`（缺 140）、`erp/bd`（缺 138）、`erp/pu`（缺 114）、`erp/sch`（缺 109）、`erp/fin`（缺 81） | 缺口积分最高的 ERP 核心域 |
 | Batch C（外围模块） | `mes`（缺 506）、`ai`（缺 246）、`system`（缺 175）、`iot`（缺 180）、`workflow`（缺 143）、`report`（缺 92） | 非 ERP 模块缺口排序 |
 | Batch D（前端方案 B） | 按第 5 节页面清单，逐模块补齐当前 89 页之外的页面 | 页面覆盖矩阵 |
 

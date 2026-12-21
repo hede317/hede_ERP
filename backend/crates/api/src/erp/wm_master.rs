@@ -78,29 +78,29 @@ pub struct WmQuery {
 }
 
 impl WmQuery {
-    fn paging(&self) -> (i64, i64) {
+    pub(crate) fn paging(&self) -> (i64, i64) {
         let page = self.page.or(self.page_num).unwrap_or(1).max(1);
         let size = self.page_size.unwrap_or(10).clamp(1, 200);
         (page, size)
     }
-    fn kw(&self) -> Option<String> {
+    pub(crate) fn kw(&self) -> Option<String> {
         self.keyword
             .as_ref()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
     }
-    fn st(&self) -> Option<String> {
+    pub(crate) fn st(&self) -> Option<String> {
         self.status
             .as_ref()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
     }
-    fn flag_str(&self) -> Option<String> {
+    pub(crate) fn flag_str(&self) -> Option<String> {
         self.enable_flag.map(|v| v.to_string())
     }
 }
 
-fn txt(body: &Value, key: &str) -> Option<String> {
+pub(crate) fn txt(body: &Value, key: &str) -> Option<String> {
     for raw in [body.get(camel(key)), body.get(key)].into_iter().flatten() {
         match raw {
             Value::String(s) => {
@@ -116,15 +116,15 @@ fn txt(body: &Value, key: &str) -> Option<String> {
     None
 }
 
-fn int_of(body: &Value, key: &str) -> Option<i64> {
+pub(crate) fn int_of(body: &Value, key: &str) -> Option<i64> {
     txt(body, key).and_then(|v| v.parse::<i64>().ok())
 }
 
-fn raw_value<'a>(body: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn raw_value<'a>(body: &'a Value, key: &str) -> Option<&'a Value> {
     body.get(camel(key)).or_else(|| body.get(key))
 }
 
-fn merge_obj(body: &Value, current: &Value, keys: &[&str]) -> Value {
+pub(crate) fn merge_obj(body: &Value, current: &Value, keys: &[&str]) -> Value {
     let mut map = serde_json::Map::new();
     for key in keys {
         if let Some(v) = raw_value(body, key) {
@@ -136,11 +136,11 @@ fn merge_obj(body: &Value, current: &Value, keys: &[&str]) -> Value {
     Value::Object(map)
 }
 
-fn num_text(raw: Option<String>) -> Option<String> {
+pub(crate) fn num_text(raw: Option<String>) -> Option<String> {
     raw.and_then(|text| util::parse_scaled(&text, 6).map(|v| util::format_scaled(v, 6)))
 }
 
-fn parse_ids(raw: &str, locale: Locale) -> Result<Vec<i64>, ApiError> {
+pub(crate) fn parse_ids(raw: &str, locale: Locale) -> Result<Vec<i64>, ApiError> {
     let ids: Vec<i64> = raw
         .split(',')
         .filter_map(|part| part.trim().parse::<i64>().ok())
@@ -151,11 +151,11 @@ fn parse_ids(raw: &str, locale: Locale) -> Result<Vec<i64>, ApiError> {
     Ok(ids)
 }
 
-fn page_json(items: Vec<Value>, total: i64, page: i64, size: i64) -> Value {
+pub(crate) fn page_json(items: Vec<Value>, total: i64, page: i64, size: i64) -> Value {
     json!({"items": items, "total": total, "page": page, "page_size": size})
 }
 
-async fn json_array(
+pub(crate) async fn json_array(
     conn: &mut PgConnection,
     sql: &str,
     binds: &[Option<String>],
@@ -167,7 +167,7 @@ async fn json_array(
     Ok(value.as_array().cloned().unwrap_or_default())
 }
 
-async fn fetch_detail(
+pub(crate) async fn fetch_detail(
     conn: &mut PgConnection,
     sql: &str,
     tenant: &str,
@@ -180,7 +180,7 @@ async fn fetch_detail(
         .ok_or_else(|| util::not_found(locale, not_found_key))
 }
 
-async fn xlsx_response(
+pub(crate) async fn xlsx_response(
     rows: &[Value],
     cols: &[(&str, &str)],
     sheet: &str,
@@ -212,7 +212,7 @@ async fn xlsx_response(
     Ok(response)
 }
 
-fn parse_optional_json(raw: &Bytes) -> Value {
+pub(crate) fn parse_optional_json(raw: &Bytes) -> Value {
     if raw.is_empty() {
         return json!({});
     }

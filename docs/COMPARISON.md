@@ -449,7 +449,7 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 2. **真实大模型与向量库**：需 LLM API Key/额度与向量数据库（如 pgvector/Milvus/Qdrant）及 Embedding 模型；当前已做 OpenAI 兼容 `llm_complete` 可选接入与本地哈希词袋向量检索，未配置自动回退轻量模式。
 3. **真实中间件集群联调**：MinIO/S3、RocketMQ、EMQX/MQTT Broker、Flowable 集群需要服务器/Docker 资源与网络；当前已完成 SigV4 客户端（含 mock S3 测试）、事件队列、内嵌 MQTT Broker（含单测）、BPMN 引擎的本地可运行实现，尚未做集群高可用/压测/故障演练。
 4. **MES/物联网硬件**：OPC-UA/Modbus/PLC 采集网关、扫码枪、电子秤、摄像头（RTSP/GB28181 信令）、传感器等需要硬件与现场网络；当前以工单/报工/检验/安灯/遥测上报模拟数据闭环。
-5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 107 个六语言静态路由页面 + 通用数据表浏览器 + 682 个接口方法提供等价能力，并按 Batch B 逐模块 1:1 复刻（Day 16~17 已交付 `erp/wm` 两批共 22 Controller / 120 接口 / 15 页）。
+5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 109 个六语言静态路由页面 + 通用数据表浏览器 + 720 个接口方法提供等价能力，并按 Batch B 逐模块 1:1 复刻（Day 16~18 已交付 `erp/wm` 三批共 26 Controller / 158 接口 / 17 页）。
 6. **生产部署加固与凭据**：必须替换演示账号、JWT 密钥、支付回调密钥，设置 `HEDE_ERP_ENV=production`、关闭验证码调试、配置 CORS 白名单/HTTPS/域名/备份与监控；这些依赖上线环境而非仓库代码，`/system/security/posture` 可逐项自检评分。
 7. **资质与外部系统直连**：银行银企直连、电子发票/税务接口、短信/邮件通道、统一身份认证（SSO/OAuth/LDAP）需要第三方授权与合规资质。
 8. **全量历史数据迁移**：仅迁移 25 张基础业务表；其余 600+ 表结构可通用访问，但真实历史数据清洗与专用业务规则需业务方提供数据字典与样本。
@@ -554,3 +554,16 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | `phase22_test.py` 154/154；`e2e_phase19.py` 32/32；干净库 41 套 2,031 项全绿（后端 22 套 1,554 + 前端 19 套 477）；`cargo test` 18 项；最终干净库（迁移 001~026）671 表 / 431 菜单（6 目录 + 107 页 + 318 按钮）/ 6,060 词条 1,010 键零缺失 / 2 租户 6 角色 6 用户 / 26 表业务数据 |
 | 覆盖变化 | 接口方法 639→682；精确匹配 96→138（+42）；控制器级命中 87→98（+11）；控制器级覆盖接口 754→806；`erp/wm`：控制器命中 25→36/58、控制器级接口命中 161→213、精确匹配 77→119、缺口 238→196、缺口积分 309.4→254.8、当前同模块接口 157→200；下一批继续 `erp/wm` 剩余 23 Controller / 196 接口（收货与明细、认证收货与冲回、生产收发、委外收发、PDA、SN 身份与追溯授权）或切入 `erp/prd` |
 | 已知边界 | 盘点 `submit` 直接按审批通过落账（无外部流程引擎回调，`act_process_id` 为本地生成 `ST-{planId}-{flow}`）；实盘仅支持 4 位小数（与原版精度一致）；对账按库存行粒度比较账面与流水净额（不拆分历史期初）；预警可用量按 `Σmax(库存-预留,0)` 计算；退料仅覆盖草稿创建与质检放行，过账/隔离入库与 PDA 退料执行属后续批次；追溯审计为 ERP 单侧只读快照，不含 MES/质量已签署 DHR 联合核对 |
+
+## Day 18 批次：erp/wm 仓储核心 1:1 复刻（第三批，2026-12-21）
+
+| 项 | 内容 |
+| --- | --- |
+| 范围依据 | `docs/coverage-matrix.json`：Day 17 后 `erp/wm` 仍缺 196 接口（缺口积分 254.8）；本批继续 1:1 复刻「收货入库闭环 + PDA 作业」，交付 4 个 Controller / 38 条新增路由（25 ERP 收货 + 13 PDA），同时把 Day 17 的 PDA 复盘路由迁入顶层 `pda.rs` 模块（`/api/v1/app/pda` 对应原版 `/app/pda/...`），扫描器精确匹配 +39 |
+| 后端（4 Controller / 38 新增路由） | `WmMaterialReceiveController` 13（list/export/get/create/update/delete/submit/shelf/execute/serial-location/proc/purchase-writeback GET+PUT）；`WmMaterialReceiveLineController` 6（list/export/get/create/update/delete）；`WmMaterialReceiveDetailController` 6（list/export/get/create/update/delete）；`pda.rs` 顶层模块：`AppPdaReceiveController` 5（todo/get/line confirm/shelf/finish）、`AppPdaStocktakingController` 6（todo/create/get/generateLines/line count/post，复用 `wm_ops` 盘点核心）、`WmStockTakingRecountController` PDA 复盘入口、`AppPdaBasedataController` 1（sync）、`AppPdaTodoController` 1（summary）。实现于 `erp/wm_recv.rs`（约 2,200 行）与 `pda.rs`；`routes.rs` 改挂 `pda::router()`；`rbac.rs` 补收货/行/明细与 PDA 读写按钮权限及 `/api/v1/app/pda/` 读 `wm:` 前缀要求；`common/src/i18n.rs` 新增 8 个 `wm.*` 六语言错误键 |
+| 关键业务规则 | 收货状态链 `DRAFT/REJECTED → APPROVED → SHELVED → FINISHED`：`submit` 无引擎回调时直接审批通过并保存 `RC-{id}-{flow}`；`shelf` 支持默认库位或按行库位覆盖，缺明细自动按行生成、校验行数量=明细合计、库位启用未冻结且同仓、IQC 拦截（通知行或收货头 IQC 非 QUALIFIED）；`execute` 按明细（无则按行）过账：序列号物料强制 SN 且数量=1、找/建库存并加权平均成本、写 `RECEIVE_IN` 流水、SN 置 `IN_STOCK` 绑定库存与库位、到货通知行累加 received_qty 并推进通知状态、采购行回写 received_quantity/receive_status 与订单状态并记 `wm_purchase_receive_writeback` COMPLETED（GET 返回状态，PUT 幂等重试）；`serial-location` 仅 FINISHED 且序列号明细允许改库位；行/明细仅草稿收货单可改删；PDA 盘点实盘支持 4 位小数与 `countRevision` 乐观锁 |
+| 权限与种子 | 迁移 `027_day18_wm_receive_pda_seed.sql`：页面 888 收货入库（`/wm/receive`）、889 PDA 作业台（`/wm/pda`）+ 按钮 903~909（`wm:receive:add/edit/remove/export/submit/shelf/execute`）与 910 `wm:basedata:sync`、911 `wm:pda:todo` + 12 条六语言菜单词条；管理员/租户二管理员/仓管员授权，不授 buyer |
+| 前端 | 新增 `poc/login-app/wm3.js`（2 页面：收货入库列表/新增编辑草稿动态行/提交流程弹窗/上架确认按行选库位/执行入库/详情含行与明细与流程实例/导出/删除；PDA 作业台待办汇总卡片/基础数据计数与同步按钮/收货待办表/盘点待办表）+ `WM3_TEXTS` 36 键 × 6 语言 + `build.mjs`（14 文件）/`workspace.html` 接入 |
+| 验收 | `phase23_test.py` 104/104；`e2e_phase20.py` 22/22；干净库 42 套 2,157 项全绿（后端 23 套 1,658 + 前端 20 套 499）；`cargo test` 18 项；最终干净库（迁移 001~027）671 表 / 442 菜单（6 目录 + 109 页 + 327 按钮）/ 6,072 词条 1,012 键零缺失 / 2 租户 6 角色 6 用户 / 26 表业务数据 |
+| 覆盖变化 | 接口方法 682→720（+38）；精确匹配 138→177（+39）；控制器级命中 98→105（+7）；控制器级覆盖接口 806→845；`erp/wm`：控制器命中 36→40/58、精确匹配 119→158、缺口 196→157、缺口积分 254.8→204.1、当前同模块接口 200→224；下一批继续 `erp/wm` 剩余 18 Controller / 157 接口（检验/认证收货与冲回、生产收领退、委外收领、PDA 其他作业、SN 身份与追溯授权等）或切入 `erp/prd` |
+| 已知边界 | 收货 `submit` 直接审批通过（无外部流程引擎回调，流程实例 `RC-{id}-{flow}` 存于 `attr1`）；IQC 仅按状态字段拦截不生成检验单；序列号收货一行一 SN；采购回写由执行入库触发记 COMPLETED，无后台补偿 worker；PDA 盘点为在线调用 ERP 盘点核心（无离线队列）；PDA 基础数据为租户级全量快照 |

@@ -397,7 +397,7 @@ check("admin routers zh include 字段权限 / 在线用户 / 缓存监控", all
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 7 groups / 107 pages", st == 200 and len(data) == 7 and leaf == 107, (len(data), leaf))
+check("admin routers 7 groups / 109 pages", st == 200 and len(data) == 7 and leaf == 109, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("admin routers en localized (Field Permissions / Online Users / Cache Monitor)", all(x in atxt for x in ["Field Permissions", "Online Users", "Cache Monitor"]), atxt[:160])
 st, r = call("/getRouters", token=finance, lang="zh")
@@ -406,9 +406,9 @@ check("finance routers exclude admin-only Day 9 pages", all(x not in ftxt for x 
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)
 d = cov.get("data") or {}
 ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
-check("i18n coverage: 1010 keys / 6060 entries x 6 zero missing", st == 200 and d.get("keyCount") == 1010 and d.get("entriesTotal") == 6060 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("entriesTotal"), d.get("missing")))
-check("i18n coverage: menu 379 / status 171 / table 114 / column 293",
-      ns.get("menu", {}).get("keys") == 379 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") == 114 and ns.get("column", {}).get("keys") == 293,
+check("i18n coverage: 1012 keys / 6072 entries x 6 zero missing", st == 200 and d.get("keyCount") == 1012 and d.get("entriesTotal") == 6072 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("entriesTotal"), d.get("missing")))
+check("i18n coverage: menu 381 / status 171 / table 114 / column 293",
+      ns.get("menu", {}).get("keys") == 381 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") == 114 and ns.get("column", {}).get("keys") == 293,
       {k: v.get("keys") for k, v in ns.items()})
 st, me = call("/api/v1/i18n/entries?namespace=menu&locale=en-US")
 ment = ((me.get("data") or {}).get("entries") or {})

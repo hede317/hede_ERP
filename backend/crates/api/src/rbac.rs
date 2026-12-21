@@ -406,10 +406,74 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
         }
         return Some(&["wm:sn:edit"]);
     }
+    // Day 18 / Batch B-3：物料收货单 / 收货行 / 上架明细 + PDA 收货与盘点
+    if path == "/api/v1/erp/wm/receive" || path.starts_with("/api/v1/erp/wm/receive/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:receive:export"]);
+        }
+        if path.ends_with("/submit") {
+            return Some(&["wm:receive:submit"]);
+        }
+        if path.contains("/shelf/") || path.ends_with("/serial-location") {
+            return Some(&["wm:receive:shelf"]);
+        }
+        if path.contains("/execute/") || path.ends_with("/purchase-writeback") {
+            return Some(&["wm:receive:execute"]);
+        }
+        if path == "/api/v1/erp/wm/receive" && is_post {
+            return Some(&["wm:receive:add"]);
+        }
+        if path == "/api/v1/erp/wm/receive" && !is_del {
+            return Some(&["wm:receive:edit"]);
+        }
+        if is_del {
+            return Some(&["wm:receive:remove"]);
+        }
+        return Some(&["wm:receive:edit"]);
+    }
+    if path == "/api/v1/erp/wm/receiveline" || path.starts_with("/api/v1/erp/wm/receiveline/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:receive:export"]);
+        }
+        if path == "/api/v1/erp/wm/receiveline" && is_post {
+            return Some(&["wm:receive:add"]);
+        }
+        if is_del {
+            return Some(&["wm:receive:remove"]);
+        }
+        return Some(&["wm:receive:edit"]);
+    }
+    if path == "/api/v1/erp/wm/detail" || path.starts_with("/api/v1/erp/wm/detail/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:detail:export"]);
+        }
+        if path == "/api/v1/erp/wm/detail" && is_post {
+            return Some(&["wm:detail:add"]);
+        }
+        if is_del {
+            return Some(&["wm:detail:remove"]);
+        }
+        return Some(&["wm:detail:edit"]);
+    }
     // Day 17 / Batch B-2：erp/wm 第二批按钮级权限点
     if path.starts_with("/api/v1/app/pda/") {
         if path.ends_with("/recount") {
             return Some(&["wm:stocktaking:recount"]);
+        }
+        if path.starts_with("/api/v1/app/pda/wm/receive/") {
+            if path.ends_with("/finish") {
+                return Some(&["wm:receive:execute"]);
+            }
+            if path.ends_with("/shelf") {
+                return Some(&["wm:receive:shelf"]);
+            }
+            return Some(&["wm:receive:edit"]);
+        }
+        if path.starts_with("/api/v1/app/pda/wm/stocktaking/") {
+            if path.ends_with("/create") {
+                return Some(&["wm:stocktaking:add"]);
+            }
+            return Some(&["wm:stocktaking:edit"]);
         }
         return Some(&["wm:stocktaking:edit"]);
     }
@@ -634,6 +698,10 @@ fn requirement(method: &Method, path: &str) -> Requirement {
     }
     // 其他仓储单据（通用单据引擎）：读操作按 wm: 前缀，写操作由 generic_write_perm 映射到按钮权限点
     if path.starts_with("/api/v1/erp/wm/") {
+        return Requirement::Prefixes(&["wm:"]);
+    }
+    // PDA 端（Day 18）：读操作按 wm: 前缀，写操作由 write_perm 映射按钮权限点
+    if path.starts_with("/api/v1/app/pda/") {
         return Requirement::Prefixes(&["wm:"]);
     }
     // 销售单据（报价/合同/价格表/信用额度/退货/发票核销）：读按 so: 前缀，写由 generic_write_perm 映射

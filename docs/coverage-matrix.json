@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-21 20:24:41",
+  "generated_at": "2026-12-21 21:36:53",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,30 +7,27 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 682,
+    "current_routes": 720,
     "current_tables": 671,
-    "current_menu_pages": 107,
-    "exact_matched_endpoints": 138,
-    "controller_matched_endpoints": 806,
-    "controllers_matched": 98,
+    "current_menu_pages": 109,
+    "exact_matched_endpoints": 177,
+    "controller_matched_endpoints": 845,
+    "controllers_matched": 105,
     "matched_tables": 639
   },
   "families": {
     "admin": {
       "controllers": 10,
-      "controllers_matched": 2,
+      "controllers_matched": 5,
       "endpoints": 40,
-      "endpoints_in_matched_controllers": 16,
+      "endpoints_in_matched_controllers": 25,
       "exact_matched": 4,
       "missing": 36,
-      "cur_family_endpoints": 105,
+      "cur_family_endpoints": 119,
       "status": "部分实现（控制器对应）",
       "score": 36.0,
       "missing_controllers": [
-        "AppDashboardController",
-        "AppModuleOverviewController",
         "AppPdaTraceController",
-        "AppSearchScanController",
         "CaptchaController",
         "DeadLetterAdminController",
         "IndexController",
@@ -1516,18 +1513,17 @@
     },
     "erp/wm": {
       "controllers": 58,
-      "controllers_matched": 36,
+      "controllers_matched": 40,
       "endpoints": 315,
-      "endpoints_in_matched_controllers": 213,
-      "exact_matched": 119,
-      "missing": 196,
-      "cur_family_endpoints": 200,
+      "endpoints_in_matched_controllers": 243,
+      "exact_matched": 158,
+      "missing": 157,
+      "cur_family_endpoints": 224,
       "status": "部分实现（控制器对应）",
-      "score": 254.8,
+      "score": 204.1,
       "missing_controllers": [
         "AppPdaBasedataController",
         "AppPdaIssueController",
-        "AppPdaReceiveController",
         "AppPdaTodoController",
         "TraceRepairController",
         "WmCertifiedArrivalNoticeController",
@@ -1535,9 +1531,6 @@
         "WmCertifiedReceiptPostingController",
         "WmCertifiedReceiptRecoveryController",
         "WmCertifiedWarehouseReadController",
-        "WmMaterialReceiveController",
-        "WmMaterialReceiveDetailController",
-        "WmMaterialReceiveLineController",
         "WmProductionIssueController",
         "WmProductionRecptController",
         "WmProductionRecptOrdinaryController",
@@ -3349,11 +3342,6 @@
       "method": "DELETE",
       "path": "/api/v1/system/configs/{config_id}",
       "file": "system.rs"
-    },
-    {
-      "method": "POST",
-      "path": "/api/v1/erp/wm/stocktaking/{id}/recount",
-      "file": "erp/mod.rs"
     },
     {
       "method": "GET",
@@ -6167,6 +6155,201 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/erp/wm/receive/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/receive/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/receive/execute/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/receive/shelf/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/receive",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/receive",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/receive/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/receive/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/receive/{id}/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/receive/{id}/serial-location",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/receive/{id}/proc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/receive/{id}/purchase-writeback",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/receive/{id}/purchase-writeback",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/receiveline/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/receiveline/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/receiveline",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/receiveline",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/receiveline/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/receiveline/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/detail/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/detail/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/detail",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/detail",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/detail/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/detail/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/receive/todo",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/receive/{id}",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/receive/{id}/line/confirm",
+      "file": "pda.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/app/pda/wm/receive/{id}/shelf",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/receive/{id}/finish",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/stocktaking/todo",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/stocktaking/create",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/stocktaking/{id}",
+      "file": "pda.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/app/pda/wm/stocktaking/{id}/generateLines",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/stocktaking/{id}/line/count",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/stocktaking/{id}/post",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/stocktaking/{id}/recount",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/basedata/sync",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/todo/summary",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/integration/webhooks",
       "file": "integration.rs"
     },
@@ -6330,7 +6513,6 @@
     "system|cache": 2,
     "system|security": 1,
     "system|config": 4,
-    "erp/wm|stocktaking": 12,
     "erp/bd|material": 10,
     "erp/so|orderheader": 19,
     "erp/fin|account": 4,
@@ -6437,6 +6619,7 @@
     "erp/wm|code": 3,
     "erp/wm|sn": 10,
     "erp/wm|report": 3,
+    "erp/wm|stocktaking": 11,
     "erp/wm|reconciliation": 7,
     "erp/wm|valuation": 3,
     "erp/wm|stockalert": 7,
@@ -6444,6 +6627,10 @@
     "erp/wm|returnquality": 1,
     "erp/wm|handover": 3,
     "erp/wm|trace": 3,
+    "erp/wm|receive": 13,
+    "erp/wm|receiveline": 6,
+    "erp/wm|detail": 6,
+    "admin|app": 14,
     "admin|integration": 13
   },
   "original_controllers": [

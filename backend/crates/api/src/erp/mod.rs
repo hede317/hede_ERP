@@ -30,10 +30,7 @@ pub mod warehouse_docs;
 pub mod warehouse_extra;
 pub mod wm_master;
 pub mod wm_ops;
-
-pub fn pda_router() -> Router<AppState> {
-    Router::new().route("/wm/stocktaking/{id}/recount", post(wm_ops::stocktaking_recount))
-}
+pub mod wm_recv;
 
 use axum::routing::{get, post, put};
 use axum::Router;
@@ -552,6 +549,25 @@ pub fn router() -> Router<AppState> {
         .route("/wm/trace/repair/runs", get(wm_ops::trace_repair_runs))
         .route("/wm/trace/repair/runs/{id}", get(wm_ops::trace_repair_run_detail))
         .route("/wm/trace/repair/audit", post(wm_ops::trace_repair_audit))
+        // ---- Day 18 / Batch B-3：erp/wm 第三批（物料收货单 13 + 收货行 6 + 上架明细 6） ----
+        .route("/wm/receive/list", get(wm_recv::receive_list))
+        .route("/wm/receive/export", post(wm_recv::receive_export))
+        .route("/wm/receive/execute/{id}", post(wm_recv::receive_execute))
+        .route("/wm/receive/shelf/{id}", put(wm_recv::receive_shelf))
+        .route("/wm/receive", post(wm_recv::receive_create).put(wm_recv::receive_update))
+        .route("/wm/receive/{id}", get(wm_recv::receive_get).delete(wm_recv::receive_remove))
+        .route("/wm/receive/{id}/submit", post(wm_recv::receive_submit))
+        .route("/wm/receive/{id}/serial-location", put(wm_recv::receive_serial_location))
+        .route("/wm/receive/{id}/proc", get(wm_recv::receive_proc))
+        .route("/wm/receive/{id}/purchase-writeback", get(wm_recv::receive_writeback_get).put(wm_recv::receive_writeback_retry))
+        .route("/wm/receiveline/list", get(wm_recv::receive_line_list))
+        .route("/wm/receiveline/export", post(wm_recv::receive_line_export))
+        .route("/wm/receiveline", post(wm_recv::receive_line_create).put(wm_recv::receive_line_update))
+        .route("/wm/receiveline/{id}", get(wm_recv::receive_line_get).delete(wm_recv::receive_line_remove))
+        .route("/wm/detail/list", get(wm_recv::receive_detail_list))
+        .route("/wm/detail/export", post(wm_recv::receive_detail_export))
+        .route("/wm/detail", post(wm_recv::receive_detail_create).put(wm_recv::receive_detail_update))
+        .route("/wm/detail/{id}", get(wm_recv::receive_detail_get).delete(wm_recv::receive_detail_remove))
 }
 
 pub(crate) fn page_params(page: Option<i64>, page_size: Option<i64>) -> (i64, i64) {

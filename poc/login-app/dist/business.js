@@ -3424,7 +3424,7 @@
       { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
     ],
     rowActions: [
-      { name: "flow", labelKey: "wmScFlowAction", onClick: function (row, reload) { return root.wmOpenSubcontractFlow(row, reload); } },
+      { name: "flow", labelKey: "wmScFlowAction", perm: "prd:subcontract:list", onClick: function (row, reload) { return root.wmOpenSubcontractFlow(row, reload); } },
     ],
   });
 

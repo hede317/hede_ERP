@@ -2,7 +2,7 @@
 //! 响应改为 RuoYi 风格的 {code,msg,data} 与 {code,msg,rows,total}。
 
 use axum::extract::{Extension, Path, Query, State};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use hede_ERP_common::i18n::{t, Locale};
 use hede_ERP_common::AppError;
@@ -14,6 +14,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::erp::material::MaterialListQuery;
+use crate::erp::production_exec;
+use crate::erp::production_subcontract;
+use crate::erp::wm_certified;
 use crate::erp::page_params;
 use crate::erp::sales_order::{ActionQuery, OrderListQuery};
 use crate::rbac::AuthContext;
@@ -50,6 +53,89 @@ pub fn router() -> Router<AppState> {
         .route("/so/orderheader/close/{so_id}", put(order_close))
         .route("/so/orderheader/{so_id}", get(order_get))
         .route("/so/orderheader", post(order_add).put(order_edit))
+        // Day 23 / Batch B-9：认证到货 / 收货（原版 5 个 WmCertified*Controller，17 接口）
+        .route("/wm/arrivalnotice/certified", post(wm_certified::arrival_certified_create))
+        .route("/wm/arrivalnotice/certified/workflow-context", get(wm_certified::arrival_workflow_context))
+        .route("/wm/arrivalnotice/certified/purchase-orders", get(wm_certified::arrival_inbound_orders))
+        .route("/wm/arrivalnotice/certified/order/{id}/workflow-detail", get(wm_certified::arrival_order_workflow_detail))
+        .route("/wm/arrivalnotice/certified/{id}/workflow-detail", get(wm_certified::arrival_document_workflow_detail))
+        .route("/wm/arrivalnotice/certified/{id}/submit", post(wm_certified::arrival_certified_submit))
+        .route("/wm/arrivalnotice/certified/{id}/synchronize", post(wm_certified::arrival_certified_synchronize))
+        .route("/wm/receive/certified/workflow-context", get(wm_certified::receive_workflow_context))
+        .route("/wm/receive/certified/purchase-orders", get(wm_certified::receive_inbound_orders))
+        .route("/wm/receive/certified/order/{id}/workflow-detail", get(wm_certified::receive_order_workflow_detail))
+        .route("/wm/receive/certified/recovery/{receive_id}", get(wm_certified::receive_certified_recovery))
+        .route("/wm/receive/certified/draft", post(wm_certified::receive_certified_draft))
+        .route("/wm/receive/certified/shelf/{receive_id}", post(wm_certified::receive_certified_shelf))
+        .route("/wm/receive/certified/execute/{receive_id}", post(wm_certified::receive_certified_execute))
+        .route("/wm/receive/certified/{id}/workflow-detail", get(wm_certified::receive_document_workflow_detail))
+        .route("/wm/receive/certified/{id}/shelf-data", post(wm_certified::receive_certified_shelf_data))
+        .route("/wm/receive/certified/{id}/submit", post(wm_certified::receive_certified_submit))
+        // Day 24 / Batch P-1：委外订单原版路径（PrdSubcontractController 25 接口）
+        .route("/prd/subcontract/list", get(production_subcontract::list))
+        .route("/prd/subcontract/export", post(production_subcontract::export))
+        .route("/prd/subcontract/docs", get(production_subcontract::docs))
+        .route("/prd/subcontract/doc", post(production_subcontract::save_doc))
+        .route("/prd/subcontract/doc/{id}", delete(production_subcontract::delete_docs))
+        .route("/prd/subcontract/quote", post(production_subcontract::save_quote))
+        .route("/prd/subcontract/quote/select/{id}", put(production_subcontract::select_quote))
+        .route("/prd/subcontract/quote/{id}", delete(production_subcontract::delete_quotes))
+        .route("/prd/subcontract/quotes/{id}", get(production_subcontract::quotes))
+        .route("/prd/subcontract/material-info/{id}", get(production_subcontract::material_info))
+        .route("/prd/subcontract/bom-lines/{id}", get(production_subcontract::bom_lines))
+        .route("/prd/subcontract/generate-snapshot/{id}", put(production_subcontract::generate_snapshot))
+        .route("/prd/subcontract/release/{id}", put(production_subcontract::release))
+        .route("/prd/subcontract/start/{id}", put(production_subcontract::start))
+        .route("/prd/subcontract/complete/{id}", put(production_subcontract::complete))
+        .route("/prd/subcontract/close/{id}", put(production_subcontract::close))
+        .route("/prd/subcontract/issue/{id}", put(production_subcontract::start))
+        .route("/prd/subcontract/receive/{id}", put(production_subcontract::receive))
+        .route("/prd/subcontract/logs/{id}", get(production_subcontract::logs))
+        .route("/prd/subcontract/submit/{id}", post(production_subcontract::submit))
+        .route("/prd/subcontract/{id}/approval", get(production_subcontract::approval))
+        .route(
+            "/prd/subcontract",
+            post(production_subcontract::add).put(production_subcontract::edit),
+        )
+        .route("/prd/subcontract/{id}", delete(production_subcontract::remove).get(production_subcontract::get))
+        // Day 24 / Batch P-2：生产报工 / 工单资源 / 产能日历 / 返工订单（4 Controller / 33 接口）
+        .route("/prd/report/list", get(production_exec::report_list))
+        .route("/prd/report/export", post(production_exec::report_export))
+        .route("/prd/report", post(production_exec::report_add).put(production_exec::report_edit))
+        .route("/prd/report/{id}", get(production_exec::report_get).delete(production_exec::report_remove))
+        .route("/prd/workOrderResource/list", get(production_exec::resource_list))
+        .route("/prd/workOrderResource/export", post(production_exec::resource_export))
+        .route("/prd/workOrderResource/wo/{wo_id}", get(production_exec::resource_by_wo))
+        .route("/prd/workOrderResource/wo/{wo_id}/type/{resource_type}", get(production_exec::resource_by_wo_type))
+        .route("/prd/workOrderResource/batch/{wo_id}", post(production_exec::resource_batch))
+        .route(
+            "/prd/workOrderResource",
+            post(production_exec::resource_add).put(production_exec::resource_edit),
+        )
+        .route(
+            "/prd/workOrderResource/{id}",
+            get(production_exec::resource_get).delete(production_exec::resource_remove),
+        )
+        .route("/prd/capacityCalendar/list", get(production_exec::capacity_list))
+        .route("/prd/capacityCalendar/export", post(production_exec::capacity_export))
+        .route("/prd/capacityCalendar/generate", post(production_exec::capacity_generate))
+        .route("/prd/capacityCalendar/available", get(production_exec::capacity_available))
+        .route(
+            "/prd/capacityCalendar",
+            post(production_exec::capacity_add).put(production_exec::capacity_edit),
+        )
+        .route(
+            "/prd/capacityCalendar/{id}",
+            get(production_exec::capacity_get).delete(production_exec::capacity_remove),
+        )
+        .route("/prd/rework/list", get(production_exec::rework_list))
+        .route("/prd/rework/export", post(production_exec::rework_export))
+        .route("/prd/rework/start/{id}", put(production_exec::rework_start))
+        .route("/prd/rework/complete/{id}", put(production_exec::rework_complete))
+        .route("/prd/rework/issue/{id}", put(production_exec::rework_issue))
+        .route("/prd/rework/receive/{id}", put(production_exec::rework_receive))
+        .route("/prd/rework", post(production_exec::rework_add).put(production_exec::rework_edit))
+        .route("/prd/rework/{id}", get(production_exec::rework_get).delete(production_exec::rework_remove))
 }
 
 async fn material_list(

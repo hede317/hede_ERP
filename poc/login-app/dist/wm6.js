@@ -8,6 +8,7 @@
   var t = function (key, vars) { return i18n.t(key, vars); };
   var esc = root.escapeHtml;
   var api = root.api;
+  var can = function (perm) { return root.can ? root.can(perm) : true; };
 
   var WM6_TEXTS = {
     wmAvailability: ["可用量", "Availability", "Disponibilidade", "Disponibilité", "دستیابی", "উপলব্ধতা"],
@@ -30,7 +31,8 @@
     wmTwinLocked: ["锁定库位", "Locked", "Bloqueados", "Verrouillés", "مقفل", "লককৃত"],
     wmTwinWarning: ["预警库位", "Warning", "Alerta", "Alerte", "انتباہ", "সতর্কতা"],
     wmTwinTotal: ["库位总数", "Total locations", "Total de locais", "Total emplacements", "کل لوکیشن", "মোট অবস্থান"],
-    wmQtyLabel: ["数量", "Qty", "Qtd.", "Qté", "مقدار", "পরিমাণ"]
+    wmQtyLabel: ["数量", "Qty", "Qtd.", "Qté", "مقدار", "পরিমাণ"],
+    wmNoPermission: ["无操作权限", "No permission", "Sem permissão", "Aucune permission", "اجازت نہیں", "অনুমতি নেই"]
   };
   (function () {
     var codes = ["zh", "en", "pt", "fr", "ur", "bn"];
@@ -52,6 +54,7 @@
   }
 
   async function wmOpenAvailability(materialId, warehouseId, materialName) {
+    if (!can("wm:stock:list")) { root.toast(t("wmNoPermission"), "error"); return; }
     var query = "?materialId=" + encodeURIComponent(materialId) + (warehouseId ? "&warehouseId=" + encodeURIComponent(warehouseId) : "");
     try {
       var body = await api("GET", "/api/v1/erp/wm/stock/availability" + query);
@@ -96,6 +99,7 @@
   }
 
   async function wmOpenTwin(warehouseId, warehouseName) {
+    if (!can("wm:warehouse:list")) { root.toast(t("wmNoPermission"), "error"); return; }
     try {
       var body = await api("GET", "/api/v1/erp/wm/warehouse/" + encodeURIComponent(warehouseId) + "/twin");
       var d = body.data || {};

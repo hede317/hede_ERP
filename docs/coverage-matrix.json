@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 14:21:46",
+  "generated_at": "2026-12-22 18:09:19",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,13 +7,18 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 860,
+    "current_routes": 935,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 317,
-    "controller_matched_endpoints": 889,
-    "controllers_matched": 113,
-    "matched_tables": 639
+    "exact_matched_endpoints": 392,
+    "controller_matched_endpoints": 929,
+    "controllers_matched": 119,
+    "matched_tables": 639,
+    "excluded_families": [
+      "demo"
+    ],
+    "excluded_endpoints": 75,
+    "active_endpoints": 2600
   },
   "families": {
     "admin": {
@@ -25,9 +30,15 @@
       "missing": 36,
       "cur_family_endpoints": 142,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 36.0,
       "missing_controllers": [
+        "AppAuthController",
+        "AppDashboardController",
+        "AppModuleOverviewController",
         "AppPdaTraceController",
+        "AppSearchScanController",
+        "AuthController",
         "CaptchaController",
         "DeadLetterAdminController",
         "IndexController",
@@ -117,6 +128,7 @@
       "missing": 25,
       "cur_family_endpoints": 1,
       "status": "同模块已起步（资源未对上）",
+      "excluded": false,
       "score": 12.5,
       "missing_controllers": [
         "EsSealController",
@@ -233,6 +245,7 @@
       "missing": 246,
       "cur_family_endpoints": 15,
       "status": "同模块已起步（资源未对上）",
+      "excluded": false,
       "score": 246.0,
       "missing_controllers": [
         "AiAbRunController",
@@ -380,6 +393,7 @@
       "missing": 6,
       "cur_family_endpoints": 6,
       "status": "同模块已起步（资源未对上）",
+      "excluded": false,
       "score": 4.2,
       "missing_controllers": [
         "CampusController"
@@ -441,8 +455,9 @@
       "exact_matched": 0,
       "missing": 75,
       "cur_family_endpoints": 0,
-      "status": "未实现",
-      "score": 22.5,
+      "status": "排除不复刻（示例/压测）",
+      "excluded": true,
+      "score": 0.0,
       "missing_controllers": [
         "BoundedQueueController",
         "DelayedQueueController",
@@ -548,6 +563,7 @@
       "missing": 4,
       "cur_family_endpoints": 0,
       "status": "未实现",
+      "excluded": false,
       "score": 3.6,
       "missing_controllers": [
         "ErpCertifiedSourceController"
@@ -587,21 +603,24 @@
     },
     "erp/bd": {
       "controllers": 18,
-      "controllers_matched": 2,
+      "controllers_matched": 3,
       "endpoints": 143,
-      "endpoints_in_matched_controllers": 24,
+      "endpoints_in_matched_controllers": 29,
       "exact_matched": 5,
       "missing": 138,
-      "cur_family_endpoints": 63,
+      "cur_family_endpoints": 121,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 179.4,
       "missing_controllers": [
         "BdBomAlternativeController",
+        "BdBomController",
         "BdBomDetailController",
         "BdCategoryAttributeController",
         "BdClientController",
         "BdMaterialAttributeValueController",
         "BdMaterialCategoryController",
+        "BdMaterialController",
         "BdMaterialVendorController",
         "BdMaterialVendorReportController",
         "BdProcessController",
@@ -721,6 +740,7 @@
       "missing": 14,
       "cur_family_endpoints": 0,
       "status": "未实现",
+      "excluded": false,
       "score": 9.8,
       "missing_controllers": [
         "CvDetectController",
@@ -834,6 +854,7 @@
       "missing": 1,
       "cur_family_endpoints": 0,
       "status": "未实现",
+      "excluded": false,
       "score": 0.6,
       "missing_controllers": [
         "ErpDashboardController"
@@ -858,17 +879,25 @@
       "missing": 81,
       "cur_family_endpoints": 41,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 105.3,
       "missing_controllers": [
         "ArapReportController",
         "CostController",
         "FaAssetCategoryController",
+        "FaAssetController",
+        "FaDepreciationController",
         "FaDisposalController",
         "FinClosingController",
+        "FinReceiptController",
         "FinReportController",
+        "FinSettlementController",
+        "GlAccountController",
         "GlCurrencyRateController",
         "GlOfficialCurrencyRateController",
+        "GlPeriodController",
         "GlReportController",
+        "GlVoucherController",
         "PayMockController"
       ],
       "sample_missing": [
@@ -980,6 +1009,7 @@
       "missing": 6,
       "cur_family_endpoints": 0,
       "status": "未实现",
+      "excluded": false,
       "score": 6.0,
       "missing_controllers": [
         "PoRequisitionController"
@@ -1037,95 +1067,29 @@
     },
     "erp/prd": {
       "controllers": 16,
-      "controllers_matched": 2,
+      "controllers_matched": 7,
       "endpoints": 140,
-      "endpoints_in_matched_controllers": 37,
-      "exact_matched": 0,
-      "missing": 140,
-      "cur_family_endpoints": 63,
+      "endpoints_in_matched_controllers": 72,
+      "exact_matched": 58,
+      "missing": 82,
+      "cur_family_endpoints": 121,
       "status": "部分实现（控制器对应）",
-      "score": 182.0,
+      "excluded": false,
+      "score": 106.6,
       "missing_controllers": [
-        "PrdCapacityCalendarController",
         "PrdDirectComponentLinkController",
         "PrdMaterialRequirementController",
+        "PrdProductionPlanController",
         "PrdProductionReportController",
-        "PrdReworkOrderController",
         "PrdScheduleController",
         "PrdScheduleV2Controller",
         "PrdShortageRiskController",
         "PrdWorkOrderController",
         "PrdWorkOrderMaterialSupplementController",
         "PrdWorkOrderPolicyAdoptionController",
-        "PrdWorkOrderResourceController",
-        "PrdWorkOrderSupplementController",
-        "PrdWorkReportController"
+        "PrdWorkOrderSupplementController"
       ],
       "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/erp/prd/capacityCalendar/list",
-          "controller": "PrdCapacityCalendarController",
-          "perms": [
-            "prd:capacityCalendar:list"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/prd/capacityCalendar/export",
-          "controller": "PrdCapacityCalendarController",
-          "perms": [
-            "prd:capacityCalendar:export"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/prd/capacityCalendar/{calendarId}",
-          "controller": "PrdCapacityCalendarController",
-          "perms": [
-            "prd:capacityCalendar:query"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/prd/capacityCalendar",
-          "controller": "PrdCapacityCalendarController",
-          "perms": [
-            "prd:capacityCalendar:add"
-          ]
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/prd/capacityCalendar",
-          "controller": "PrdCapacityCalendarController",
-          "perms": [
-            "prd:capacityCalendar:edit"
-          ]
-        },
-        {
-          "method": "DELETE",
-          "path": "/erp/prd/capacityCalendar/{calendarIds}",
-          "controller": "PrdCapacityCalendarController",
-          "perms": [
-            "prd:capacityCalendar:remove"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/prd/capacityCalendar/generate",
-          "controller": "PrdCapacityCalendarController",
-          "perms": [
-            "prd:capacityCalendar:edit"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/prd/capacityCalendar/available",
-          "controller": "PrdCapacityCalendarController",
-          "perms": [
-            "prd:capacityCalendar:query"
-          ]
-        },
         {
           "method": "PUT",
           "path": "/erp/prd/work/{woId}/prepare-issue",
@@ -1159,6 +1123,70 @@
           "perms": [
             "prd:requirement:export"
           ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/prd/requirement/{requirementId}",
+          "controller": "PrdMaterialRequirementController",
+          "perms": [
+            "prd:requirement:query"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/erp/prd/requirement",
+          "controller": "PrdMaterialRequirementController",
+          "perms": [
+            "prd:requirement:add"
+          ]
+        },
+        {
+          "method": "PUT",
+          "path": "/erp/prd/requirement",
+          "controller": "PrdMaterialRequirementController",
+          "perms": [
+            "prd:requirement:edit"
+          ]
+        },
+        {
+          "method": "DELETE",
+          "path": "/erp/prd/requirement/{requirementIds}",
+          "controller": "PrdMaterialRequirementController",
+          "perms": [
+            "prd:requirement:remove"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/prd/requirement/listDetailsByPlanNo/{planNo}",
+          "controller": "PrdMaterialRequirementController",
+          "perms": [
+            "prd:requirement:list"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/prd/requirement/treeByPlanNo/{planNo}",
+          "controller": "PrdMaterialRequirementController",
+          "perms": [
+            "prd:requirement:list"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/prd/requirement/importBomDetails",
+          "controller": "PrdMaterialRequirementController",
+          "perms": [
+            "prd:requirement:query"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/prd/plan/list",
+          "controller": "PrdProductionPlanController",
+          "perms": [
+            "prd:plan:list"
+          ]
         }
       ]
     },
@@ -1171,15 +1199,21 @@
       "missing": 114,
       "cur_family_endpoints": 42,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 148.2,
       "missing_controllers": [
         "PuCertifiedPurchaseController",
         "PuCertifiedPurchaseOrderReadController",
         "PuCertifiedPurchaseOrderWorkflowController",
         "PuCertifiedPurchaseWorkflowController",
+        "PuContractController",
         "PuDirectPurchaseOrderController",
+        "PuInvoiceController",
+        "PuPurchaseOrderController",
         "PuPurchaseOrderLineController",
         "PuPurchaseReportController",
+        "PuPurchaseRequisitionController",
+        "PuPurchaseReturnController",
         "PuSalesPurchaseController",
         "PuSalesPurchaseOrderController",
         "PuVendorEvaluationController"
@@ -1292,6 +1326,7 @@
       "missing": 109,
       "cur_family_endpoints": 0,
       "status": "未实现",
+      "excluded": false,
       "score": 119.9,
       "missing_controllers": [
         "AppSchAttendanceController",
@@ -1406,9 +1441,16 @@
       "missing": 63,
       "cur_family_endpoints": 59,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 81.9,
       "missing_controllers": [
+        "SoContractController",
         "SoCustomerOrderController",
+        "SoInvoiceController",
+        "SoPriceListController",
+        "SoQuotationController",
+        "SoReturnController",
+        "SoSalesOrderHeaderController",
         "SoSalesPricingController",
         "SoSalesReportController"
       ],
@@ -1516,117 +1558,14 @@
       "controllers_matched": 48,
       "endpoints": 315,
       "endpoints_in_matched_controllers": 287,
-      "exact_matched": 298,
-      "missing": 17,
-      "cur_family_endpoints": 341,
-      "status": "部分实现（控制器对应）",
-      "score": 22.1,
-      "missing_controllers": [
-        "AppPdaBasedataController",
-        "AppPdaIssueController",
-        "AppPdaTodoController",
-        "TraceRepairController",
-        "WmCertifiedArrivalNoticeController",
-        "WmCertifiedReceiptDraftController",
-        "WmCertifiedReceiptPostingController",
-        "WmCertifiedReceiptRecoveryController",
-        "WmCertifiedWarehouseReadController",
-        "WmRawCodeLabelController"
-      ],
-      "sample_missing": [
-        {
-          "method": "POST",
-          "path": "/erp/wm/arrivalnotice/certified",
-          "controller": "WmCertifiedArrivalNoticeController",
-          "perms": [
-            "wm:arrivalnotice:add"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/wm/arrivalnotice/certified/{id}/submit",
-          "controller": "WmCertifiedArrivalNoticeController",
-          "perms": [
-            "wm:arrivalnotice:submit"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/wm/arrivalnotice/certified/{id}/synchronize",
-          "controller": "WmCertifiedArrivalNoticeController",
-          "perms": [
-            "wm:arrivalnotice:submit"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/wm/receive/certified/draft",
-          "controller": "WmCertifiedReceiptDraftController",
-          "perms": []
-        },
-        {
-          "method": "POST",
-          "path": "/erp/wm/receive/certified/{id}/submit",
-          "controller": "WmCertifiedReceiptDraftController",
-          "perms": [
-            "wm:receive:add"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/wm/receive/certified/{id}/shelf-data",
-          "controller": "WmCertifiedReceiptDraftController",
-          "perms": [
-            "wm:receive:submit"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/wm/receive/certified/shelf/{receiveId}",
-          "controller": "WmCertifiedReceiptPostingController",
-          "perms": [
-            "wm:receive:shelf"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/wm/receive/certified/execute/{receiveId}",
-          "controller": "WmCertifiedReceiptPostingController",
-          "perms": [
-            "wm:receive:execute"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/wm/receive/certified/recovery/{receiveId}",
-          "controller": "WmCertifiedReceiptRecoveryController",
-          "perms": [
-            "wm:receive:query"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/wm/arrivalnotice/certified/workflow-context",
-          "controller": "WmCertifiedWarehouseReadController",
-          "perms": []
-        },
-        {
-          "method": "GET",
-          "path": "/erp/wm/receive/certified/workflow-context",
-          "controller": "WmCertifiedWarehouseReadController",
-          "perms": [
-            "wm:arrivalnotice:query"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/wm/arrivalnotice/certified/purchase-orders",
-          "controller": "WmCertifiedWarehouseReadController",
-          "perms": [
-            "wm:receive:query"
-          ]
-        }
-      ]
+      "exact_matched": 315,
+      "missing": 0,
+      "cur_family_endpoints": 358,
+      "status": "路径全部匹配",
+      "excluded": false,
+      "score": 0.0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "flow": {
       "controllers": 2,
@@ -1637,8 +1576,10 @@
       "missing": 22,
       "cur_family_endpoints": 33,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 22.0,
       "missing_controllers": [
+        "FlowController",
         "FlowInstanceController"
       ],
       "sample_missing": [
@@ -1749,6 +1690,7 @@
       "missing": 143,
       "cur_family_endpoints": 18,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 157.3,
       "missing_controllers": [
         "WfCategoryController",
@@ -1766,7 +1708,8 @@
         "WfMyBusinessController",
         "WfNformController",
         "WfOperateRuleController",
-        "WfProcessController"
+        "WfProcessController",
+        "WfTaskController"
       ],
       "sample_missing": [
         {
@@ -1876,8 +1819,11 @@
       "missing": 32,
       "cur_family_endpoints": 7,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 16.0,
-      "missing_controllers": [],
+      "missing_controllers": [
+        "UnifiedGenController"
+      ],
       "sample_missing": [
         {
           "method": "GET",
@@ -1962,10 +1908,12 @@
       "missing": 68,
       "cur_family_endpoints": 13,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 54.4,
       "missing_controllers": [
         "AppImController",
         "AppLocationController",
+        "ImChatController",
         "SysUserNotificationController"
       ],
       "sample_missing": [
@@ -2052,16 +2000,22 @@
       "missing": 180,
       "cur_family_endpoints": 32,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 180.0,
       "missing_controllers": [
         "GatewayController",
         "IotAlertController",
+        "IotAlertRuleController",
         "IotDeviceCommandController",
+        "IotDeviceController",
         "IotDeviceEventController",
         "IotDeviceGroupController",
         "IotDeviceTagController",
+        "IotFirmwareArtifactController",
+        "IotFirmwareController",
         "IotForwardRuleController",
         "IotHttpIngressController",
+        "IotIndustrialDeviceController",
         "IotIndustrialEventController",
         "IotIndustrialOpsController",
         "IotOtaCommandRecoveryController",
@@ -2188,10 +2142,14 @@
       "missing": 506,
       "cur_family_endpoints": 52,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 607.2,
       "missing_controllers": [
         "AppPdaEqController",
         "AppPdaEqMaintController",
+        "AppPdaIpqcController",
+        "AppPdaIqcController",
+        "AppPdaOqcController",
         "AppPdaQcAqlController",
         "AppPdaReportController",
         "AppPdaScheduleV2Controller",
@@ -2201,6 +2159,7 @@
         "DcDataRecordController",
         "DcExecutionContextController",
         "DhrRecordController",
+        "EqEquipmentController",
         "EqHealthController",
         "EqMaintenancePlanController",
         "EqMaintenanceRecordController",
@@ -2211,6 +2170,7 @@
         "EqRepairSpareController",
         "EqSparePartController",
         "EqSpareReturnController",
+        "EquipmentBindingController",
         "EquipmentRecoveryController",
         "FirmwareController",
         "FlashRecordController",
@@ -2231,6 +2191,8 @@
         "NcrOrderController",
         "NcrReworkOrderController",
         "ProActualTraceController",
+        "ProAndonController",
+        "ProDispatchController",
         "ProFlowCardController",
         "ProOperatorSkillController",
         "ProParameterLimitController",
@@ -2240,6 +2202,10 @@
         "ProTraceabilityController",
         "ProWipQueryController",
         "ProWorkOrderController",
+        "QcIpqcController",
+        "QcIpqcEvidenceController",
+        "QcIqcController",
+        "QcOqcController",
         "QcTemplateController",
         "ReleasePackageController",
         "SopDocumentController",
@@ -2359,6 +2325,7 @@
       "missing": 7,
       "cur_family_endpoints": 0,
       "status": "未实现",
+      "excluded": false,
       "score": 4.9,
       "missing_controllers": [
         "TableDesignController"
@@ -2421,10 +2388,12 @@
       "missing": 17,
       "cur_family_endpoints": 13,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 15.3,
       "missing_controllers": [
         "PayController",
-        "PayInvoiceController"
+        "PayInvoiceController",
+        "PayOrderController"
       ],
       "sample_missing": [
         {
@@ -2532,6 +2501,7 @@
       "missing": 92,
       "cur_family_endpoints": 15,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 92.0,
       "missing_controllers": [
         "ReportAssetController",
@@ -2543,7 +2513,8 @@
         "ReportLookupController",
         "ReportQueryController",
         "ReportRuntimeController",
-        "ReportSubscriptionController"
+        "ReportSubscriptionController",
+        "ReportTemplateController"
       ],
       "sample_missing": [
         {
@@ -2655,11 +2626,15 @@
       "missing": 41,
       "cur_family_endpoints": 6,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 32.8,
       "missing_controllers": [
+        "StationCodeController",
         "StationDeviceAdminController",
+        "StationDeviceController",
         "StationDispatchController",
         "StationFlashPrepareController",
+        "StationHeartbeatController",
         "StationIpqcEvidenceController",
         "StationLabelController",
         "StationMaterialController",
@@ -2758,21 +2733,35 @@
       "missing": 175,
       "cur_family_endpoints": 75,
       "status": "部分实现（控制器对应）",
+      "excluded": false,
       "score": 210.0,
       "missing_controllers": [
         "AppAgreementController",
+        "AppNoticeController",
+        "CacheController",
         "SysAutoCodeController",
         "SysAutoCodePartController",
         "SysAutoCodeRuleController",
         "SysClientController",
+        "SysConfigController",
+        "SysDeptController",
         "SysDicAreaController",
         "SysDictDataController",
         "SysDictTypeController",
         "SysLogininforController",
+        "SysMenuController",
+        "SysNoticeController",
+        "SysOperlogController",
+        "SysOssConfigController",
         "SysOssController",
+        "SysPostController",
+        "SysProfileController",
+        "SysRoleController",
         "SysRuntimeAttestationController",
         "SysSocialController",
+        "SysTenantController",
         "SysTenantPackageController",
+        "SysUserController",
         "SysUserOnlineController"
       ],
       "sample_missing": [
@@ -7169,6 +7158,381 @@
       "method": "PUT",
       "path": "/erp/so/orderheader",
       "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/wm/arrivalnotice/certified",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/wm/arrivalnotice/certified/workflow-context",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/wm/arrivalnotice/certified/purchase-orders",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/wm/arrivalnotice/certified/order/{id}/workflow-detail",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/wm/arrivalnotice/certified/{id}/workflow-detail",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/wm/arrivalnotice/certified/{id}/submit",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/wm/arrivalnotice/certified/{id}/synchronize",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/wm/receive/certified/workflow-context",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/wm/receive/certified/purchase-orders",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/wm/receive/certified/order/{id}/workflow-detail",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/wm/receive/certified/recovery/{receive_id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/wm/receive/certified/draft",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/wm/receive/certified/shelf/{receive_id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/wm/receive/certified/execute/{receive_id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/wm/receive/certified/{id}/workflow-detail",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/wm/receive/certified/{id}/shelf-data",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/wm/receive/certified/{id}/submit",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/subcontract/list",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/subcontract/export",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/subcontract/docs",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/subcontract/doc",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/erp/prd/subcontract/doc/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/subcontract/quote",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/subcontract/quote/select/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/erp/prd/subcontract/quote/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/subcontract/quotes/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/subcontract/material-info/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/subcontract/bom-lines/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/subcontract/generate-snapshot/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/subcontract/release/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/subcontract/start/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/subcontract/complete/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/subcontract/close/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/subcontract/issue/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/subcontract/receive/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/subcontract/logs/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/subcontract/submit/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/subcontract/{id}/approval",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/subcontract",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/subcontract",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/erp/prd/subcontract/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/subcontract/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/report/list",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/report/export",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/report",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/report",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/report/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/erp/prd/report/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/workOrderResource/list",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/workOrderResource/export",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/workOrderResource/wo/{wo_id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/workOrderResource/wo/{wo_id}/type/{resource_type}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/workOrderResource/batch/{wo_id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/workOrderResource",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/workOrderResource",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/workOrderResource/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/erp/prd/workOrderResource/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/capacityCalendar/list",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/capacityCalendar/export",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/capacityCalendar/generate",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/capacityCalendar/available",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/capacityCalendar",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/capacityCalendar",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/capacityCalendar/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/erp/prd/capacityCalendar/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/rework/list",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/rework/export",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/rework/start/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/rework/complete/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/rework/issue/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/rework/receive/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/rework",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/rework",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/rework/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/erp/prd/rework/{id}",
+      "file": "legacy.rs"
     }
   ],
   "current_resources": {
@@ -7266,7 +7630,7 @@
     "erp/prd|plan": 6,
     "erp/prd|mrp": 7,
     "erp/prd|workreport": 6,
-    "erp/prd|subcontract": 6,
+    "erp/prd|subcontract": 31,
     "erp/prd|bom": 8,
     "erp/prd|bomalternative": 1,
     "erp/wm|prdissue": 6,
@@ -7298,7 +7662,7 @@
     "erp/wm|warehouse": 14,
     "erp/wm|storagearea": 7,
     "erp/wm|storagelocation": 9,
-    "erp/wm|arrivalnotice": 10,
+    "erp/wm|arrivalnotice": 17,
     "erp/wm|arrivalnoticeline": 6,
     "erp/wm|putawayrule": 8,
     "erp/wm|pickingrule": 6,
@@ -7314,7 +7678,7 @@
     "erp/wm|returnquality": 1,
     "erp/wm|handover": 3,
     "erp/wm|trace": 3,
-    "erp/wm|receive": 13,
+    "erp/wm|receive": 23,
     "erp/wm|receiveline": 6,
     "erp/wm|detail": 6,
     "erp/wm|productionissue": 10,
@@ -7326,7 +7690,11 @@
     "erp/wm|scissue": 6,
     "erp/wm|screceive": 13,
     "admin|app": 37,
-    "admin|integration": 13
+    "admin|integration": 13,
+    "erp/prd|report": 6,
+    "erp/prd|workorderresource": 9,
+    "erp/prd|capacitycalendar": 8,
+    "erp/prd|rework": 10
   },
   "original_controllers": [
     {

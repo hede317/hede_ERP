@@ -118,6 +118,111 @@ enum Requirement {
 fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
     let is_post = method == Method::POST;
     let is_del = method == Method::DELETE;
+    // Day 24 / Batch P-2：生产报工 / 工单资源 / 产能日历 / 返工订单原版路径按钮权限
+    if path.starts_with("/erp/prd/report") {
+        if path.ends_with("/export") {
+            return Some(&["prd:report:export", "prd:report:list"]);
+        }
+        if path == "/erp/prd/report" {
+            return Some(if is_post { &["prd:report:add"] } else { &["prd:report:edit"] });
+        }
+        if is_del {
+            return Some(&["prd:report:remove"]);
+        }
+    }
+    if path.starts_with("/erp/prd/workOrderResource") {
+        if path.ends_with("/export") {
+            return Some(&["prd:workOrderResource:export", "prd:workOrderResource:list"]);
+        }
+        if path == "/erp/prd/workOrderResource" {
+            return Some(if is_post { &["prd:workOrderResource:add"] } else { &["prd:workOrderResource:edit"] });
+        }
+        if path.contains("/batch/") {
+            return Some(&["prd:workOrderResource:add"]);
+        }
+        if is_del {
+            return Some(&["prd:workOrderResource:remove"]);
+        }
+        return Some(&["prd:workOrderResource:edit"]);
+    }
+    if path.starts_with("/erp/prd/capacityCalendar") {
+        if path.ends_with("/export") {
+            return Some(&["prd:capacityCalendar:export", "prd:capacityCalendar:list"]);
+        }
+        if path.ends_with("/generate") {
+            return Some(&["prd:capacityCalendar:edit"]);
+        }
+        if path == "/erp/prd/capacityCalendar" {
+            return Some(if is_post { &["prd:capacityCalendar:add"] } else { &["prd:capacityCalendar:edit"] });
+        }
+        if is_del {
+            return Some(&["prd:capacityCalendar:remove"]);
+        }
+        return Some(&["prd:capacityCalendar:edit"]);
+    }
+    if path.starts_with("/erp/prd/rework") {
+        if path.ends_with("/export") {
+            return Some(&["prd:rework:export", "prd:rework:list"]);
+        }
+        if path.contains("/start/") {
+            return Some(&["prd:rework:start", "prd:rework:edit"]);
+        }
+        if path.contains("/complete/") {
+            return Some(&["prd:rework:complete", "prd:rework:edit"]);
+        }
+        if path.contains("/issue/") {
+            return Some(&["prd:rework:issue", "prd:rework:edit"]);
+        }
+        if path.contains("/receive/") {
+            return Some(&["prd:rework:receive", "prd:rework:edit"]);
+        }
+        if path == "/erp/prd/rework" {
+            return Some(if is_post { &["prd:rework:add"] } else { &["prd:rework:edit"] });
+        }
+        if is_del {
+            return Some(&["prd:rework:remove"]);
+        }
+        return Some(&["prd:rework:edit"]);
+    }
+    // Day 24 / Batch P-1：委外订单原版路径按钮权限
+    if path == "/erp/prd/subcontract" || path.starts_with("/erp/prd/subcontract/") {
+        if path == "/erp/prd/subcontract/export" {
+            return Some(&["prd:subcontract:export", "prd:subcontract:list"]);
+        }
+        if path == "/erp/prd/subcontract" {
+            return Some(if is_post { &["prd:subcontract:add"] } else { &["prd:subcontract:edit"] });
+        }
+        if path.starts_with("/erp/prd/subcontract/quote") || path.starts_with("/erp/prd/subcontract/doc")
+            || path.ends_with("/release") || path.contains("/release/")
+            || path.contains("/start/") || path.contains("/complete/") || path.contains("/close/")
+            || path.contains("/issue/") || path.contains("/receive/") || path.contains("/generate-snapshot/")
+            || path.contains("/submit/")
+        {
+            return Some(&["prd:subcontract:edit"]);
+        }
+        if is_del {
+            return Some(&["prd:subcontract:remove", "prd:subcontract:delete"]);
+        }
+    }
+    // Day 23 / Batch B-9：认证到货 / 收货原版路径按钮权限
+    if path.starts_with("/erp/wm/arrivalnotice/certified") {
+        if path.ends_with("/submit") || path.ends_with("/synchronize") {
+            return Some(&["wm:arrivalnotice:submit"]);
+        }
+        return Some(&["wm:arrivalnotice:add"]);
+    }
+    if path.starts_with("/erp/wm/receive/certified") {
+        if path.ends_with("/submit") {
+            return Some(&["wm:receive:submit"]);
+        }
+        if path.ends_with("/shelf-data") || path.contains("/shelf/") {
+            return Some(&["wm:receive:shelf"]);
+        }
+        if path.contains("/execute/") {
+            return Some(&["wm:receive:execute"]);
+        }
+        return Some(&["wm:receive:add"]);
+    }
     // Day 21 / Batch B-6：erp/wm 原版路径按钮级权限点（@SaCheckPermission 对齐）
     if path == "/api/v1/erp/wm/stock" || path.starts_with("/api/v1/erp/wm/stock/") {
         if path.ends_with("/export") {
@@ -916,6 +1021,24 @@ fn requirement(method: &Method, path: &str) -> Requirement {
     }
     if path == "/api/v1/erp/common/options" {
         return Requirement::Any;
+    }
+    if path.starts_with("/erp/prd/report") {
+        return Requirement::Prefixes(&["prd:report:", "prd:"]);
+    }
+    if path.starts_with("/erp/prd/workOrderResource") {
+        return Requirement::Prefixes(&["prd:workOrderResource:", "prd:"]);
+    }
+    if path.starts_with("/erp/prd/capacityCalendar") {
+        return Requirement::Prefixes(&["prd:capacityCalendar:", "prd:"]);
+    }
+    if path.starts_with("/erp/prd/rework") {
+        return Requirement::Prefixes(&["prd:rework:", "prd:"]);
+    }
+    if path.starts_with("/erp/prd/subcontract") {
+        return Requirement::Prefixes(&["prd:subcontract:"]);
+    }
+    if path.starts_with("/erp/wm/arrivalnotice/certified") || path.starts_with("/erp/wm/receive/certified") {
+        return Requirement::Prefixes(&["wm:arrivalnotice:", "wm:receive:"]);
     }
     if path.starts_with("/api/v1/erp/bd/") || path.starts_with("/erp/bd/") {
         return Requirement::Prefixes(&["erp:material:"]);

@@ -140,3 +140,23 @@ pub fn spawn_mqtt_worker(pool: PgPool) {
         }
     });
 }
+
+/// 业务发件箱消费 worker：轮询 wm_trace_outbox，处理委外逐件发号等异步事件。
+/// 可通过 `HEDE_ERP_OUTBOX_INTERVAL_MS` 调整轮询间隔（默认 2000ms）。
+pub fn spawn_outbox_worker(pool: PgPool) {
+    let interval_ms = std::env::var("HEDE_ERP_OUTBOX_INTERVAL_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(2000)
+        .clamp(200, 60_000);
+    tokio::spawn(async move {
+        loop {
+            match hede_ERP_api::erp::outbox::process_outbox_once(&pool, 20).await {
+                Ok(0) => {}
+                Ok(count) => tracing::info!(count, "outbox worker processed events"),
+                Err(err) => tracing::warn!(%err, "outbox worker poll failed"),
+            }
+            tokio::time::sleep(Duration::from_millis(interval_ms)).await;
+        }
+    });
+}

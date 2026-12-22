@@ -8,6 +8,7 @@
   var t = function (key, vars) { return i18n.t(key, vars); };
   var esc = root.escapeHtml;
   var api = root.api;
+  var can = function (perm) { return root.can ? root.can(perm) : true; };
 
   var WM7_TEXTS = {
     wmSnReserve: ["手工发号", "Manual SN Issue", "Emissão manual de SN", "Émission manuelle de SN", "دستی SN جاری کریں", "ম্যানুয়াল SN ইস্যু"],
@@ -25,7 +26,8 @@
     wmSnAliasTitle: ["登记外部别名", "Register External Alias", "Registrar alias externo", "Enregistrer un alias externe", "بیرونی عرف درج کریں", "বাহ্যিক উপনাম নিবন্ধন"],
     wmSnAliasSource: ["别名来源", "Alias Source", "Origem do alias", "Source de l'alias", "عرف ماخذ", "উপনাম উৎস"],
     wmSnAliasSourceId: ["来源主体ID", "Source Subject ID", "ID do sujeito de origem", "ID du sujet source", "ماخذ آئی ڈی", "উৎস আইডি"],
-    wmSnAliasCode: ["外部编码", "External Code", "Código externo", "Code externe", "بیرونی کوڈ", "বাহ্যিক কোড"]
+    wmSnAliasCode: ["外部编码", "External Code", "Código externo", "Code externe", "بیرونی کوڈ", "বাহ্যিক কোড"],
+    wmNoPermission: ["无操作权限", "No permission", "Sem permissão", "Aucune permission", "اجازت نہیں", "অনুমতি নেই"]
   };
   (function () {
     var codes = ["zh", "en", "pt", "fr", "ur", "bn"];
@@ -51,6 +53,7 @@
   }
 
   function wmOpenSnReserve(onDone) {
+    if (!can("wm:sn:add")) { root.toast(t("wmNoPermission"), "error"); return; }
     root.openModal({
       title: t("wmSnReserveTitle"),
       size: "lg",
@@ -93,6 +96,7 @@
   }
 
   function wmOpenSnRetire(row, onDone) {
+    if (!can("wm:sn:remove")) { root.toast(t("wmNoPermission"), "error"); return; }
     row = row || {};
     root.openModal({
       title: t("wmSnRetireTitle"),
@@ -131,6 +135,7 @@
   }
 
   function wmOpenSnAlias(row, onDone) {
+    if (!can("wm:sn:edit")) { root.toast(t("wmNoPermission"), "error"); return; }
     row = row || {};
     root.openModal({
       title: t("wmSnAliasTitle"),

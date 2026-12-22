@@ -7,12 +7,12 @@
 
 | 层 | 选型 | 现状 |
 | --- | --- | --- |
-| 后端 | Rust 2024 + Axum 0.8 + sqlx 0.9 + PostgreSQL 16 | `hede_ERP_common/domain/infra/api/server` 五个 crate，105 个接口方法 |
-| 数据库 | PostgreSQL（`hede_ERP` 库） | 671 张表结构 100%（636 自动转换 + 手写业务表 + 扩展表），25 张表已迁真实数据 |
+| 后端 | Rust 2024 + Axum 0.8 + sqlx 0.9 + PostgreSQL 16 | `hede_ERP_common/domain/infra/api/server` 五个 crate，935 个接口方法 |
+| 数据库 | PostgreSQL（`hede_ERP` 库） | 671 张表结构 100%（636 自动转换 + 手写业务表 + 扩展表），26 张表已迁真实数据 |
 | 认证/RBAC | JWT(HS256) + `sys_user/role/menu/user_role/role_menu` + 权限点（perms） | 登录/getInfo/getRouters + 角色裁剪 + 系统管理 CRUD 已有；**全局接口级鉴权待补（Wave 0）** |
-| 前端 | 零依赖静态 HTML/CSS/JS，`window.hede_ERP` 命名空间 + hash 路由 + 页面注册器 | 7 组 / 24 页，423 词 × 6 语言，RTL |
-| 国际化 | 静态错误目录（`common/src/i18n.rs`）+ 领域词条表 `sys_i18n_entry` + 前端词典 `i18n.js` | 已支持 menu/table/column/status/account 命名空间，1,368 条词条 |
-| 测试 | `tools/smoke_test.py`、`tools/phase2_test.py`、`poc/e2e_intl.py`、`poc/e2e_phase2.py` | 263 项断言全绿；随模块扩展 |
+| 前端 | 零依赖静态 HTML/CSS/JS，`window.hede_ERP` 命名空间 + hash 路由 + 页面注册器 | 7 组 / 113 页，1,048 键 × 6 语言，RTL |
+| 国际化 | 静态错误目录（`common/src/i18n.rs`）+ 领域词条表 `sys_i18n_entry` + 前端词典 `i18n.js` | 已支持 menu/table/column/status/account 命名空间，6,288 条词条（1,048 键） |
+| 测试 | `tools/smoke_test.py`、`tools/phase2_test.py`、`poc/e2e_intl.py`、`poc/e2e_phase2.py` | 2,177+ 项断言全绿（Day 23 口径）；随模块扩展 |
 
 ## 2. 模块标准交付清单（Module DoD，缺一不可）
 

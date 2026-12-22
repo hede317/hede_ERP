@@ -72,7 +72,7 @@ def check(name, cond, detail=""):
         print("  PASS ", name)
     else:
         F += 1
-        print("  FAIL ", name, str(detail)[:343])
+        print("  FAIL ", name, str(detail)[:375])
 
 
 def err(r):
@@ -147,7 +147,7 @@ st, r = call("/api/v1/system/menus?lang=en", token=admin)
 menus = r.get("data") or []
 pages = [m for m in menus if m.get("menu_type") == "C"]
 btns = [m for m in menus if m.get("menu_type") == "F"]
-check("menus 462 localized (113 pages + 343 buttons + 6 dirs)", len(menus) == 462 and len(pages) == 113 and len(btns) == 343, (len(menus), len(pages), len(btns)))
+check("menus 494 localized (113 pages + 375 buttons + 6 dirs)", len(menus) == 494 and len(pages) == 113 and len(btns) == 375, (len(menus), len(pages), len(btns)))
 check("Day17 menus localized in en (Stocktaking Plans / Stock Reconciliation / Trace Audit)",
       any(m.get("menu_id") == 882 and m.get("title") == "Stocktaking Plans" for m in menus)
       and any(m.get("menu_id") == 883 and m.get("title") == "Stock Reconciliation" for m in menus)
@@ -155,10 +155,10 @@ check("Day17 menus localized in en (Stocktaking Plans / Stock Reconciliation / T
 st, r = call("/api/v1/system/i18n/coverage", token=admin)
 cov = r.get("data") or {}
 ns = {n.get("namespace"): n for n in (cov.get("namespaces") or [])}
-check("i18n coverage 1016 keys / 6096 entries x 6 zero missing",
-      st == 200 and cov.get("keyCount") == 1016 and cov.get("entriesTotal") == 6096 and all(v == 0 for v in (cov.get("missing") or {}).values()),
+check("i18n coverage 1048 keys / 6288 entries x 6 zero missing",
+      st == 200 and cov.get("keyCount") == 1048 and cov.get("entriesTotal") == 6288 and all(v == 0 for v in (cov.get("missing") or {}).values()),
       (cov.get("keyCount"), cov.get("entriesTotal"), cov.get("missing")))
-check("menu namespace keys 385", (ns.get("menu") or {}).get("keys") == 385, {k: v.get("keys") for k, v in ns.items()})
+check("menu namespace keys 417", (ns.get("menu") or {}).get("keys") == 417, {k: v.get("keys") for k, v in ns.items()})
 st, r = call("/getRouters?lang=zh", token=admin)
 az = router_paths(r.get("data") or [])
 check("admin routers include 6 new wm pages (113 leaf)", all(p in az for p in [

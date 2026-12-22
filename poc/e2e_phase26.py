@@ -191,8 +191,10 @@ def main():
             page.wait_for_selector("#wm-sc-receives tbody tr", timeout=8000)
             recv_row = page.locator("#wm-sc-receives tbody tr").first
             recv_text = recv_row.inner_text()
-            check("receive row appears as DRAFT with SCR no and EXEMPT",
-                  "SCR" in recv_text and "草稿" in recv_text and "EXEMPT" in recv_text, recv_text[:160])
+            check("receive row appears as DRAFT with SCR no and localized EXEMPT",
+                  "SCR" in recv_text and "草稿" in recv_text
+                  and recv_row.locator("[data-iqc-status='EXEMPT']").count() == 1
+                  and "免检" in recv_text, recv_text[:160])
             recv_row.locator("[data-recv-post]").click()
             wait_toast(page, "过账成功")
             page.wait_for_selector('#wm-sc-receives tbody tr:has-text("已过账")', timeout=8000)

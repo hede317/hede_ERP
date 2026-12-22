@@ -42,7 +42,100 @@ const EN_SUMMARIES: &[(&str, &str)] = &[
     ("MCP JSON-RPC 入口（initialize / tools/list / tools/call）", "MCP JSON-RPC endpoint (initialize / tools/list / tools/call)"),
     ("原 Vue 兼容：物料列表（rows/total）", "Legacy Vue compat: material list (rows/total)"),
     ("原 Vue 兼容：销售订单列表（rows/total）", "Legacy Vue compat: sales order list (rows/total)"),
+    ("委外发料单创建", "Create subcontract issue note"),
+    ("委外发料单列表", "Subcontract issue note list"),
+    ("委外发料单过账", "Post subcontract issue note"),
+    ("委外收货单创建", "Create subcontract receive note"),
+    ("委外收货单列表", "Subcontract receive note list"),
+    ("拒收处置视图", "Rejection disposition view"),
+    ("登记拒收处置", "Record rejection disposition"),
+    ("认证到货通知创建", "Create certified arrival notice"),
+    ("认证收货草稿创建", "Create certified receive draft"),
+    ("认证收货过账", "Execute certified receipt posting"),
+    ("认证收货恢复视图", "Certified receipt recovery view"),
+    ("委外订单列表", "Subcontract order list"),
+    ("委外订单新增/编辑", "Create or update subcontract order"),
+    ("委外订单导出", "Export subcontract orders"),
+    ("委外订单下达", "Release subcontract order"),
+    ("委外订单 BOM 快照", "Generate subcontract BOM snapshot"),
+    ("委外订单报价列表", "List subcontract quotes"),
+    ("委外订单选定报价", "Select subcontract quote"),
+    ("生产报工列表", "Work report list"),
+    ("生产报工新增/编辑/审核", "Create, edit or approve work report"),
+    ("生产报工导出", "Export work reports"),
+    ("工单资源分配列表", "Work order resource list"),
+    ("工单资源分配新增/编辑", "Create or edit work order resource"),
+    ("工单资源批量替换", "Replace work order resources"),
+    ("产能日历列表", "Capacity calendar list"),
+    ("产能日历新增/编辑", "Create or edit capacity calendar"),
+    ("产能日历按排班生成", "Generate capacity calendar from schedule"),
+    ("返工订单列表", "Rework order list"),
+    ("返工订单新增/编辑", "Create or edit rework order"),
+    ("返工订单开工", "Start rework order"),
+    ("返工订单出库", "Issue stock for rework order"),
+    ("返工订单入库", "Receive stock for rework order"),
 ];
+
+
+/// B-8/B-9/P-1 新增端点的 OpenAPI 摘要（独立构造避免单个 json! 字面量展开层级过深）。
+fn extended_paths() -> Value {
+    json!({
+        "/api/v1/erp/wm/sc-issue": {"post": {"summary": "委外发料单创建", "responses": {"200": {"description": "发料单ID"}}}},
+        "/api/v1/erp/wm/sc-issue/list/{subcontractId}": {"get": {"summary": "委外发料单列表", "responses": {"200": {"description": "列表"}}}},
+        "/api/v1/erp/wm/sc-issue/post/{issueId}": {"put": {"summary": "委外发料单过账", "responses": {"200": {"description": "过账结果"}}}},
+        "/api/v1/erp/wm/sc-receive": {"post": {"summary": "委外收货单创建", "responses": {"200": {"description": "收货单ID"}}}},
+        "/api/v1/erp/wm/sc-receive/list/{subcontractId}": {"get": {"summary": "委外收货单列表", "responses": {"200": {"description": "列表"}}}},
+        "/api/v1/erp/wm/sc-receive/{receiveId}/dispositions": {
+            "get": {"summary": "拒收处置视图", "responses": {"200": {"description": "处置视图"}}},
+            "post": {"summary": "登记拒收处置", "responses": {"200": {"description": "处置结果"}}}
+        },
+        "/erp/wm/arrivalnotice/certified": {"post": {"summary": "认证到货通知创建", "responses": {"200": {"description": "通知结果"}}}},
+        "/erp/wm/receive/certified/draft": {"post": {"summary": "认证收货草稿创建", "responses": {"200": {"description": "收货结果"}}}},
+        "/erp/wm/receive/certified/execute/{receiveId}": {"post": {"summary": "认证收货过账", "responses": {"200": {"description": "过账结果"}}}},
+        "/erp/wm/receive/certified/recovery/{receiveId}": {"get": {"summary": "认证收货恢复视图", "responses": {"200": {"description": "恢复视图"}}}},
+        "/erp/prd/subcontract": {
+            "post": {"summary": "委外订单新增/编辑", "responses": {"200": {"description": "订单详情"}}},
+            "put": {"summary": "委外订单新增/编辑", "responses": {"200": {"description": "操作结果"}}}
+        },
+        "/erp/prd/subcontract/list": {"get": {"summary": "委外订单列表", "responses": {"200": {"description": "RuoYi 风格分页"}}}},
+        "/erp/prd/subcontract/export": {"post": {"summary": "委外订单导出", "responses": {"200": {"description": "XLSX 文件流"}}}},
+        "/erp/prd/subcontract/release/{id}": {"put": {"summary": "委外订单下达", "responses": {"200": {"description": "操作结果"}}}},
+        "/erp/prd/subcontract/generate-snapshot/{id}": {"put": {"summary": "委外订单 BOM 快照", "responses": {"200": {"description": "快照行数"}}}},
+        "/erp/prd/subcontract/quotes/{id}": {"get": {"summary": "委外订单报价列表", "responses": {"200": {"description": "报价列表"}}}},
+        "/erp/prd/subcontract/quote/select/{id}": {"put": {"summary": "委外订单选定报价", "responses": {"200": {"description": "操作结果"}}}},
+        "/erp/prd/report/list": {"get": {"summary": "生产报工列表", "responses": {"200": {"description": "RuoYi 风格分页"}}}},
+        "/erp/prd/report": {
+            "post": {"summary": "生产报工新增/编辑/审核", "responses": {"200": {"description": "操作结果"}}},
+            "put": {"summary": "生产报工新增/编辑/审核", "responses": {"200": {"description": "操作结果"}}}
+        },
+        "/erp/prd/report/{id}": {
+            "get": {"summary": "生产报工详情", "responses": {"200": {"description": "详情"}}},
+            "delete": {"summary": "生产报工删除", "responses": {"200": {"description": "删除数量"}}}
+        },
+        "/erp/prd/report/export": {"post": {"summary": "生产报工导出", "responses": {"200": {"description": "XLSX 文件流"}}}},
+        "/erp/prd/workOrderResource/list": {"get": {"summary": "工单资源分配列表", "responses": {"200": {"description": "RuoYi 风格分页"}}}},
+        "/erp/prd/workOrderResource": {
+            "post": {"summary": "工单资源分配新增/编辑", "responses": {"200": {"description": "资源ID"}}},
+            "put": {"summary": "工单资源分配新增/编辑", "responses": {"200": {"description": "操作结果"}}}
+        },
+        "/erp/prd/workOrderResource/batch/{woId}": {"post": {"summary": "工单资源批量替换", "responses": {"200": {"description": "操作结果"}}}},
+        "/erp/prd/capacityCalendar/list": {"get": {"summary": "产能日历列表", "responses": {"200": {"description": "RuoYi 风格分页"}}}},
+        "/erp/prd/capacityCalendar": {
+            "post": {"summary": "产能日历新增/编辑", "responses": {"200": {"description": "操作结果"}}},
+            "put": {"summary": "产能日历新增/编辑", "responses": {"200": {"description": "操作结果"}}}
+        },
+        "/erp/prd/capacityCalendar/generate": {"post": {"summary": "产能日历按排班生成", "responses": {"200": {"description": "生成数量"}}}},
+        "/erp/prd/capacityCalendar/available": {"get": {"summary": "可用产能日历", "responses": {"200": {"description": "列表"}}}},
+        "/erp/prd/rework/list": {"get": {"summary": "返工订单列表", "responses": {"200": {"description": "RuoYi 风格分页"}}}},
+        "/erp/prd/rework": {
+            "post": {"summary": "返工订单新增/编辑", "responses": {"200": {"description": "返工单详情"}}},
+            "put": {"summary": "返工订单新增/编辑", "responses": {"200": {"description": "操作结果"}}}
+        },
+        "/erp/prd/rework/start/{id}": {"put": {"summary": "返工订单开工", "responses": {"200": {"description": "操作结果"}}}},
+        "/erp/prd/rework/issue/{id}": {"put": {"summary": "返工订单出库", "responses": {"200": {"description": "操作结果"}}}},
+        "/erp/prd/rework/receive/{id}": {"put": {"summary": "返工订单入库", "responses": {"200": {"description": "操作结果"}}}}
+    })
+}
 
 pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, String>>) -> Json<Value> {
     let loc = locale::resolve(&headers, params.get("lang").map(String::as_str));
@@ -149,6 +242,14 @@ pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, St
             "/erp/so/orderheader/list": {"get": {"summary": "原 Vue 兼容：销售订单列表（rows/total）", "responses": {"200": {"description": "RuoYi 风格响应"}}}}
         }
     });
+    if let (Some(paths), Some(extra)) = (
+        doc.get_mut("paths").and_then(Value::as_object_mut),
+        extended_paths().as_object(),
+    ) {
+        for (path, item) in extra {
+            paths.insert(path.clone(), item.clone());
+        }
+    }
     if matches!(loc, Locale::En) {
         if let Some(info) = doc.get_mut("info").and_then(Value::as_object_mut) {
             info.insert("description".to_string(), json!(EN_DESCRIPTION));

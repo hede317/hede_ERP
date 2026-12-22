@@ -11,7 +11,10 @@ pub mod finance_extra;
 pub mod material;
 pub mod options;
 pub mod production;
+pub mod outbox;
 pub mod production_docs;
+pub mod production_exec;
+pub mod production_subcontract;
 pub mod production_extra;
 pub mod system_docs;
 pub mod system_extra;
@@ -38,6 +41,7 @@ pub mod wm_stockx;
 pub mod wm_miscdocs;
 pub mod wm_salesdocs;
 pub mod wm_trace;
+pub mod wm_certified;
 pub mod wm_subcontract;
 
 use axum::routing::{get, post, put};

@@ -460,8 +460,8 @@ if rpt_id:
 print("== ⑧ 词条复核 ==")
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)
 covd = cov.get("data") or {}
-check("i18n coverage unchanged: 1016 keys / 6096 entries x 6 zero missing",
-      st == 200 and covd.get("keyCount") == 1016 and covd.get("entriesTotal") == 6096 and all(v == 0 for v in covd.get("missing", {}).values()),
+check("i18n coverage unchanged: 1048 keys / 6288 entries x 6 zero missing",
+      st == 200 and covd.get("keyCount") == 1048 and covd.get("entriesTotal") == 6288 and all(v == 0 for v in covd.get("missing", {}).values()),
       (covd.get("keyCount"), covd.get("missing")))
 for bid in batch_ids:
     call(f"/api/v1/erp/wm/batches/{bid}", "DELETE", token=keeper)

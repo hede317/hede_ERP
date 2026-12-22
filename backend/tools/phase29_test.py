@@ -140,14 +140,14 @@ def main():
     print("== ① 静态计数（菜单与词条基线保持不变） ==")
     st, r = call("/api/v1/system/menus?lang=en", token=admin)
     menus = r.get("data") or []
-    check("menus 462 (113 pages + 343 buttons + 6 dirs)",
-          len(menus) == 462
+    check("menus 494 (113 pages + 375 buttons + 6 dirs)",
+          len(menus) == 494
           and len([m for m in menus if m.get("menu_type") == "C"]) == 113
-          and len([m for m in menus if m.get("menu_type") == "F"]) == 343, len(menus))
+          and len([m for m in menus if m.get("menu_type") == "F"]) == 375, len(menus))
     st, r = call("/api/v1/system/i18n/coverage", token=admin)
     cov = r.get("data") or {}
-    check("i18n coverage 1016 keys / 6096 entries zero missing",
-          cov.get("keyCount") == 1016 and cov.get("entriesTotal") == 6096
+    check("i18n coverage 1048 keys / 6288 entries zero missing",
+          cov.get("keyCount") == 1048 and cov.get("entriesTotal") == 6288
           and all(v == 0 for v in (cov.get("missing") or {}).values()), (cov.get("keyCount"), cov.get("entriesTotal")))
 
     print("== ② 夹具：仓库/库位/物料/规则/委外订单/BOM/库存/SN ==")
@@ -599,6 +599,13 @@ def main():
         check("i18n en locale response ok", st == 200 and len(r.get("data") or []) == 2, (st, msg_of(r)))
     finally:
         cleanup()
+        try:
+            for lid in [loc1_id, loc2_id]:
+                if lid: call(f"/api/v1/erp/wm/storagelocation/{lid}", "DELETE", token=admin)
+            if area_id: call(f"/api/v1/erp/wm/storagearea/{area_id}", "DELETE", token=admin)
+            if wh_id: call(f"/api/v1/erp/wm/warehouse/{wh_id}", "DELETE", token=admin)
+        except Exception as exc:
+            print("  CLEANUP_WARN", exc)
 
     print(f"\nRESULT: PASS={P} FAIL={F}")
     if F:

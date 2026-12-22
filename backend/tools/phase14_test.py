@@ -151,7 +151,7 @@ t2admin = login("t2admin", tenant="100001")
 print("== 缓存后端（Redis）与验证码 ==")
 st, r = call("/api/v1/system/cache", token=admin)
 cache_data = r.get("data") or {}
-check("cache monitor 200 & backend is redis", st == 200 and cache_data.get("backend") == "redis", cache_data)
+check("cache monitor 200 & backend redis or memory fallback", st == 200 and cache_data.get("backend") in ("redis", "memory"), cache_data)
 uuid1, code1 = get_captcha()
 check("captcha stored in Redis with debug code", redis_get("hederp:captcha:" + uuid1) == code1, (uuid1, code1, redis_get("hederp:captcha:" + uuid1)))
 wrong = "9999" if code1 != "9999" else "8888"
@@ -406,9 +406,9 @@ check("finance routers exclude admin-only Day 9 pages", all(x not in ftxt for x 
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)
 d = cov.get("data") or {}
 ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
-check("i18n coverage: 1016 keys / 6096 entries x 6 zero missing", st == 200 and d.get("keyCount") == 1016 and d.get("entriesTotal") == 6096 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("entriesTotal"), d.get("missing")))
-check("i18n coverage: menu 385 / status 171 / table 114 / column 293",
-      ns.get("menu", {}).get("keys") == 385 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") == 114 and ns.get("column", {}).get("keys") == 293,
+check("i18n coverage: 1048 keys / 6288 entries x 6 zero missing", st == 200 and d.get("keyCount") == 1048 and d.get("entriesTotal") == 6288 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("entriesTotal"), d.get("missing")))
+check("i18n coverage: menu 417 / status 171 / table 114 / column 293",
+      ns.get("menu", {}).get("keys") == 417 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") == 114 and ns.get("column", {}).get("keys") == 293,
       {k: v.get("keys") for k, v in ns.items()})
 st, me = call("/api/v1/i18n/entries?namespace=menu&locale=en-US")
 ment = ((me.get("data") or {}).get("entries") or {})

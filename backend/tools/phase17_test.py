@@ -81,7 +81,7 @@ print("== 词条与菜单复核 ==")
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)
 d = cov.get("data") or {}
 ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
-check("i18n coverage unchanged: 1016 keys / 6096 entries x 6 zero missing", st == 200 and d.get("keyCount") == 1016 and d.get("entriesTotal") == 6096 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
+check("i18n coverage unchanged: 1048 keys / 6288 entries x 6 zero missing", st == 200 and d.get("keyCount") == 1048 and d.get("entriesTotal") == 6288 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
 st, ra = call("/getRouters", token=admin)
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)

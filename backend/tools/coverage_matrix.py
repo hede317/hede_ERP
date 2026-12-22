@@ -577,6 +577,8 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
             (scope, ctrl["resource"]) in cur_resource_counter for scope in scopes
         )
 
+    # 示例/压测控制器（demo）原版仅用于演示，不纳入复刻缺口分母。
+    excluded_families = {"demo"}
     fam_stats = {}
     for ep in orig["endpoints"]:
         fam = ep["family"]
@@ -602,8 +604,8 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
         if is_ctrl_matched:
             stat["controllers_matched"].add(controller_key)
             stat["endpoints_in_matched_controllers"] += 1
-        else:
-            stat["missing_controllers"].add(ep["controller"])
+        stat["missing_controllers"].add(ep["controller"])
+        stat.setdefault("controller_totals", collections.Counter())[ep["controller"]] += 1
         norm = normalize_path(ep["path"])
         method = ep["method"]
         matched = False
@@ -621,6 +623,7 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
                 matched = True
         if matched:
             stat["matched"] += 1
+            stat.setdefault("controller_matched_counts", collections.Counter())[ep["controller"]] += 1
             if len(stat["sample_matched"]) < 5:
                 stat["sample_matched"].append(f"{method} {ep['path']}")
         elif len(stat["sample_missing"]) < 12:
@@ -636,7 +639,17 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
             c.split("|")[0] for c in stat["missing_controllers"]
         )
         total = stat["endpoints"]
-        if total and stat["matched"] == total:
+        totals_by_ctrl = stat.pop("controller_totals", collections.Counter())
+        matched_by_ctrl = stat.pop("controller_matched_counts", collections.Counter())
+        # 只保留仍有未精确匹配端点的控制器，避免已 100% 匹配却仍列入 missing。
+        stat["missing_controllers"] = sorted(
+            c for c in stat["missing_controllers"]
+            if matched_by_ctrl.get(c, 0) < totals_by_ctrl.get(c, 0)
+        )
+        excluded = fam in excluded_families
+        if excluded:
+            status = "排除不复刻（示例/压测）"
+        elif total and stat["matched"] == total:
             status = "路径全部匹配"
         elif stat["controllers_matched"] > 0:
             status = "部分实现（控制器对应）"
@@ -645,9 +658,10 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
         else:
             status = "未实现"
         stat["status"] = status
+        stat["excluded"] = excluded
         stat["missing"] = total - stat["matched"]
         stat["weight"] = weight_of(fam)
-        stat["score"] = round(stat["missing"] * stat["weight"], 1)
+        stat["score"] = 0.0 if excluded else round(stat["missing"] * stat["weight"], 1)
 
     # 表覆盖
     orig_tables = orig["tables"]
@@ -845,6 +859,9 @@ def main():
             "controller_matched_endpoints": sum(s["endpoints_in_matched_controllers"] for s in fams.values()),
             "controllers_matched": sum(s["controllers_matched"] for s in fams.values()),
             "matched_tables": matrix["tables"]["matched"],
+            "excluded_families": sorted(f for f, s in fams.items() if s["excluded"]),
+            "excluded_endpoints": sum(s["endpoints"] for s in fams.values() if s["excluded"]),
+            "active_endpoints": sum(s["endpoints"] for s in fams.values() if not s["excluded"]),
         },
         "families": {
             fam: {
@@ -856,6 +873,7 @@ def main():
                 "missing": stat["missing"],
                 "cur_family_endpoints": stat["cur_family_endpoints"],
                 "status": stat["status"],
+                "excluded": stat["excluded"],
                 "score": stat["score"],
                 "missing_controllers": stat["missing_controllers"],
                 "sample_missing": stat["sample_missing"],

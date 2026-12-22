@@ -790,6 +790,7 @@
     var head = "";
     if (can("wm:arrivalnotice:add")) head += '<button type="button" class="btn btn--primary" id="an-new-btn">' + esc(t("wmNewNotice")) + "</button>";
     if (can("wm:arrivalnotice:export")) head += '<button type="button" class="btn" id="an-export-btn">' + esc(t("wmExport")) + "</button>";
+    if (can("wm:arrivalnotice:query")) head += '<button type="button" class="btn" id="an-cert-btn">' + esc(t("wmCertWorkbench")) + "</button>";
     container.innerHTML =
       pageHead(t("wmNoticeTitle"), t("wmNoticeDesc"), head) +
       '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
@@ -811,6 +812,10 @@
       pagerHtml("an", anState.page, pages, total) + "</section>";
     var newBtn = container.querySelector("#an-new-btn");
     if (newBtn) newBtn.addEventListener("click", function () { openNoticeEditor(null, reload); });
+    var certBtn = container.querySelector("#an-cert-btn");
+    if (certBtn) certBtn.addEventListener("click", function () {
+      if (root.wmOpenCertifiedWorkbench) root.wmOpenCertifiedWorkbench("arrivalnotice");
+    });
     var expBtn = container.querySelector("#an-export-btn");
     if (expBtn) expBtn.addEventListener("click", async function () {
       try { await downloadXlsx("/api/v1/erp/wm/arrivalnotice/export?keyword=" + encodeURIComponent(anState.keyword) + (anState.status ? "&status=" + encodeURIComponent(anState.status) : ""), "arrival-notices.xlsx"); root.toast(t("savedOk"), "success"); }

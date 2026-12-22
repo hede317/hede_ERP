@@ -7,6 +7,7 @@
 import json
 import os
 import pathlib
+import random
 import subprocess
 import sys
 import time
@@ -23,10 +24,12 @@ SHOTS = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else HERE / "intl-shots")
 SHOTS.mkdir(parents=True, exist_ok=True)
 CHROME = os.environ.get("CHROME_PATH", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 SUF = str(int(time.time()) % 100000)
-M_ID = "9900001601"
+# 随机独立夹具 ID，避免与历史测试残留主键冲突。
+FIXTURE_SEED = random.randint(10_000_000_000_000, 99_999_999_999_999)
+M_ID = str(FIXTURE_SEED + 1)
 CODE_M = "E2E22MAT-" + SUF
-STOCK = "9900001661"
-TR1, TR1L = "9900001671", "9900001672"
+STOCK = str(FIXTURE_SEED + 2)
+TR1, TR1L = str(FIXTURE_SEED + 3), str(FIXTURE_SEED + 4)
 ISS_CODE = "T26ISS-A-" + SUF
 PASSED = 0
 FAILED = 0
@@ -60,8 +63,23 @@ def attach(page):
     page.on("console", on_console)
 
 
-def wait_toast(page, text, timeout=20000):
-    page.wait_for_function("(t) => { const el = document.getElementById('toast'); return el && el.textContent.includes(t) && el.classList.contains('show'); }", arg=text, timeout=timeout)
+def wait_db(sql, expected, timeout=20000):
+    """轮询数据库到确定状态，避免依赖瞬时 toast 或固定 sleep。"""
+    deadline = time.time() + timeout / 1000
+    while time.time() < deadline:
+        if psql(sql) == expected:
+            return True
+        time.sleep(0.15)
+    return False
+
+
+def wait_row_status(page, text, status, timeout=15000):
+    """等待 PDA 列表行出现指定状态（确定性 DOM 状态）。"""
+    page.wait_for_function(
+        "({text, status}) => { const rows = [...document.querySelectorAll('#px-list tbody tr')]; "
+        "const row = rows.find(r => (r.innerText || '').includes(text)); "
+        "return !!row && (row.innerText || '').includes(status); }",
+        arg={"text": text, "status": status}, timeout=timeout)
 
 
 def login(page, username):
@@ -74,7 +92,10 @@ def login(page, username):
     page.wait_for_url("**/workspace.html", timeout=10000)
     page.wait_for_selector("#app:not([hidden])", timeout=10000)
     page.wait_for_function("location.hash === '#/index'", timeout=8000)
-    page.wait_for_timeout(800)
+    # 用户语言偏好持久化在服务端，先显式复位到中文，避免上一轮 e2e 的 ur/en 残留影响断言。
+    page.select_option("#lang-select", "zh")
+    page.wait_for_function("() => document.documentElement.dir !== 'rtl'", timeout=10000)
+    page.wait_for_timeout(400)
 
 
 def nav(page, path, wait_selector):
@@ -175,14 +196,14 @@ def main():
             page.fill(".px-line .px-loc", loc1_code)
             page.screenshot(path=str(SHOTS / "zh_wm_pda_exec_issue_detail.png"))
             page.click(".px-pick")
-            wait_toast(page, "拣货成功")
             page.wait_for_function("() => { const m = document.querySelector('.modal'); return m && m.innerText.includes('ISSUED'); }", timeout=20000)
             check("issue pick refreshed modal shows ISSUED (single line completes)", "ISSUED" in page.inner_text(".modal"), page.inner_text(".modal")[:200])
             page.click(".modal .modal-close")
-            page.wait_for_timeout(1000)
-            page.wait_for_selector(f'#px-list tbody tr:has-text("{ISS_CODE}")', timeout=8000)
+            wait_row_status(page, ISS_CODE, "COMPLETED")
             row = page.locator(f'#px-list tbody tr:has-text("{ISS_CODE}")').first
-            check("issue row COMPLETED & stock deducted to 18", "COMPLETED" in row.inner_text() and psql(f"SELECT (stock_quantity = 18)::text FROM wm_material_stock WHERE stock_id={STOCK}") == "true", (row.inner_text()[:120], psql(f"SELECT stock_quantity FROM wm_material_stock WHERE stock_id={STOCK}")))
+            check("issue row COMPLETED & stock deducted to 18",
+                  "COMPLETED" in row.inner_text() and wait_db(f"SELECT (stock_quantity = 18)::text FROM wm_material_stock WHERE stock_id={STOCK}", "true"),
+                  (row.inner_text()[:120], psql(f"SELECT stock_quantity FROM wm_material_stock WHERE stock_id={STOCK}")))
             page.screenshot(path=str(SHOTS / "zh_wm_pda_exec.png"))
             # 依据刚才发料流水创建退料与交接草稿
             tx_id = psql(f"SELECT tx_id FROM wm_material_stock_tx WHERE source_doc_type='WM_PRODUCTION_ISSUE' AND source_doc_id={iss_id} ORDER BY tx_id DESC LIMIT 1")
@@ -202,15 +223,13 @@ def main():
             page.wait_for_selector(".px-line", timeout=8000)
             page.fill(".px-line .px-qty", "2")
             page.click(".px-confirm")
-            wait_toast(page, "核销成功")
-            page.wait_for_timeout(1100)
             page.wait_for_selector("#px-finish", timeout=8000)
             page.click("#px-finish")
-            wait_toast(page, "退料完成")
-            page.wait_for_timeout(1000)
-            page.wait_for_selector(f'#px-list tbody tr:has-text("{ret_no}")', timeout=8000)
+            wait_row_status(page, ret_no, "COMPLETED")
             rrow = page.locator(f'#px-list tbody tr:has-text("{ret_no}")').first
-            check("return finished COMPLETED & stock back to 20", "COMPLETED" in rrow.inner_text() and psql(f"SELECT (stock_quantity = 20)::text FROM wm_material_stock WHERE stock_id={STOCK}") == "true", (rrow.inner_text()[:120], psql(f"SELECT stock_quantity FROM wm_material_stock WHERE stock_id={STOCK}")))
+            check("return finished COMPLETED & stock back to 20",
+                  "COMPLETED" in rrow.inner_text() and wait_db(f"SELECT (stock_quantity = 20)::text FROM wm_material_stock WHERE stock_id={STOCK}", "true"),
+                  (rrow.inner_text()[:120], psql(f"SELECT stock_quantity FROM wm_material_stock WHERE stock_id={STOCK}")))
             # ===== 上料交接 =====
             page.click('.pda-tab[data-tab="handover"]')
             page.wait_for_selector(f'#px-list tbody tr:has-text("WO-E2E22-H-{SUF}")', timeout=8000)
@@ -218,13 +237,9 @@ def main():
             page.wait_for_selector(".px-line", timeout=8000)
             page.fill(".px-line .px-qty", "2")
             page.click(".px-confirm")
-            wait_toast(page, "核销成功")
-            page.wait_for_timeout(1100)
             page.wait_for_selector("#px-finish", timeout=8000)
             page.click("#px-finish")
-            wait_toast(page, "交接签收完成")
-            page.wait_for_timeout(1000)
-            page.wait_for_selector(f'#px-list tbody tr:has-text("WO-E2E22-H-{SUF}")', timeout=8000)
+            wait_row_status(page, "WO-E2E22-H-" + SUF, "SIGNED")
             hrow = page.locator(f'#px-list tbody tr:has-text("WO-E2E22-H-{SUF}")').first
             check("handover signed & stock L1 18 / L2 2", "SIGNED" in hrow.inner_text() and psql(f"SELECT (stock_quantity = 18)::text FROM wm_material_stock WHERE warehouse_id={wh_id} AND material_id={M_ID} AND location_id={loc1_id}") == "true" and psql(f"SELECT (stock_quantity = 2)::text FROM wm_material_stock WHERE warehouse_id={wh_id} AND material_id={M_ID} AND location_id={loc2_id}") == "true", (hrow.inner_text()[:120], psql(f"SELECT location_id||'|'||stock_quantity FROM wm_material_stock WHERE warehouse_id={wh_id} AND material_id={M_ID}")))
             # ===== 库存移库 =====
@@ -234,25 +249,21 @@ def main():
             page.wait_for_selector(".px-line", timeout=8000)
             check("transfer modal shows route and takeoff control", loc1_code in page.inner_text(".modal") and loc4_code in page.inner_text(".modal") and page.locator(".px-takeoff").count() == 1, page.inner_text(".modal")[:200])
             page.click(".px-takeoff")
-            wait_toast(page, "下架成功")
-            page.wait_for_timeout(1200)
             page.wait_for_selector("#px-shelf", timeout=8000)
             page.screenshot(path=str(SHOTS / "zh_wm_pda_exec_transfer_detail.png"))
             page.click("#px-shelf")
-            wait_toast(page, "移库上架完成")
-            page.wait_for_timeout(1000)
-            page.wait_for_selector(f'#px-list tbody tr:has-text("TR-E2E22-{SUF}")', timeout=8000)
+            wait_row_status(page, "TR-E2E22-" + SUF, "EXECUTED")
             trow = page.locator(f'#px-list tbody tr:has-text("TR-E2E22-{SUF}")').first
             check("transfer EXECUTED & stock W L1 16 / W2 L4 2", "EXECUTED" in trow.inner_text() and psql(f"SELECT (stock_quantity = 16)::text FROM wm_material_stock WHERE warehouse_id={wh_id} AND material_id={M_ID} AND location_id={loc1_id}") == "true" and psql(f"SELECT (stock_quantity = 2)::text FROM wm_material_stock WHERE warehouse_id={wh2_id} AND material_id={M_ID} AND location_id={loc4_id}") == "true", (trow.inner_text()[:120], psql(f"SELECT warehouse_id||'|'||stock_quantity FROM wm_material_stock WHERE material_id={M_ID}")))
             check("TRANSFER_OUT/IN tx rows exist for transfer", psql(f"SELECT COUNT(*) FROM wm_material_stock_tx WHERE source_doc_type='WM_TRANSFER' AND source_doc_id={TR1} AND tx_type IN ('TRANSFER_OUT','TRANSFER_IN')") == "2", "")
             # ===== 英文 / RTL =====
             page.select_option("#lang-select", "en")
-            page.wait_for_timeout(1300)
+            page.wait_for_function("() => (document.querySelector('.page')?.innerText || '').includes('PDA Execution Workbench')", timeout=10000)
             en = page.inner_text(".page")
             check("en PDA execution localized", "PDA Execution Workbench" in en and "Production Issue" in en and "Material Return" in en and "Handover" in en and "Stock Transfer" in en, en[:240])
             page.screenshot(path=str(SHOTS / "en_wm_pda_exec.png"))
             page.select_option("#lang-select", "ur")
-            page.wait_for_timeout(900)
+            page.wait_for_function("document.documentElement.dir === 'rtl'", timeout=10000)
             check("ur locale switches document to RTL", page.evaluate("document.documentElement.dir") == "rtl", page.evaluate("document.documentElement.dir"))
             page.select_option("#lang-select", "zh")
             page.wait_for_timeout(600)

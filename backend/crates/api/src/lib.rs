@@ -4,6 +4,7 @@
 pub mod auth;
 pub mod cache;
 pub mod erp;
+pub mod flow;
 pub mod minio;
 pub mod mqtt_broker;
 pub mod error;

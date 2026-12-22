@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 22:59:18",
+  "generated_at": "2026-12-22 23:12:58",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,10 +7,10 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 1420,
+    "current_routes": 1442,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 877,
+    "exact_matched_endpoints": 899,
     "controller_matched_endpoints": 1115,
     "controllers_matched": 149,
     "matched_tables": 639,
@@ -33,7 +33,7 @@
     "lightweight_endpoints": 515,
     "must_replicate_endpoints": 2001,
     "active_endpoints": 2516,
-    "functional_matched_endpoints": 303,
+    "functional_matched_endpoints": 288,
     "tier_endpoints": {
       "T1": 872,
       "T2": 1129,
@@ -41,7 +41,7 @@
     },
     "tier_exact_matched": {
       "T1": 872,
-      "T2": 5,
+      "T2": 27,
       "T3": 0
     }
   },
@@ -98,8 +98,8 @@
         "workflow"
       ],
       "endpoints": 1129,
-      "matched": 5,
-      "functional_matched": 226,
+      "matched": 27,
+      "functional_matched": 211,
       "crud_total": {
         "business": 626,
         "query": 109,
@@ -109,22 +109,24 @@
         "io": 53
       },
       "crud_matched": {
-        "write": 2,
-        "query": 1,
-        "business": 2
+        "write": 4,
+        "query": 3,
+        "business": 16,
+        "detail": 3,
+        "delete": 1
       },
       "crud_functional": {
-        "business": 175,
+        "business": 163,
         "query": 1,
-        "write": 19,
-        "delete": 12,
+        "write": 17,
         "detail": 18,
+        "delete": 11,
         "io": 1
       },
       "business_total": 626,
-      "business_missing": 449,
+      "business_missing": 447,
       "crud_endpoints": 503,
-      "crud_covered": 54
+      "crud_covered": 59
     },
     "T3": {
       "tier": "T3",
@@ -175,7 +177,7 @@
       "exact_matched": 4,
       "functional_matched": 20,
       "missing": 36,
-      "cur_family_endpoints": 142,
+      "cur_family_endpoints": 164,
       "status": "部分实现（控制器对应）",
       "tier": "T2",
       "disposition": "must",
@@ -1533,15 +1535,15 @@
       "controllers_matched": 1,
       "endpoints": 22,
       "endpoints_in_matched_controllers": 18,
-      "exact_matched": 0,
-      "functional_matched": 15,
-      "missing": 22,
+      "exact_matched": 22,
+      "functional_matched": 0,
+      "missing": 0,
       "cur_family_endpoints": 33,
-      "status": "部分实现（控制器对应）",
+      "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
       "excluded": false,
-      "score": 22.0,
+      "score": 0.0,
       "crud_total": {
         "query": 2,
         "detail": 3,
@@ -1549,140 +1551,18 @@
         "write": 2,
         "delete": 1
       },
-      "crud_matched": {},
-      "crud_functional": {
-        "business": 12,
+      "crud_matched": {
+        "query": 2,
+        "detail": 3,
+        "business": 14,
         "write": 2,
         "delete": 1
       },
+      "crud_functional": {},
       "business_total": 14,
-      "business_missing": 2,
-      "missing_controllers": [
-        "FlowController",
-        "FlowInstanceController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/ai/flow/list",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:list"
-          ],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/ai/flow/{flowId}",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:query"
-          ],
-          "crud": "detail",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/ai/flow/node-types",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:query"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/ai/flow",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:add"
-          ],
-          "crud": "write",
-          "functional_equivalent": true
-        },
-        {
-          "method": "PUT",
-          "path": "/ai/flow",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:edit"
-          ],
-          "crud": "write",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/ai/flow/publish",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:publish"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/ai/flow/offline",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:edit"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "DELETE",
-          "path": "/ai/flow/{flowIds}",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:remove"
-          ],
-          "crud": "delete",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/ai/flow/run",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:run"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/ai/flow/run-test",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:run"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/ai/flow/stop",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:run"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/ai/flow/run-test-node",
-          "controller": "FlowController",
-          "perms": [
-            "ai:flow:run"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        }
-      ]
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "workflow": {
       "controllers": 17,
@@ -9468,6 +9348,116 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/ai/flow/list",
+      "file": "flow.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/flow/node-types",
+      "file": "flow.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/flow/templates",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow/node-test",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow/run",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow/run-test",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow/run-test-node",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow/stop",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow/publish",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow/offline",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow/version/restore",
+      "file": "flow.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/flow/version/{versionId}",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow/webhook/{flowKey}",
+      "file": "flow.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/flow/{flowId}/versions",
+      "file": "flow.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/flow/{flowId}",
+      "file": "flow.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/ai/flow/{flowId}",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow",
+      "file": "flow.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/ai/flow",
+      "file": "flow.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/flow/instance/list",
+      "file": "flow.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/flow/instance/{instanceId}/nodes",
+      "file": "flow.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/ai/flow/instance/{instanceId}/retry",
+      "file": "flow.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/ai/flow/instance/{instanceId}",
+      "file": "flow.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/app/pda/wm/receive/todo",
       "file": "pda.rs"
     },
@@ -10553,6 +10543,7 @@
     "erp/wm|receiptamountcorrection": 2,
     "erp/wm|scissue": 6,
     "erp/wm|screceive": 13,
+    "admin|ai": 22,
     "admin|app": 37,
     "admin|integration": 13,
     "erp/prd|workorderresource": 9,

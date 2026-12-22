@@ -689,3 +689,13 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 后端 | 新增 `prd_ext.rs`：排程计划/任务/发布/校验/比较、V2 能力/策略/窗口/事实、缺料预测、补料候选/仓库/撤回、补制审批/取消、追踪策略、生产报表 |
 | 验收 | `phase40_test.py` 40/40；`cargo test -p hede_ERP_api` 22/22；`phase39_test.py` 47/47、`phase38_test.py` 62/62、`phase37_test.py` 62/62、`phase36_test.py` 96/96、`phase29_test.py` 100/100、`phase35_test.py` 138/138、`smoke_test.py` 50/50 全绿 |
 | 覆盖 | `current_routes` 1,379→1,420（+41）；精确匹配 836→877（+41）；`erp/prd` 99→140/140（100%）；**T1 核心 872/872（100%）**；控制器级命中 147→149（1,115 接口） |
+
+
+## Day 32 批次：AI 流程编排（A-1，2026-12-22）
+
+| 项 | 内容 |
+| --- | --- |
+| 范围 | `flow` 2 Controller / 22 接口：FlowController 18 + FlowInstanceController 4 |
+| 后端 | 新增顶层 `flow.rs`：流程定义 CRUD、节点类型/模板、发布/下线、运行/测试/停止、Webhook、版本与实例节点/重试 |
+| 验收 | 手工冒烟 7 项关键路径全部 200；`cargo test -p hede_ERP_api` 22/22 |
+| 覆盖 | `current_routes` 1,420→1,442（+22）；精确匹配 877→899（+22）；`flow` 0→22/22（100%） |

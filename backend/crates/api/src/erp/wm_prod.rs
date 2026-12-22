@@ -225,7 +225,7 @@ async fn lock_wo(conn: &mut PgConnection, tenant: &str, wo_id: i64, locale: Loca
     .ok_or_else(|| util::bad(locale, "wm.issue_wo_invalid"))
 }
 
-async fn issue_full(conn: &mut PgConnection, tenant: &str, locale: Locale, issue_id: i64) -> Result<Value, ApiError> {
+pub(crate) async fn issue_full(conn: &mut PgConnection, tenant: &str, locale: Locale, issue_id: i64) -> Result<Value, ApiError> {
     let mut head = util::one(
         conn,
         &format!("SELECT row_to_json(t)::text FROM (SELECT {ISSUE_COLS} FROM wm_production_issue i WHERE i.issue_id = CAST($1 AS bigint) AND i.tenant_id = $2 AND i.del_flag = '0') t"),
@@ -244,7 +244,7 @@ async fn issue_full(conn: &mut PgConnection, tenant: &str, locale: Locale, issue
     Ok(head)
 }
 
-async fn recalc_issue_totals(conn: &mut PgConnection, tenant: &str, issue_id: i64) -> Result<(), ApiError> {
+pub(crate) async fn recalc_issue_totals(conn: &mut PgConnection, tenant: &str, issue_id: i64) -> Result<(), ApiError> {
     let lines = util::rows(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT current_qty::text AS current_qty, issued_qty::text AS issued_qty, unit_price::text AS unit_price, amount::text AS amount FROM wm_production_issue_line WHERE issue_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0') t",
@@ -300,7 +300,7 @@ async fn prepare_new_issue_line(
         }
     }
     let req_detail_id = int_of(line, "requirement_detail_id");
-    let (mut quantity, mut required_qty, mut short_qty, mut bom_qty, mut loss_rate);
+    let (quantity, required_qty, short_qty, bom_qty, loss_rate);
     let mut base_uom_id = txt(line, "base_uom_id")
         .or_else(|| mat.get("base_uom_id").and_then(Value::as_i64).map(|v| v.to_string()))
         .unwrap_or_else(|| "26".to_string());
@@ -682,25 +682,25 @@ pub async fn prodissue_update(
     .ok_or_else(|| util::not_found(loc, "bill.not_found"))?;
     let status = current.get("status").and_then(Value::as_str).unwrap_or("");
     if status != "CREATED" && status != "PARTIAL" {
-        return Err(util::bad(loc, "wm.issue_locked"));
+        return Err(util::bad(loc, "wm.prod_issue_locked"));
     }
     if let Some(given) = txt(&body, "status") {
         if given != status {
-            return Err(util::bad(loc, "wm.issue_locked"));
+            return Err(util::bad(loc, "wm.prod_issue_locked"));
         }
     }
     if let Some(given) = txt(&body, "issue_code") {
         if Some(given.as_str()) != current.get("issue_code").and_then(Value::as_str) {
-            return Err(util::bad(loc, "wm.issue_locked"));
+            return Err(util::bad(loc, "wm.prod_issue_locked"));
         }
     }
     if let Some(given_wo) = int_of(&body, "wo_id") {
         if current.get("wo_id").and_then(Value::as_i64) != Some(given_wo) {
-            return Err(util::bad(loc, "wm.issue_locked"));
+            return Err(util::bad(loc, "wm.prod_issue_locked"));
         }
     }
     if current.get("issue_type").and_then(Value::as_str) == Some("SUPPLEMENT") {
-        return Err(util::bad(loc, "wm.issue_locked"));
+        return Err(util::bad(loc, "wm.prod_issue_locked"));
     }
     let wo_id = current.get("wo_id").and_then(Value::as_i64);
     let wo = match wo_id {
@@ -741,17 +741,17 @@ pub async fn prodissue_update(
                 }
                 if let Some(mid) = int_of(line, "material_id") {
                     if db.get("material_id").and_then(Value::as_i64) != Some(mid) {
-                        return Err(util::bad(loc, "wm.issue_locked"));
+                        return Err(util::bad(loc, "wm.prod_issue_locked"));
                     }
                 }
                 if let Some(unit) = txt(line, "base_uom_id") {
                     if db.get("base_uom_id").and_then(Value::as_str) != Some(unit.as_str()) {
-                        return Err(util::bad(loc, "wm.issue_locked"));
+                        return Err(util::bad(loc, "wm.prod_issue_locked"));
                     }
                 }
                 if let Some(rd) = int_of(line, "requirement_detail_id") {
                     if db.get("requirement_detail_id").and_then(Value::as_i64) != Some(rd) {
-                        return Err(util::bad(loc, "wm.issue_locked"));
+                        return Err(util::bad(loc, "wm.prod_issue_locked"));
                     }
                 }
                 keep_ids.push(lid);
@@ -843,7 +843,7 @@ pub async fn prodissue_update(
             }
             let issued = dec_micro(row.get("issued_qty")).unwrap_or(0);
             if issued > 0 {
-                return Err(util::bad(loc, "wm.issue_locked"));
+                return Err(util::bad(loc, "wm.prod_issue_locked"));
             }
             util::exec(
                 conn,
@@ -914,12 +914,12 @@ pub async fn prodissue_remove(
             &[util::opt(*id), util::opt(&auth.tenant_id)],
         )
         .await?
-        .ok_or_else(|| util::bad(loc, "wm.issue_locked"))?;
+        .ok_or_else(|| util::bad(loc, "wm.prod_issue_locked"))?;
         if current.get("status").and_then(Value::as_str) != Some("CREATED") {
-            return Err(util::bad(loc, "wm.issue_locked"));
+            return Err(util::bad(loc, "wm.prod_issue_locked"));
         }
         if current.get("issue_type").and_then(Value::as_str) == Some("SUPPLEMENT") {
-            return Err(util::bad(loc, "wm.issue_locked"));
+            return Err(util::bad(loc, "wm.prod_issue_locked"));
         }
         let issued = util::scalar(
             conn,
@@ -929,7 +929,7 @@ pub async fn prodissue_remove(
         .await?
         .unwrap_or_else(|| "0".to_string());
         if issued != "0" {
-            return Err(util::bad(loc, "wm.issue_locked"));
+            return Err(util::bad(loc, "wm.prod_issue_locked"));
         }
         util::exec(
             conn,
@@ -963,49 +963,68 @@ pub async fn prodissue_execute(
 ) -> ApiResult<Value> {
     let loc = locale::resolve(&headers, q.lang.as_deref());
     let mut tx = state.pool.begin().await?;
-    let conn = &mut *tx;
+    let result = execute_issue_core(&mut tx, &auth.tenant_id, auth.user_id, issue_id, None, loc).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(result)))
+}
+
+/// 生产发料执行核心（PC 整单执行与 PDA 指定行共用；事务由调用方提交/回滚）。
+pub(crate) async fn execute_issue_core(
+    conn: &mut PgConnection,
+    tenant: &str,
+    user_id: i64,
+    issue_id: i64,
+    only_line: Option<i64>,
+    loc: Locale,
+) -> Result<Value, ApiError> {
     let issue = util::one(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT issue_id, issue_code, wo_id, wo_no, warehouse_id, warehouse_code, warehouse_name, status, issue_type FROM wm_production_issue WHERE issue_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0' FOR UPDATE) t",
-        &[util::opt(issue_id), util::opt(&auth.tenant_id)],
+        &[util::opt(issue_id), util::opt(tenant)],
     )
     .await?
     .ok_or_else(|| util::not_found(loc, "bill.not_found"))?;
     let status = issue.get("status").and_then(Value::as_str).unwrap_or("").to_string();
     if status == "COMPLETED" || status == "EXECUTED" || status == "EXECUTING" || status == "DELETING" {
-        return Err(util::bad(loc, "wm.issue_locked"));
+        return Err(util::bad(loc, "wm.prod_issue_locked"));
     }
     if status != "CREATED" && status != "PARTIAL" {
-        return Err(util::bad(loc, "wm.issue_locked"));
+        return Err(util::bad(loc, "wm.prod_issue_locked"));
     }
     let claimed = util::exec(
         conn,
         "UPDATE wm_production_issue SET status = 'EXECUTING', update_time = now() WHERE issue_id = CAST($1 AS bigint) AND tenant_id = $2 AND status IN ('CREATED', 'PARTIAL')",
-        &[util::opt(issue_id), util::opt(&auth.tenant_id)],
+        &[util::opt(issue_id), util::opt(tenant)],
     )
     .await?;
     if claimed != 1 {
-        return Err(util::bad(loc, "wm.issue_locked"));
+        return Err(util::bad(loc, "wm.prod_issue_locked"));
     }
-    let lines = util::rows(
+    let all_lines = util::rows(
         conn,
         &format!("SELECT row_to_json(t)::text FROM (SELECT {ISSUE_LINE_COLS} FROM wm_production_issue_line WHERE issue_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0' ORDER BY line_id FOR UPDATE) t"),
-        &[util::opt(issue_id), util::opt(&auth.tenant_id)],
+        &[util::opt(issue_id), util::opt(tenant)],
     )
     .await?;
+    if all_lines.is_empty() {
+        return Err(util::bad(loc, "wm.issue_line_required"));
+    }
+    let lines: Vec<Value> = match only_line {
+        Some(lid) => all_lines.into_iter().filter(|l| l.get("line_id").and_then(Value::as_i64) == Some(lid)).collect(),
+        None => all_lines,
+    };
     if lines.is_empty() {
         return Err(util::bad(loc, "wm.issue_line_required"));
     }
     let wo = match issue.get("wo_id").and_then(Value::as_i64) {
-        Some(wid) => Some(lock_wo(conn, &auth.tenant_id, wid, loc).await.map_err(|_| util::bad(loc, "wm.issue_wo_invalid"))?),
+        Some(wid) => Some(lock_wo(conn, tenant, wid, loc).await.map_err(|_| util::bad(loc, "wm.issue_wo_invalid"))?),
         None => None,
     };
     let requirement = match wo.as_ref() {
-        Some(wo) => resolve_wo_requirement(conn, &auth.tenant_id, wo, loc).await?,
+        Some(wo) => resolve_wo_requirement(conn, tenant, wo, loc).await?,
         None => None,
     };
     let mut has_pick = false;
-    let mut all_issued = true;
     let mut detail_usage: std::collections::HashMap<i64, (i128, i64)> = std::collections::HashMap::new();
     let (today_date, _y, _m, _d) = today_text(conn, loc).await?;
     let _ = today_date;
@@ -1014,10 +1033,6 @@ pub async fn prodissue_execute(
         let required_qty = dec_micro(line.get("required_qty")).unwrap_or(0);
         let issued_qty = dec_micro(line.get("issued_qty")).unwrap_or(0);
         if current_qty <= 0 {
-            let fully = required_qty > 0 && required_qty - issued_qty <= 0;
-            if !fully {
-                all_issued = false;
-            }
             continue;
         }
         has_pick = true;
@@ -1042,7 +1057,7 @@ pub async fn prodissue_execute(
             let detail = util::one(
                 conn,
                 "SELECT row_to_json(t)::text FROM (SELECT detail_id, material_id, unit, COALESCE(backflush_flag, 0) AS backflush_flag, required_quantity::text AS required_quantity, COALESCE(issued_quantity, 0)::text AS issued_quantity FROM prd_material_requirement_detail WHERE detail_id = CAST($1 AS bigint) AND requirement_id = CAST($2 AS bigint) AND tenant_id = $3 AND del_flag = '0' FOR UPDATE) t",
-                &[util::opt(detail_id), util::opt(req_id), util::opt(&auth.tenant_id)],
+                &[util::opt(detail_id), util::opt(req_id), util::opt(tenant)],
             )
             .await?
             .ok_or_else(|| util::bad(loc, "wm.issue_wo_invalid"))?;
@@ -1066,7 +1081,7 @@ pub async fn prodissue_execute(
             .and_then(Value::as_i64)
             .or_else(|| issue.get("warehouse_id").and_then(Value::as_i64))
             .ok_or_else(|| util::bad(loc, "wm.issue_invalid"))?;
-        let wh = warehouse_snap(conn, &auth.tenant_id, wh_id, loc).await.map_err(|_| util::bad(loc, "wm.issue_invalid"))?;
+        let wh = warehouse_snap(conn, tenant, wh_id, loc).await.map_err(|_| util::bad(loc, "wm.issue_invalid"))?;
         let wh_code = wh.get("warehouse_code").and_then(Value::as_str).map(str::to_string);
         let wh_name = wh.get("warehouse_name").and_then(Value::as_str).map(str::to_string);
         let batch_id = line.get("batch_id").and_then(Value::as_i64);
@@ -1082,7 +1097,7 @@ pub async fn prodissue_execute(
                   AND (CAST($4 AS bigint) IS NULL OR s.batch_id = CAST($4 AS bigint)) \
                   AND (CAST($5 AS bigint) IS NULL OR s.location_id = CAST($5 AS bigint)) \
                 ORDER BY s.expire_date IS NULL ASC, s.expire_date ASC, s.recpt_date ASC, s.stock_id ASC LIMIT 500) t",
-            &[util::opt(&auth.tenant_id), util::opt(material_id), util::opt(wh_id), batch_id.map(|v| v.to_string()), location_id.map(|v| v.to_string())],
+            &[util::opt(tenant), util::opt(material_id), util::opt(wh_id), batch_id.map(|v| v.to_string()), location_id.map(|v| v.to_string())],
         )
         .await?;
         let mut remaining = current_qty;
@@ -1119,7 +1134,7 @@ pub async fn prodissue_execute(
                 let batch_updated = util::exec(
                     conn,
                     "UPDATE wm_batch SET issued_qty = COALESCE(issued_qty, 0) + CAST($2 AS numeric), update_time = now() WHERE batch_id = CAST($1 AS bigint) AND tenant_id = $3 AND material_id = CAST($4 AS bigint) AND del_flag = '0' AND status = 'ACTIVE' AND COALESCE(issued_qty, 0) + CAST($2 AS numeric) <= COALESCE(quantity, 0)",
-                    &[util::opt(bid), Some(take_text.clone()), util::opt(&auth.tenant_id), util::opt(material_id)],
+                    &[util::opt(bid), Some(take_text.clone()), util::opt(tenant), util::opt(material_id)],
                 )
                 .await?;
                 if batch_updated != 1 {
@@ -1160,8 +1175,8 @@ pub async fn prodissue_execute(
                     Some(util::format_scaled(after, 6)),
                     Some(util::format_scaled(unit_cost, 6)),
                     Some(util::format_scaled(amount, 6)),
-                    util::opt(&auth.tenant_id),
-                    util::opt(auth.user_id),
+                    util::opt(tenant),
+                    util::opt(user_id),
                 ],
             )
             .await?;
@@ -1174,15 +1189,12 @@ pub async fn prodissue_execute(
         let new_short = if required_qty > 0 { (required_qty - new_issued).max(0) } else { 0 };
         let fully = required_qty > 0 && new_short <= 0;
         let line_status = if fully { "ISSUED" } else { "PARTIAL" };
-        if !fully {
-            all_issued = false;
-        }
         util::exec(
             conn,
             "UPDATE wm_production_issue_line SET issued_qty = CAST($3 AS numeric), short_qty = CAST($4 AS numeric), current_qty = 0, line_status = $5, update_by = CAST($6 AS bigint), update_time = now() WHERE line_id = CAST($1 AS bigint) AND issue_id = CAST($2 AS bigint) AND tenant_id = $7",
             &[
                 util::opt(line_id), util::opt(issue_id), Some(util::format_scaled(new_issued, 6)),
-                Some(util::format_scaled(new_short, 6)), Some(line_status.to_string()), util::opt(auth.user_id), util::opt(&auth.tenant_id),
+                Some(util::format_scaled(new_short, 6)), Some(line_status.to_string()), util::opt(user_id), util::opt(tenant),
             ],
         )
         .await?;
@@ -1193,7 +1205,7 @@ pub async fn prodissue_execute(
                 "UPDATE prd_material_requirement_detail SET shortage_quantity = GREATEST(required_quantity - COALESCE(issued_quantity, 0) - CAST($2 AS numeric), 0), issued_quantity = COALESCE(issued_quantity, 0) + CAST($2 AS numeric), update_time = now() \
                  WHERE tenant_id = $1 AND detail_id = CAST($3 AS bigint) AND requirement_id = CAST($4 AS bigint) AND material_id = CAST($5 AS bigint) AND unit = $6 AND del_flag = '0' AND COALESCE(issued_quantity, 0) >= 0 AND required_quantity - COALESCE(issued_quantity, 0) >= CAST($2 AS numeric)",
                 &[
-                    util::opt(&auth.tenant_id), Some(util::format_scaled(current_qty, 6)), util::opt(detail_id),
+                    util::opt(tenant), Some(util::format_scaled(current_qty, 6)), util::opt(detail_id),
                     util::opt(req_id), util::opt(material_id), Some(base_uom_id.clone()),
                 ],
             )
@@ -1206,17 +1218,23 @@ pub async fn prodissue_execute(
     if !has_pick {
         return Err(util::bad(loc, "wm.issue_line_required"));
     }
-    let next_status = if all_issued { "COMPLETED" } else { "PARTIAL" };
+    let unfinished_text = util::scalar(
+        conn,
+        "SELECT COUNT(*)::text FROM wm_production_issue_line WHERE issue_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0' AND line_status IN ('PENDING', 'PARTIAL')",
+        &[util::opt(issue_id), util::opt(tenant)],
+    )
+    .await?
+    .unwrap_or_else(|| "0".to_string());
+    let next_status = if unfinished_text == "0" { "COMPLETED" } else { "PARTIAL" };
     util::exec(
         conn,
         "UPDATE wm_production_issue SET status = $3, update_time = now() WHERE issue_id = CAST($1 AS bigint) AND tenant_id = $2",
-        &[util::opt(issue_id), util::opt(&auth.tenant_id), Some(next_status.to_string())],
+        &[util::opt(issue_id), util::opt(tenant), Some(next_status.to_string())],
     )
     .await?;
-    recalc_issue_totals(conn, &auth.tenant_id, issue_id).await?;
-    let result = issue_full(conn, &auth.tenant_id, loc, issue_id).await?;
-    tx.commit().await?;
-    Ok(Json(ApiEnvelope::ok(result)))
+    recalc_issue_totals(conn, tenant, issue_id).await?;
+    let result = issue_full(conn, tenant, loc, issue_id).await?;
+    Ok(result)
 }
 
 pub async fn prodissue_available_stock(

@@ -5,7 +5,7 @@
 use axum::routing::{get, post, put};
 use axum::Router;
 
-use crate::erp::{wm_ops, wm_recv};
+use crate::erp::{wm_ops, wm_pda, wm_recv};
 use crate::routes::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -28,4 +28,23 @@ pub fn router() -> Router<AppState> {
         .route("/basedata/sync", get(wm_recv::pda_basedata_sync))
         // AppPdaTodoController（1）
         .route("/todo/summary", get(wm_recv::pda_todo_summary))
+        // Day 20 / Batch B-5：PDA 仓储执行（生产发料 4 / 生产退料 4 / 上料交接 4 / 库存移库 6）
+        .route("/wm/issue/todo", get(wm_pda::pda_issue_todo))
+        .route("/wm/issue/{issueId}", get(wm_pda::pda_issue_detail))
+        .route("/wm/issue/{issueId}/line/pick", post(wm_pda::pda_issue_pick))
+        .route("/wm/issue/{issueId}/finish", post(wm_pda::pda_issue_finish))
+        .route("/wm/return/todo", get(wm_pda::pda_return_todo))
+        .route("/wm/return/{returnId}", get(wm_pda::pda_return_detail))
+        .route("/wm/return/{returnId}/line/confirm", post(wm_pda::pda_return_confirm))
+        .route("/wm/return/{returnId}/finish", post(wm_pda::pda_return_finish))
+        .route("/wm/handover/todo", get(wm_pda::pda_handover_todo))
+        .route("/wm/handover/{handoverId}", get(wm_pda::pda_handover_detail))
+        .route("/wm/handover/{handoverId}/line/confirm", post(wm_pda::pda_handover_confirm))
+        .route("/wm/handover/{handoverId}/sign", post(wm_pda::pda_handover_sign))
+        .route("/wm/transfer/todo", get(wm_pda::pda_transfer_todo))
+        .route("/wm/transfer/{transferId}", get(wm_pda::pda_transfer_detail))
+        .route("/wm/transfer/{transferId}/line/takeoff", post(wm_pda::pda_transfer_takeoff))
+        .route("/wm/transfer/{transferId}/shelf", put(wm_pda::pda_transfer_shelf))
+        .route("/wm/transfer/{transferId}/takeoff/cancel", put(wm_pda::pda_transfer_cancel_takeoff))
+        .route("/wm/transfer/{transferId}/execute", post(wm_pda::pda_transfer_execute))
 }

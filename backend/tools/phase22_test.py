@@ -72,7 +72,7 @@ def check(name, cond, detail=""):
         print("  PASS ", name)
     else:
         F += 1
-        print("  FAIL ", name, str(detail)[:340])
+        print("  FAIL ", name, str(detail)[:343])
 
 
 def err(r):
@@ -147,7 +147,7 @@ st, r = call("/api/v1/system/menus?lang=en", token=admin)
 menus = r.get("data") or []
 pages = [m for m in menus if m.get("menu_type") == "C"]
 btns = [m for m in menus if m.get("menu_type") == "F"]
-check("menus 458 localized (112 pages + 340 buttons + 6 dirs)", len(menus) == 458 and len(pages) == 112 and len(btns) == 340, (len(menus), len(pages), len(btns)))
+check("menus 462 localized (113 pages + 343 buttons + 6 dirs)", len(menus) == 462 and len(pages) == 113 and len(btns) == 343, (len(menus), len(pages), len(btns)))
 check("Day17 menus localized in en (Stocktaking Plans / Stock Reconciliation / Trace Audit)",
       any(m.get("menu_id") == 882 and m.get("title") == "Stocktaking Plans" for m in menus)
       and any(m.get("menu_id") == 883 and m.get("title") == "Stock Reconciliation" for m in menus)
@@ -155,14 +155,14 @@ check("Day17 menus localized in en (Stocktaking Plans / Stock Reconciliation / T
 st, r = call("/api/v1/system/i18n/coverage", token=admin)
 cov = r.get("data") or {}
 ns = {n.get("namespace"): n for n in (cov.get("namespaces") or [])}
-check("i18n coverage 1015 keys / 6090 entries x 6 zero missing",
-      st == 200 and cov.get("keyCount") == 1015 and cov.get("entriesTotal") == 6090 and all(v == 0 for v in (cov.get("missing") or {}).values()),
+check("i18n coverage 1016 keys / 6096 entries x 6 zero missing",
+      st == 200 and cov.get("keyCount") == 1016 and cov.get("entriesTotal") == 6096 and all(v == 0 for v in (cov.get("missing") or {}).values()),
       (cov.get("keyCount"), cov.get("entriesTotal"), cov.get("missing")))
-check("menu namespace keys 384", (ns.get("menu") or {}).get("keys") == 384, {k: v.get("keys") for k, v in ns.items()})
+check("menu namespace keys 385", (ns.get("menu") or {}).get("keys") == 385, {k: v.get("keys") for k, v in ns.items()})
 st, r = call("/getRouters?lang=zh", token=admin)
 az = router_paths(r.get("data") or [])
-check("admin routers include 6 new wm pages (112 leaf)", all(p in az for p in [
-    "/wm/stocktaking", "/wm/reconciliation", "/wm/valuation", "/wm/material-return", "/wm/handover", "/wm/trace-audit"]) and len(az) == 112, (len(az), sorted(az.keys())[-8:]))
+check("admin routers include 6 new wm pages (113 leaf)", all(p in az for p in [
+    "/wm/stocktaking", "/wm/reconciliation", "/wm/valuation", "/wm/material-return", "/wm/handover", "/wm/trace-audit"]) and len(az) == 113, (len(az), sorted(az.keys())[-8:]))
 check("admin zh titles localized for Day17 pages", az.get("/wm/stocktaking") == "盘点计划" and az.get("/wm/reconciliation") == "库存对账" and az.get("/wm/trace-audit") == "追溯审计", {k: az.get(k) for k in ["/wm/stocktaking", "/wm/reconciliation", "/wm/trace-audit"]})
 st, r = call("/getRouters?lang=en", token=admin)
 ae = router_paths(r.get("data") or [])

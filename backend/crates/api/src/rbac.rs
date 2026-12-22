@@ -506,6 +506,21 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
         if path.ends_with("/recount") {
             return Some(&["wm:stocktaking:recount"]);
         }
+        if path.starts_with("/api/v1/app/pda/wm/issue/") {
+            return Some(&["wm:productionissue:edit"]);
+        }
+        if path.starts_with("/api/v1/app/pda/wm/return/") {
+            return Some(&["wm:materialReturn:edit"]);
+        }
+        if path.starts_with("/api/v1/app/pda/wm/handover/") {
+            return Some(&["wm:materialHandover:edit"]);
+        }
+        if path.starts_with("/api/v1/app/pda/wm/transfer/") {
+            if path.ends_with("/takeoff/cancel") {
+                return Some(&["wm:transfer:cancelTakeoff"]);
+            }
+            return Some(&["wm:transfer:edit"]);
+        }
         if path.starts_with("/api/v1/app/pda/wm/receive/") {
             if path.ends_with("/finish") {
                 return Some(&["wm:receive:execute"]);

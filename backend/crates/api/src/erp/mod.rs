@@ -31,6 +31,7 @@ pub mod warehouse_extra;
 pub mod wm_master;
 pub mod wm_batch;
 pub mod wm_ops;
+pub mod wm_pda;
 pub mod wm_prod;
 pub mod wm_recv;
 

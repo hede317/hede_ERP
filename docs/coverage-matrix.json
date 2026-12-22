@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-21 23:09:07",
+  "generated_at": "2026-12-22 11:23:40",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,10 +7,10 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 750,
+    "current_routes": 768,
     "current_tables": 671,
-    "current_menu_pages": 112,
-    "exact_matched_endpoints": 207,
+    "current_menu_pages": 113,
+    "exact_matched_endpoints": 225,
     "controller_matched_endpoints": 863,
     "controllers_matched": 108,
     "matched_tables": 639
@@ -23,7 +23,7 @@
       "endpoints_in_matched_controllers": 25,
       "exact_matched": 4,
       "missing": 36,
-      "cur_family_endpoints": 119,
+      "cur_family_endpoints": 137,
       "status": "部分实现（控制器对应）",
       "score": 36.0,
       "missing_controllers": [
@@ -1516,11 +1516,11 @@
       "controllers_matched": 43,
       "endpoints": 315,
       "endpoints_in_matched_controllers": 261,
-      "exact_matched": 188,
-      "missing": 127,
+      "exact_matched": 206,
+      "missing": 109,
       "cur_family_endpoints": 254,
       "status": "部分实现（控制器对应）",
-      "score": 165.1,
+      "score": 141.7,
       "missing_controllers": [
         "AppPdaBasedataController",
         "AppPdaIssueController",
@@ -6495,6 +6495,96 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/app/pda/wm/issue/todo",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/issue/{issueId}",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/issue/{issueId}/line/pick",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/issue/{issueId}/finish",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/return/todo",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/return/{returnId}",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/return/{returnId}/line/confirm",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/return/{returnId}/finish",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/handover/todo",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/handover/{handoverId}",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/handover/{handoverId}/line/confirm",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/handover/{handoverId}/sign",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/transfer/todo",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/transfer/{transferId}",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/transfer/{transferId}/line/takeoff",
+      "file": "pda.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/app/pda/wm/transfer/{transferId}/shelf",
+      "file": "pda.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/app/pda/wm/transfer/{transferId}/takeoff/cancel",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/transfer/{transferId}/execute",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/integration/webhooks",
       "file": "integration.rs"
     },
@@ -6778,7 +6868,7 @@
     "erp/wm|productionissue": 10,
     "erp/wm|productionrecpt": 7,
     "erp/wm|productionrecptordinary": 1,
-    "admin|app": 14,
+    "admin|app": 32,
     "admin|integration": 13
   },
   "original_controllers": [

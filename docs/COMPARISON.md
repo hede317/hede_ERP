@@ -449,7 +449,7 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 2. **真实大模型与向量库**：需 LLM API Key/额度与向量数据库（如 pgvector/Milvus/Qdrant）及 Embedding 模型；当前已做 OpenAI 兼容 `llm_complete` 可选接入与本地哈希词袋向量检索，未配置自动回退轻量模式。
 3. **真实中间件集群联调**：MinIO/S3、RocketMQ、EMQX/MQTT Broker、Flowable 集群需要服务器/Docker 资源与网络；当前已完成 SigV4 客户端（含 mock S3 测试）、事件队列、内嵌 MQTT Broker（含单测）、BPMN 引擎的本地可运行实现，尚未做集群高可用/压测/故障演练。
 4. **MES/物联网硬件**：OPC-UA/Modbus/PLC 采集网关、扫码枪、电子秤、摄像头（RTSP/GB28181 信令）、传感器等需要硬件与现场网络；当前以工单/报工/检验/安灯/遥测上报模拟数据闭环。
-5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 112 个六语言静态路由页面 + 通用数据表浏览器 + 750 个接口方法提供等价能力，并按 Batch B 逐模块 1:1 复刻（Day 16~19 已交付 `erp/wm` 四批共 30 Controller / 188 接口 / 20 页）。
+5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 113 个六语言静态路由页面 + 通用数据表浏览器 + 768 个接口方法提供等价能力，并按 Batch B 逐模块 1:1 复刻（Day 16~20 已交付 `erp/wm` 五批共 34 Controller / 206 接口 / 21 页）。
 6. **生产部署加固与凭据**：必须替换演示账号、JWT 密钥、支付回调密钥，设置 `HEDE_ERP_ENV=production`、关闭验证码调试、配置 CORS 白名单/HTTPS/域名/备份与监控；这些依赖上线环境而非仓库代码，`/system/security/posture` 可逐项自检评分。
 7. **资质与外部系统直连**：银行银企直连、电子发票/税务接口、短信/邮件通道、统一身份认证（SSO/OAuth/LDAP）需要第三方授权与合规资质。
 8. **全量历史数据迁移**：仅迁移 25 张基础业务表；其余 600+ 表结构可通用访问，但真实历史数据清洗与专用业务规则需业务方提供数据字典与样本。
@@ -580,3 +580,15 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | `phase24_test.py` 107/107；`e2e_phase21.py` 23/23；干净库 45 套 2,287 项全绿（后端 24 套 1,765 + 前端 21 套 522）；`cargo test` 18 项；最终干净库（迁移 001~028）671 表 / 458 菜单（6 目录 + 112 页 + 340 按钮）/ 6,090 词条 1,015 键零缺失 / 2 租户 6 角色 6 用户 / 26 表业务数据 |
 | 覆盖变化 | 接口方法 720→750（+30）；精确匹配 177→207（+30）；控制器级命中 105→108（+3；WmBatch 资源此前已命中）；控制器级覆盖接口 845→863；`erp/wm`：控制器命中 40→43/58、精确匹配 158→188、缺口 157→127、缺口积分 204.1→165.1、当前同模块接口 224→254；下一批继续 `erp/wm` 剩余 15 Controller / 127 接口（认证收货四件套与冲回、委外收发、PDA 其他作业、SN 身份预留/退役/别名与序列选择/追溯授权等）或切入 `erp/prd` |
 | 已知边界 | 严格追踪产品生产入库仅拒绝普通入口（MES 完工清单/序列号逐件入账属后续）；生产发料未实现工单补领（SUPPLEMENT）与缺货关闭；FEFO 未接预留分配（仅校验净可用量）；阶段/最终补差入库（`stage_source_id`）拒绝；批次累计已发量以 `issued_qty <= quantity` 为守卫（未重放采购收货证明哈希校验） |
+
+## Day 20 批次：erp/wm PDA 仓储执行 1:1 复刻（第五批，2026-12-22）
+
+| 项 | 内容 |
+| --- | --- |
+| 范围依据 | `docs/coverage-matrix.json`：Day 19 后 `erp/wm` 仍缺 127 接口（缺口积分 165.1）；本批继续 1:1 复刻 PDA 仓储执行，交付 4 个原版 PDA Controller / 18 接口（AppPdaIssue 4、AppPdaReturn 4、AppPdaHandover 4、AppPdaTransfer 6），统一挂 `/api/v1/app/pda/wm/...` |
+| 后端（`erp/wm_pda.rs`） | 发料：todo/detail/pick（真实库位与批次校验、定位库存行、写入行快照并复用 `execute_issue_core` 指定行 FEFO 扣库与需求回写）/finish（缺货声明 SHORT_CLOSED 关闭）；退料：todo/detail/line confirm（累计实退与扫描批次/SN 校验）/finish（GOOD/DEFECT 按原发料成本回库写 RETURN_IN 并回减批次 issued_qty、SCRAP 写 SCRAP 流水库存不变）；交接：todo/detail/line confirm/sign（按行双库位转账面成本写 TRANSFER_OUT/IN 双向 related_tx_id，签收人时间与幂等）；移库：todo/detail/line takeoff（源库位与数量校验、可用量检查、置 TAKEN_OFF）/shelf（目标库位集合校验并执行跨仓移库）/takeoff cancel（清空下架恢复 APPROVED）/execute（APPROVED 直接执行与幂等重放）。共享 `move_stock` 按 FEFO 扣减并结转成本、写双向流水、目标库存找或建；`common/src/i18n.rs` +16 个 `wm.pda_*` 键；`rbac.rs` 映射 issue/return/handover/transfer 写权限并新增 `wm:materialReturn:edit`、`wm:materialHandover:edit`、`wm:transfer:cancelTakeoff` |
+| 权限与种子 | 迁移 `029_day20_wm_pda_exec_seed.sql`：页面 941 PDA 执行台（`/wm/pda-exec`）+ 按钮 942~944 + 6 条菜单六语言词条；管理员/租户二管理员/仓管员授权 |
+| 前端 | 新增 `poc/login-app/wm5.js`（PDA 执行台 1 页 4 标签页：待办列表/搜索/分页/进度 + 发料拣货/退料核销完成/交接核销签收/移库下架撤销上架执行弹窗）+ `WM5_TEXTS` 39 键 × 6 语言 + `build.mjs`（16 文件）/`workspace.html` 接入 |
+| 验收 | `phase25_test.py` 72/72；`e2e_phase22.py` 15/15；干净库 47 套 2,374 项全绿（后端 25 套 1,837 + 前端 22 套 537）；`cargo test` 18 项；最终干净库（迁移 001~029）671 表 / 462 菜单（6 目录 + 113 页 + 343 按钮）/ 6,096 词条 1,016 键零缺失 / 2 租户 6 角色 6 用户 / 26 表业务数据 |
+| 覆盖变化 | 接口方法 750→768（+18）；精确匹配 207→225（+18）；控制器级命中 108（863 接口）；`erp/wm`：精确匹配 188→206、缺口 127→109、缺口积分 165.1→141.7；下一批继续 `erp/wm` 剩余 15 Controller / 109 接口（认证收货四件套与冲回、委外收发、PDA 销售出库与移交、SN 身份/序列选择/追溯授权等）或切入 `erp/prd` |
+| 已知边界 | PDA 移库/交接仅处理非 SN 且 `tracking_version<2` 的普通库存（严格 SN 逐件扫码与库存占用锁未接）；移库下架为校验不冻结，执行时重新 FEFO 扣减；未强制 `X-Idempotent-Key`/`WmPdaCommand` 命令回执（以状态机与行幂等防重）；退料 DEFECT 未单独建隔离区质检流转；移库/交接审批状态需外部置 APPROVED（或通用调拨草稿执行） |

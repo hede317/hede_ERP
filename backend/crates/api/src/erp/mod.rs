@@ -3,6 +3,7 @@ pub mod bd_master;
 pub mod dashboard;
 pub mod fin;
 pub mod po;
+pub mod prd_ext;
 pub mod pu;
 pub mod so;
 pub mod bd_engineering;
@@ -67,6 +68,43 @@ pub fn router() -> Router<AppState> {
             get(material::get).delete(material::remove),
         )
         .route("/bd/material", post(material::create).put(material::update))
+        // ==================== Day 31 / Batch P-6：erp/prd 剩余排程/补料/报表 41 接口 ====================
+        .route("/prd/schedule/list", get(prd_ext::schedule_list))
+        .route("/prd/schedule/gantt/{planId}", get(prd_ext::schedule_gantt))
+        .route("/prd/schedule/task/{planId}", get(prd_ext::schedule_tasks_by_plan))
+        .route("/prd/schedule/publish/{planId}", put(prd_ext::schedule_publish))
+        .route("/prd/schedule/run", post(prd_ext::schedule_run))
+        .route("/prd/schedule/{planIds}", axum::routing::delete(prd_ext::schedule_remove))
+        .route("/prd/schedule/v2/capabilities", get(prd_ext::schedule_v2_capabilities_get).put(prd_ext::schedule_v2_capabilities_put))
+        .route("/prd/schedule/v2/facts/certificates", get(prd_ext::schedule_v2_facts_certificates))
+        .route("/prd/schedule/v2/facts/config", get(prd_ext::schedule_v2_facts_config))
+        .route("/prd/schedule/v2/facts/resources", get(prd_ext::schedule_v2_facts_resources))
+        .route("/prd/schedule/v2/facts/steps", get(prd_ext::schedule_v2_facts_steps))
+        .route("/prd/schedule/v2/list", get(prd_ext::schedule_v2_list))
+        .route("/prd/schedule/v2/policies", get(prd_ext::schedule_v2_policies_get).put(prd_ext::schedule_v2_policies_put))
+        .route("/prd/schedule/v2/published/tasks", get(prd_ext::schedule_v2_published_tasks))
+        .route("/prd/schedule/v2/run", post(prd_ext::schedule_v2_run))
+        .route("/prd/schedule/v2/windows", get(prd_ext::schedule_v2_windows_get).put(prd_ext::schedule_v2_windows_put))
+        .route("/prd/schedule/v2/{id}/compare", get(prd_ext::schedule_v2_compare))
+        .route("/prd/schedule/v2/{id}/gantt", get(prd_ext::schedule_v2_gantt))
+        .route("/prd/schedule/v2/{id}/publish", post(prd_ext::schedule_v2_publish))
+        .route("/prd/schedule/v2/{id}/validate", post(prd_ext::schedule_v2_validate))
+        .route("/prd/schedule/v2/{id}", get(prd_ext::schedule_v2_get))
+        .route("/prd/shortage/predict", get(prd_ext::shortage_predict))
+        .route("/prd/shortage/predict/refresh", get(prd_ext::shortage_refresh))
+        .route("/prd/work/{woId}/material-supplements/candidates", get(prd_ext::material_supplements_candidates))
+        .route("/prd/work/{woId}/material-supplements/return-sources", get(prd_ext::material_supplements_return_sources))
+        .route("/prd/work/{woId}/material-supplements/warehouses", get(prd_ext::material_supplements_warehouses))
+        .route("/prd/work/{woId}/material-supplements/{supplementId}/withdraw", post(prd_ext::material_supplements_withdraw))
+        .route("/prd/work/{woId}/material-supplements", get(prd_ext::material_supplements_list).post(prd_ext::material_supplements_create))
+        .route("/prd/work/{woId}/supplements/{requestId}/approve", post(prd_ext::work_supplements_approve))
+        .route("/prd/work/{woId}/supplements/{requestId}/cancel", post(prd_ext::work_supplements_cancel))
+        .route("/prd/work/{woId}/supplements/{requestId}", get(prd_ext::work_supplements_get))
+        .route("/prd/work/{woId}/supplements", get(prd_ext::work_supplements_list).post(prd_ext::work_supplements_create))
+        .route("/prd/work/tracking-policy/adopt", post(prd_ext::policy_adopt))
+        .route("/prd/work/tracking-policy/preview/{woId}", get(prd_ext::policy_preview))
+        .route("/prd/report/completionRate", get(prd_ext::production_completion_rate))
+        .route("/prd/report/efficiency", get(prd_ext::production_efficiency))
         // ==================== Day 30 / Batch S-1：erp/so 销售全量原版路径 ====================
         .route("/so/orderheader/export", post(so::so_order_export))
         .route("/so/orderheader/fulfill/{soId}", put(so::so_order_fulfill))

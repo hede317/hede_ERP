@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 22:56:57",
+  "generated_at": "2026-12-22 22:59:18",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 1379,
+    "current_routes": 1420,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 836,
-    "controller_matched_endpoints": 1107,
-    "controllers_matched": 147,
+    "exact_matched_endpoints": 877,
+    "controller_matched_endpoints": 1115,
+    "controllers_matched": 149,
     "matched_tables": 639,
     "excluded_families": [
       "campus",
@@ -40,7 +40,7 @@
       "T3": 674
     },
     "tier_exact_matched": {
-      "T1": 831,
+      "T1": 872,
       "T2": 5,
       "T3": 0
     }
@@ -60,7 +60,7 @@
         "erp/wm"
       ],
       "endpoints": 872,
-      "matched": 831,
+      "matched": 872,
       "functional_matched": 0,
       "crud_total": {
         "detail": 127,
@@ -71,18 +71,18 @@
         "write": 120
       },
       "crud_matched": {
-        "detail": 123,
-        "business": 373,
-        "delete": 73,
-        "query": 78,
+        "detail": 127,
+        "business": 407,
+        "delete": 74,
+        "query": 80,
         "io": 64,
         "write": 120
       },
       "crud_functional": {},
       "business_total": 407,
-      "business_missing": 34,
+      "business_missing": 0,
       "crud_endpoints": 465,
-      "crud_covered": 458
+      "crud_covered": 465
     },
     "T2": {
       "tier": "T2",
@@ -957,7 +957,7 @@
       "exact_matched": 143,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 300,
+      "cur_family_endpoints": 341,
       "status": "路径全部匹配",
       "tier": "T1",
       "disposition": "must",
@@ -1232,18 +1232,18 @@
     },
     "erp/prd": {
       "controllers": 16,
-      "controllers_matched": 10,
+      "controllers_matched": 12,
       "endpoints": 140,
-      "endpoints_in_matched_controllers": 101,
-      "exact_matched": 99,
+      "endpoints_in_matched_controllers": 109,
+      "exact_matched": 140,
       "functional_matched": 0,
-      "missing": 41,
-      "cur_family_endpoints": 300,
-      "status": "部分实现（控制器对应）",
+      "missing": 0,
+      "cur_family_endpoints": 341,
+      "status": "路径全部匹配",
       "tier": "T1",
       "disposition": "must",
       "excluded": false,
-      "score": 53.3,
+      "score": 0.0,
       "crud_total": {
         "query": 10,
         "io": 8,
@@ -1253,147 +1253,18 @@
         "business": 73
       },
       "crud_matched": {
-        "query": 8,
+        "query": 10,
         "io": 8,
-        "detail": 18,
+        "detail": 22,
         "write": 16,
-        "delete": 10,
-        "business": 39
+        "delete": 11,
+        "business": 73
       },
       "crud_functional": {},
       "business_total": 73,
-      "business_missing": 34,
-      "missing_controllers": [
-        "PrdProductionReportController",
-        "PrdScheduleController",
-        "PrdScheduleV2Controller",
-        "PrdShortageRiskController",
-        "PrdWorkOrderMaterialSupplementController",
-        "PrdWorkOrderPolicyAdoptionController",
-        "PrdWorkOrderSupplementController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/erp/prd/schedule/list",
-          "controller": "PrdScheduleController",
-          "perms": [
-            "prd:schedule:list"
-          ],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/prd/schedule/task/{planId}",
-          "controller": "PrdScheduleController",
-          "perms": [
-            "prd:schedule:query"
-          ],
-          "crud": "detail",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/prd/schedule/gantt/{planId}",
-          "controller": "PrdScheduleController",
-          "perms": [
-            "prd:schedule:query"
-          ],
-          "crud": "detail",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/prd/schedule/run",
-          "controller": "PrdScheduleController",
-          "perms": [
-            "prd:schedule:run"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/prd/schedule/publish/{planId}",
-          "controller": "PrdScheduleController",
-          "perms": [
-            "prd:schedule:publish"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "DELETE",
-          "path": "/erp/prd/schedule/{planIds}",
-          "controller": "PrdScheduleController",
-          "perms": [
-            "prd:schedule:remove"
-          ],
-          "crud": "delete",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/prd/schedule/v2/list",
-          "controller": "PrdScheduleV2Controller",
-          "perms": [
-            "prd:schedule:list"
-          ],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/prd/schedule/v2/run",
-          "controller": "PrdScheduleV2Controller",
-          "perms": [
-            "prd:schedule:run"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/prd/schedule/v2/{id}",
-          "controller": "PrdScheduleV2Controller",
-          "perms": [
-            "prd:schedule:query"
-          ],
-          "crud": "detail",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/prd/schedule/v2/{id}/gantt",
-          "controller": "PrdScheduleV2Controller",
-          "perms": [
-            "prd:schedule:query"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/prd/schedule/v2/{id}/compare",
-          "controller": "PrdScheduleV2Controller",
-          "perms": [
-            "prd:schedule:query"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/prd/schedule/v2/{id}/validate",
-          "controller": "PrdScheduleV2Controller",
-          "perms": [
-            "prd:schedule:query"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        }
-      ]
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "erp/pu": {
       "controllers": 15,
@@ -3878,6 +3749,211 @@
     {
       "method": "PUT",
       "path": "/api/v1/erp/bd/material",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/gantt/{planId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/task/{planId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/prd/schedule/publish/{planId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/prd/schedule/run",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/prd/schedule/{planIds}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/capabilities",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/prd/schedule/v2/capabilities",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/facts/certificates",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/facts/config",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/facts/resources",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/facts/steps",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/policies",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/prd/schedule/v2/policies",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/published/tasks",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/prd/schedule/v2/run",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/windows",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/prd/schedule/v2/windows",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/{id}/compare",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/{id}/gantt",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/prd/schedule/v2/{id}/publish",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/prd/schedule/v2/{id}/validate",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/schedule/v2/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/shortage/predict",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/shortage/predict/refresh",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/work/{woId}/material-supplements/candidates",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/work/{woId}/material-supplements/return-sources",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/work/{woId}/material-supplements/warehouses",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/prd/work/{woId}/material-supplements/{supplementId}/withdraw",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/work/{woId}/material-supplements",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/prd/work/{woId}/material-supplements",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/prd/work/{woId}/supplements/{requestId}/approve",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/prd/work/{woId}/supplements/{requestId}/cancel",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/work/{woId}/supplements/{requestId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/work/{woId}/supplements",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/prd/work/{woId}/supplements",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/prd/work/tracking-policy/adopt",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/work/tracking-policy/preview/{woId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/report/completionRate",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/prd/report/efficiency",
       "file": "erp/mod.rs"
     },
     {
@@ -10321,6 +10397,10 @@
     "system|security": 1,
     "system|config": 4,
     "erp/bd|material": 13,
+    "erp/prd|schedule": 24,
+    "erp/prd|shortage": 2,
+    "erp/prd|work": 33,
+    "erp/prd|report": 8,
     "erp/so|orderheader": 28,
     "erp/so|customerorder": 6,
     "erp/so|quotation": 14,
@@ -10475,12 +10555,10 @@
     "erp/wm|screceive": 13,
     "admin|app": 37,
     "admin|integration": 13,
-    "erp/prd|report": 6,
     "erp/prd|workorderresource": 9,
     "erp/prd|capacitycalendar": 8,
     "erp/prd|rework": 10,
-    "erp/prd|requirement": 9,
-    "erp/prd|work": 20
+    "erp/prd|requirement": 9
   },
   "original_controllers": [
     {

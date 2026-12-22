@@ -200,6 +200,34 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
         }
         return Some(&["wm:reservation:edit", "wm:reservation:release"]);
     }
+    // Day 22 / Batch B-7：SN 身份 / 序列选择 / 追溯授权 / 收货金额更正（细粒度权限在处理器内二次校验）
+    if path == "/api/v1/erp/wm/sn/reserve" {
+        return Some(&["wm:sn:add", "erp:sn:add"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/sn/") && path.ends_with("/retire") {
+        return Some(&["wm:sn:add", "wm:sn:remove", "erp:sn:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/sn/") && path.ends_with("/aliases") {
+        return Some(&["wm:sn:edit", "erp:sn:edit"]);
+    }
+    if path == "/api/v1/erp/wm/serial-selections" {
+        return Some(&[
+            "wm:salesIssue:edit", "wm:productionissue:edit", "wm:receive:edit", "wm:miscissue:edit",
+            "wm:miscrecpt:edit", "wm:transfer:edit", "wm:stocktaking:edit", "wm:materialReturn:edit",
+            "wm:materialHandover:edit", "so:return:edit", "pu:return:edit", "prd:rework:edit",
+            "wm:subcontractIssue:edit", "wm:subcontractReceive:edit", "erp:issue:edit", "wm:issue:edit",
+            "wm:recpt:edit", "erp:stock:edit", "wm:stock:edit",
+        ]);
+    }
+    if path == "/api/v1/erp/wm/trace-authorization/backflush-reservation" {
+        return Some(&["wm:productionissue:edit", "prd:workorder:edit"]);
+    }
+    if path == "/api/v1/erp/wm/trace-authorization/production-lot" {
+        return Some(&["wm:productionrecpt:add"]);
+    }
+    if path == "/api/v1/erp/wm/receipt-amount-correction" {
+        return Some(&["wm:receive:amountCorrection"]);
+    }
     // 字典 / 参数管理（读权限由 requirement 的 system:dict:/system:config: 前缀控制）
     if path.starts_with("/api/v1/system/dicts") {
         if is_post {

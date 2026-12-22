@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 12:43:24",
+  "generated_at": "2026-12-22 13:30:56",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 831,
+    "current_routes": 841,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 288,
-    "controller_matched_endpoints": 863,
-    "controllers_matched": 108,
+    "exact_matched_endpoints": 298,
+    "controller_matched_endpoints": 870,
+    "controllers_matched": 111,
     "matched_tables": 639
   },
   "families": {
@@ -1513,14 +1513,14 @@
     },
     "erp/wm": {
       "controllers": 58,
-      "controllers_matched": 43,
+      "controllers_matched": 46,
       "endpoints": 315,
-      "endpoints_in_matched_controllers": 261,
-      "exact_matched": 269,
-      "missing": 46,
-      "cur_family_endpoints": 312,
+      "endpoints_in_matched_controllers": 268,
+      "exact_matched": 279,
+      "missing": 36,
+      "cur_family_endpoints": 322,
       "status": "部分实现（控制器对应）",
-      "score": 59.8,
+      "score": 46.8,
       "missing_controllers": [
         "AppPdaBasedataController",
         "AppPdaIssueController",
@@ -1532,38 +1532,10 @@
         "WmCertifiedReceiptRecoveryController",
         "WmCertifiedWarehouseReadController",
         "WmRawCodeLabelController",
-        "WmReceiptAmountCorrectionController",
-        "WmSerialSelectionController",
         "WmSubcontractIssueController",
-        "WmSubcontractReceiveController",
-        "WmTraceAuthorizationController"
+        "WmSubcontractReceiveController"
       ],
       "sample_missing": [
-        {
-          "method": "POST",
-          "path": "/erp/wm/sn/reserve",
-          "controller": "SerialIdentityController",
-          "perms": [
-            "wm:sn:add"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/wm/sn/{identityId}/retire",
-          "controller": "SerialIdentityController",
-          "perms": [
-            "wm:sn:add",
-            "wm:sn:remove"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/wm/sn/{identityId}/aliases",
-          "controller": "SerialIdentityController",
-          "perms": [
-            "wm:sn:edit"
-          ]
-        },
         {
           "method": "POST",
           "path": "/erp/wm/arrivalnotice/certified",
@@ -1630,6 +1602,28 @@
           "method": "GET",
           "path": "/erp/wm/receive/certified/recovery/{receiveId}",
           "controller": "WmCertifiedReceiptRecoveryController",
+          "perms": [
+            "wm:receive:query"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/wm/arrivalnotice/certified/workflow-context",
+          "controller": "WmCertifiedWarehouseReadController",
+          "perms": []
+        },
+        {
+          "method": "GET",
+          "path": "/erp/wm/receive/certified/workflow-context",
+          "controller": "WmCertifiedWarehouseReadController",
+          "perms": [
+            "wm:arrivalnotice:query"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/wm/arrivalnotice/certified/purchase-orders",
+          "controller": "WmCertifiedWarehouseReadController",
           "perms": [
             "wm:receive:query"
           ]
@@ -6714,6 +6708,56 @@
       "file": "erp/mod.rs"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/sn/reserve",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/sn/{identity_id}/retire",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/sn/{identity_id}/aliases",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/serial-selections",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/serial-selections/version",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/trace-authorization/production-lot",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/trace-authorization/production-lot",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/trace-authorization/backflush-reservation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/receipt-amount-correction",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/receipt-amount-correction/{tx_id}",
+      "file": "erp/mod.rs"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/app/pda/wm/receive/todo",
       "file": "pda.rs"
@@ -7167,7 +7211,7 @@
     "erp/wm|pickingrule": 6,
     "erp/wm|barcode": 6,
     "erp/wm|code": 3,
-    "erp/wm|sn": 10,
+    "erp/wm|sn": 13,
     "erp/wm|report": 3,
     "erp/wm|stocktaking": 11,
     "erp/wm|reconciliation": 7,
@@ -7183,6 +7227,9 @@
     "erp/wm|productionissue": 10,
     "erp/wm|productionrecpt": 7,
     "erp/wm|productionrecptordinary": 1,
+    "erp/wm|serialselection": 2,
+    "erp/wm|traceauthorization": 3,
+    "erp/wm|receiptamountcorrection": 2,
     "admin|app": 37,
     "admin|integration": 13
   },

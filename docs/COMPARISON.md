@@ -614,3 +614,15 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | `phase27_test.py` 123/123（58 接口正反路径、OQC 凭证状态机、拣货更正、严格 SN `wm_document_sn` 占用互斥、预留 FIFO/释放、租户隔离与 buyer 403）；`e2e_phase24.py` 18/18（zh/en/ur RTL + 2 弹窗 + 5 个既有单据页回归）；干净库后端 27 套 1,998 项 + `cargo test` 18 项全绿；前端 24 套 567 项中 23 套顺序通过，`e2e_phase22.py` 整套顺序运行时偶发 toast 等待超时（与 Day 20 相同，单独复验 15/15 通过） |
 | 覆盖变化 | 接口方法 773→831（+58）；精确匹配 230→288（+58）；控制器级命中 108（863 接口）；`erp/wm` 精确匹配 211→269/315（85.4%）、缺口 104→46、缺口积分 135.2→59.8；剩余 46 接口：认证收货与冲回 17、委外收发 19、SN 身份剩余/序列选择/追溯授权/收货金额更正 10 |
 | 已知边界 | 预留台账不处理 `RETURN_RESERVE` 正恢复（遇历史恢复流水失败关闭）；调拨撤销下架按原版归位凭据结构校验并清空 `takeoff_qty`，未重建 PDA 下架占用流水；OQC 检验结果原版经 MQTT 回写，本实现保留 `wm_sales_issue_oqc` 凭证表与 QUALIFIED 门禁，由外部/测试直接落库；严格 SN 仅支持整件（1 件 = 1 SN）；销售出库拣货更正的 `detail_version` 采用行内容确定性摘要并在详情行返回；成本字段脱敏与估值/金额更正权限联动尚未包含收货金额更正独立审计表关联 |
+
+## Day 22 批次：erp/wm SN 身份/序列冻结/追溯授权/收货金额更正（2026-12-22）
+
+| 项 | 内容 |
+| --- | --- |
+| 范围 | Batch B-7 继续 `erp/wm`：4 个 Controller / 10 条原版接口 —— SerialIdentityController 3（`POST /sn/reserve` 手工 ERP_MANUAL 发号、`POST /sn/{id}/retire` 退休、`POST /sn/{id}/aliases` 外部别名）、WmSerialSelectionController 2（`POST /serial-selections`、`GET /serial-selections/version`）、WmTraceAuthorizationController 3（`POST/GET /trace-authorization/production-lot`、`POST /trace-authorization/backflush-reservation`）、WmReceiptAmountCorrectionController 2（`POST /receipt-amount-correction`、`GET /receipt-amount-correction/{txId}`） |
+| 数据与审计 | 写入 `wm_serial_reservation`、`wm_sn`、`wm_serial_sequence`、`wm_serial_lifecycle_command`、`wm_sn_alias`、`wm_trace_posting_group`、`wm_document_sn`、`wm_batch`、`wm_trace_outbox`、`wm_trace_material_reservation[_line]`、`wm_receipt_amount_correction`；哈希沿用原版长度前缀 SHA-256（`TraceHashes.fingerprint` 与服务 `hash(prefix, …)` 帧），所有 SQL 参数绑定并按租户隔离；`wm_stockx.rs` 库存流水投影接入 `amount_corrected`/`amount_correction_id`/`corrected_tx_amount`/`amount_difference` |
+| 权限与词条 | `rbac.rs` 新增 SN/序列选择/追溯授权/金额更正写映射并在处理器内做原版细粒度权限校验；`i18n.rs` 新增 118 个 `wm.*` 六语言键（静态 366→484）；无新增迁移/菜单，静态库保持 462 菜单（6+113+343）/ 6,096 词条 1,016 键 / 671 表 |
+| 前端 | 新增 `wm7.js`：序列号档案页「手工发号」弹窗、REGISTERED+ERP_MANUAL 行「别名」/「退休」弹窗；`WM7_TEXTS` 16 键 × 6 语言；`wm.js` 状态筛选新增 REGISTERED/RETIRED；`build.mjs` 复制 18 个文件、`workspace.html` 引用 `wm7.js` |
+| 验收 | `phase28_test.py` 79/79；`e2e_phase25.py` 12/12（zh/en/ur RTL）；干净库后端 28 套 2,077 项 + `cargo test` 18 项全绿；前端 25 套 579 项中 23 套顺序通过，e2e_phase14（在线用户刷新 1 项）与 e2e_phase22（已知等待超时）整套顺序运行时偶发失败，单独复验分别 22/22、15/15 通过 |
+| 覆盖变化 | 接口方法 831→841（+10）；精确匹配 288→298（+10）；控制器级命中 111（870 接口）；`erp/wm` 精确匹配 269→279/315（88.6%）、缺口 46→36、缺口积分 59.8→46.8；剩余 36 接口仅认证收货四件套与冲回 17 + 委外发料/收货 19 |
+| 已知边界 | 序列选择源单摘要采用行 JSON 内容摘要（字段变化即视为新版本，不含原版 50+ 字段白名单裁剪）；production-lot 与 backflush 的 outbox 事件为 PENDING 落库，未启动外发投递消费者；金额更正按首版原版口径仅处理 RECEIVE_IN 且原金额 0 的单行单分配流水，不处理后续消费后的追补；`wm_trace_repair`/`wm_trace_audit` 等审计运行端点不在本批范围 |

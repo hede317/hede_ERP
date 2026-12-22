@@ -37,6 +37,7 @@ pub mod wm_recv;
 pub mod wm_stockx;
 pub mod wm_miscdocs;
 pub mod wm_salesdocs;
+pub mod wm_trace;
 
 use axum::routing::{get, post, put};
 use axum::Router;
@@ -666,6 +667,19 @@ pub fn router() -> Router<AppState> {
             get(wm_salesdocs::sales_issue_get).delete(wm_salesdocs::sales_issue_remove),
         )
         .route("/wm/salesIssue", post(wm_salesdocs::sales_issue_create).put(wm_salesdocs::sales_issue_update))
+        // ---- Day 22 / Batch B-7：SN 身份 / 序列选择冻结 / 追溯授权 / 收货金额更正（4 Controller / 10 接口） ----
+        .route("/wm/sn/reserve", post(wm_trace::sn_reserve))
+        .route("/wm/sn/{identity_id}/retire", post(wm_trace::sn_retire))
+        .route("/wm/sn/{identity_id}/aliases", post(wm_trace::sn_alias))
+        .route("/wm/serial-selections", post(wm_trace::serial_selection_freeze))
+        .route("/wm/serial-selections/version", get(wm_trace::serial_selection_version))
+        .route(
+            "/wm/trace-authorization/production-lot",
+            get(wm_trace::trace_production_lots_get).post(wm_trace::trace_production_lot_post),
+        )
+        .route("/wm/trace-authorization/backflush-reservation", post(wm_trace::trace_backflush_reserve))
+        .route("/wm/receipt-amount-correction", post(wm_trace::receipt_amount_correction_create))
+        .route("/wm/receipt-amount-correction/{tx_id}", get(wm_trace::receipt_amount_correction_read))
 }
 
 pub(crate) fn page_params(page: Option<i64>, page_size: Option<i64>) -> (i64, i64) {

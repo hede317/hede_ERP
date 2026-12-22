@@ -1359,6 +1359,10 @@
     var reload = function () { return renderSnArchive(container); };
     var rows = items.map(function (r) {
       var actions = '<button type="button" class="btn-link" data-act="label" data-id="' + esc(String(r.sn_id)) + '">' + esc(t("wmLabel")) + "</button>";
+      if (r.status === "REGISTERED" && r.source_doc_type === "ERP_MANUAL") {
+        if (can("wm:sn:remove")) actions += '<button type="button" class="btn-link" data-act="retire" data-id="' + esc(String(r.sn_id)) + '">' + esc(t("wmSnRetire")) + "</button>";
+        if (can("wm:sn:edit")) actions += '<button type="button" class="btn-link" data-act="alias" data-id="' + esc(String(r.sn_id)) + '">' + esc(t("wmSnAlias")) + "</button>";
+      }
       if (can("wm:sn:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(String(r.sn_id)) + '">' + esc(t("edit")) + "</button>";
       if (can("wm:sn:remove")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(String(r.sn_id)) + '">' + esc(t("delete")) + "</button>";
       return (
@@ -1374,13 +1378,15 @@
       );
     }).join("");
     var head = "";
+    if (can("wm:sn:add")) head += '<button type="button" class="btn btn--primary" id="sn-reserve-btn">' + esc(t("wmSnReserve")) + "</button>";
     if (can("wm:sn:export")) head += '<button type="button" class="btn" id="sn-export-btn">' + esc(t("wmExport")) + "</button>";
     container.innerHTML =
       pageHead(t("wmSnTitle"), t("wmSnDesc"), head) +
       '<section class="panel"><div class="toolbar"><div class="toolbar-group">' +
       '<input class="input input--search" id="sn-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(snState.keyword) + '">' +
       '<select class="select" id="sn-status-filter">' + optionsHtml([
-        { value: "", label: t("wmAllStatus") }, { value: "IN_STOCK", label: "IN_STOCK" }, { value: "ISSUED", label: "ISSUED" },
+        { value: "", label: t("wmAllStatus") }, { value: "REGISTERED", label: "REGISTERED" }, { value: "RETIRED", label: "RETIRED" },
+        { value: "IN_STOCK", label: "IN_STOCK" }, { value: "ISSUED", label: "ISSUED" },
         { value: "RESERVED", label: "RESERVED" }, { value: "REPAIR", label: "REPAIR" }, { value: "SCRAP", label: "SCRAP" },
       ], snState.status) + "</select>" +
       '<button type="button" class="btn" id="sn-search-btn">' + esc(t("search")) + "</button>" +
@@ -1391,6 +1397,10 @@
       "<th>" + esc(t("colLocation")) + "</th><th>" + esc(t("colStatus")) + "</th><th>" + esc(t("colSourceDoc")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
       (rows || '<tr><td colspan="8" class="empty">' + esc(t("noData")) + "</td></tr>") + "</tbody></table></div>" +
       pagerHtml("sn", snState.page, pages, total) + "</section>";
+    var reserveBtn = container.querySelector("#sn-reserve-btn");
+    if (reserveBtn) reserveBtn.addEventListener("click", function () {
+      if (root.wmOpenSnReserve) root.wmOpenSnReserve(reload);
+    });
     var expBtn = container.querySelector("#sn-export-btn");
     if (expBtn) expBtn.addEventListener("click", async function () {
       try { await downloadXlsx("/api/v1/erp/wm/sn/export?keyword=" + encodeURIComponent(snState.keyword) + (snState.status ? "&status=" + encodeURIComponent(snState.status) : ""), "serial-numbers.xlsx"); root.toast(t("savedOk"), "success"); }
@@ -1407,6 +1417,8 @@
         var act = button.getAttribute("data-act");
         var row = byId[id];
         try {
+          if (act === "retire") { if (root.wmOpenSnRetire) root.wmOpenSnRetire(row, reload); return; }
+          if (act === "alias") { if (root.wmOpenSnAlias) root.wmOpenSnAlias(row, reload); return; }
           if (act === "label") {
             var res = await api("GET", "/api/v1/erp/wm/sn/" + encodeURIComponent(id) + "/label?layout=QR");
             var d = (res && res.data) || {};

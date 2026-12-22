@@ -263,7 +263,13 @@ const TX_SELECT_COLS: &str = "x.tx_id, x.tx_type, x.material_id, x.material_code
     x.location_id, x.location_code, x.location_name, x.package_id, x.package_code, \
     x.source_doc_type, x.source_doc_id, x.source_doc_code, x.source_doc_line_id, x.material_stock_id, \
     x.tx_flag, x.tx_quantity, x.unit_cost, x.tx_amount, x.before_quantity, x.after_quantity, \
-    x.tx_date, x.related_tx_id, x.erp_date, x.recpt_date, x.tracking_version, x.posting_group_id, x.remark";
+    x.tx_date, x.related_tx_id, x.erp_date, x.recpt_date, x.tracking_version, x.posting_group_id, x.remark, \
+    (SELECT c.correction_id FROM wm_receipt_amount_correction c \
+     WHERE c.tenant_id = x.tenant_id AND c.related_tx_id = x.tx_id) AS amount_correction_id, \
+    (SELECT c.corrected_tx_amount FROM wm_receipt_amount_correction c \
+     WHERE c.tenant_id = x.tenant_id AND c.related_tx_id = x.tx_id) AS corrected_tx_amount, \
+    (SELECT c.amount_difference FROM wm_receipt_amount_correction c \
+     WHERE c.tenant_id = x.tenant_id AND c.related_tx_id = x.tx_id) AS amount_difference";
 
 /// 展开分类树根及其全部子孙分类（含自身）。
 async fn expand_categories(
@@ -675,14 +681,25 @@ fn project_tx_cost(auth: &AuthContext, row: &mut Value) {
         if can_cost {
             let amount = obj.get("tx_amount").cloned().unwrap_or(Value::Null);
             obj.insert("recorded_tx_amount".into(), amount);
-            obj.insert("amount_correction_id".into(), Value::Null);
-            obj.insert("amount_corrected".into(), json!(false));
+            let corrected = obj
+                .get("amount_correction_id")
+                .map(|v| !v.is_null())
+                .unwrap_or(false);
+            obj.insert("amount_corrected".into(), json!(corrected));
+            if corrected {
+                let correction_id = obj.get("amount_correction_id").cloned().unwrap_or(Value::Null);
+                if let Some(value) = correction_id.as_i64() {
+                    obj.insert("amount_correction_id".into(), json!(value.to_string()));
+                }
+            }
         } else {
             for key in [
                 "unit_cost",
                 "tx_amount",
                 "recorded_tx_amount",
                 "amount_correction_id",
+                "corrected_tx_amount",
+                "amount_difference",
                 "amount_corrected",
             ] {
                 obj.insert(key.into(), Value::Null);

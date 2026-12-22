@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 13:30:56",
+  "generated_at": "2026-12-22 14:21:46",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 841,
+    "current_routes": 860,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 298,
-    "controller_matched_endpoints": 870,
-    "controllers_matched": 111,
+    "exact_matched_endpoints": 317,
+    "controller_matched_endpoints": 889,
+    "controllers_matched": 113,
     "matched_tables": 639
   },
   "families": {
@@ -1513,14 +1513,14 @@
     },
     "erp/wm": {
       "controllers": 58,
-      "controllers_matched": 46,
+      "controllers_matched": 48,
       "endpoints": 315,
-      "endpoints_in_matched_controllers": 268,
-      "exact_matched": 279,
-      "missing": 36,
-      "cur_family_endpoints": 322,
+      "endpoints_in_matched_controllers": 287,
+      "exact_matched": 298,
+      "missing": 17,
+      "cur_family_endpoints": 341,
       "status": "部分实现（控制器对应）",
-      "score": 46.8,
+      "score": 22.1,
       "missing_controllers": [
         "AppPdaBasedataController",
         "AppPdaIssueController",
@@ -1531,9 +1531,7 @@
         "WmCertifiedReceiptPostingController",
         "WmCertifiedReceiptRecoveryController",
         "WmCertifiedWarehouseReadController",
-        "WmRawCodeLabelController",
-        "WmSubcontractIssueController",
-        "WmSubcontractReceiveController"
+        "WmRawCodeLabelController"
       ],
       "sample_missing": [
         {
@@ -6759,6 +6757,101 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/erp/wm/sc-issue/list/{subcontract_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sc-issue/suggest/{subcontract_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/sc-issue/post/{issue_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sc-issue/{issue_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/sc-issue/{issue_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/sc-issue",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sc-receive/list/{subcontract_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sc-receive/locations/{warehouse_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/sc-receive/post/{receive_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sc-receive/{receive_id}/dispositions",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/sc-receive/{receive_id}/dispositions",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/sc-receive/{receive_id}/dispositions/{disposition_id}/receipts",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sc-receive/{receive_id}/replacement-serials",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/sc-receive/{receive_id}/iqc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sc-receive/{receive_id}/serials",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/sc-receive/{receive_id}/serials",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/sc-receive/{receive_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/sc-receive/{receive_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/sc-receive",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/app/pda/wm/receive/todo",
       "file": "pda.rs"
     },
@@ -7230,6 +7323,8 @@
     "erp/wm|serialselection": 2,
     "erp/wm|traceauthorization": 3,
     "erp/wm|receiptamountcorrection": 2,
+    "erp/wm|scissue": 6,
+    "erp/wm|screceive": 13,
     "admin|app": 37,
     "admin|integration": 13
   },

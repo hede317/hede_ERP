@@ -1,6 +1,6 @@
 # hede_ERP 原版复刻覆盖矩阵（机器生成）
 
-> 生成时间：2026-12-22 13:30:56　生成命令：`python3 backend/tools/coverage_matrix.py`
+> 生成时间：2026-12-22 14:21:46　生成命令：`python3 backend/tools/coverage_matrix.py`
 > 原版仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/nexus-erp`　当前仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/hede_ERP`
 > 本文件由脚本扫描源码与数据库生成，可随时复跑核对；机器可读明细见 [coverage-matrix.json](coverage-matrix.json)。
 
@@ -8,11 +8,11 @@
 
 | 维度 | 原版 NexusERP | hede_ERP 现状 | 覆盖率 / 说明 |
 | --- | --- | --- | --- |
-| Controller | **404 个**（`*Controller.java`） | Rust 按领域模块组织（`backend/crates/api/src/erp/*` 等） | 控制器级对应 **111 / 403**（27.5%，启发式：同 scope 资源名匹配） |
-| 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **841 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **298** 个（11.1%）；控制器级覆盖接口 **870** 个（32.5%） |
+| Controller | **404 个**（`*Controller.java`） | Rust 按领域模块组织（`backend/crates/api/src/erp/*` 等） | 控制器级对应 **113 / 403**（28.0%，启发式：同 scope 资源名匹配） |
+| 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **860 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **317** 个（11.9%）；控制器级覆盖接口 **889** 个（33.2%） |
 | 前端 Vue 文件 | **679 个**（`plus-ui/src/**/*.vue`，其中 `views/` 477 个） | 静态六语言前端 + 动态菜单 **113 个页面**（另有 6 目录 + 343 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |
 | 数据表 | **639 张**（`script/sql/**/*.sql` 去重） | **671 张**（db，不含 `_sqlx_migrations`） | 原版表已建 **639 / 639**（100.0%）；扩展表 **32** 张（国际化/对接/工作流/扩展模块） |
-| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **6096 条**；迁移至 **V29**；3 租户 / 9 角色 / 11 用户 | 六语言差异化能力 |
+| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **6096 条**；迁移至 **V29**；4 租户 / 12 角色 / 14 用户 | 六语言差异化能力 |
 
 > 口径说明：原版接口数按源码注解逐个解析（去注释；一个方法注解若声明多个 HTTP method 分别计数）；当前接口数按 `.route(...)` 注册的 HTTP 方法解析。两边的数字都可以用本脚本复跑核对。
 
@@ -35,10 +35,10 @@
 | 11 | `report` | 92 | 0 | 1/11 | 15 | 部分实现（控制器对应） | 92.0 |
 | 12 | `erp/so` | 72 | 9 | 6/9 | 59 | 部分实现（控制器对应） | 81.9 |
 | 13 | `im` | 68 | 0 | 1/4 | 13 | 部分实现（控制器对应） | 54.4 |
-| 14 | `erp/wm` | 315 | 279 | 46/58 | 322 | 部分实现（控制器对应） | 46.8 |
-| 15 | `admin` | 40 | 4 | 5/10 | 142 | 部分实现（控制器对应） | 36.0 |
-| 16 | `station` | 41 | 0 | 3/11 | 6 | 部分实现（控制器对应） | 32.8 |
-| 17 | `demo` | 75 | 0 | 0/19 | 0 | 未实现 | 22.5 |
+| 14 | `admin` | 40 | 4 | 5/10 | 142 | 部分实现（控制器对应） | 36.0 |
+| 15 | `station` | 41 | 0 | 3/11 | 6 | 部分实现（控制器对应） | 32.8 |
+| 16 | `demo` | 75 | 0 | 0/19 | 0 | 未实现 | 22.5 |
+| 17 | `erp/wm` | 315 | 298 | 48/58 | 341 | 部分实现（控制器对应） | 22.1 |
 | 18 | `flow` | 22 | 0 | 1/2 | 33 | 部分实现（控制器对应） | 22.0 |
 | 19 | `generator` | 32 | 0 | 1/1 | 7 | 部分实现（控制器对应） | 16.0 |
 | 20 | `pay` | 17 | 0 | 1/3 | 13 | 部分实现（控制器对应） | 15.3 |
@@ -67,10 +67,10 @@
 | `report` | 92 | 1/11 | ReportAssetController、ReportBatchController、ReportDashboardController、ReportDatasetVersionController、ReportDefinitionController、ReportDeliveryController、ReportLookupController、ReportQueryController | `GET /report/assets`<br>`POST /report/assets`<br>`GET /report/assets/versions/{id}/file`<br>`GET /report/assets/versions/{id}/metadata` |
 | `erp/so` | 63 | 6/9 | SoCustomerOrderController、SoSalesPricingController、SoSalesReportController | `GET /erp/so/contract/list`<br>`POST /erp/so/contract/export`<br>`GET /erp/so/contract/{id}`<br>`POST /erp/so/contract` |
 | `im` | 68 | 1/4 | AppImController、AppLocationController、SysUserNotificationController | `POST /im/app/login`<br>`POST /im/app/logout`<br>`POST /im/app/heartbeat`<br>`GET /im/app/user/info` |
-| `erp/wm` | 36 | 46/58 | AppPdaBasedataController、AppPdaIssueController、AppPdaTodoController、TraceRepairController、WmCertifiedArrivalNoticeController、WmCertifiedReceiptDraftController、WmCertifiedReceiptPostingController、WmCertifiedReceiptRecoveryController | `POST /erp/wm/arrivalnotice/certified`<br>`POST /erp/wm/arrivalnotice/certified/{id}/submit`<br>`POST /erp/wm/arrivalnotice/certified/{id}/synchronize`<br>`POST /erp/wm/receive/certified/draft` |
 | `admin` | 36 | 5/10 | AppPdaTraceController、CaptchaController、DeadLetterAdminController、IndexController、MaterialIdentityTraceController | `GET /app/auth/smsCode`<br>`POST /app/auth/login`<br>`POST /app/auth/smsLogin`<br>`POST /app/auth/socialLogin` |
 | `station` | 41 | 3/11 | StationDeviceAdminController、StationDispatchController、StationFlashPrepareController、StationIpqcEvidenceController、StationLabelController、StationMaterialController、StationProductionStageController、StationSopController | `POST /mes/station/code/resolve`<br>`GET /mes/station/trace`<br>`GET /mes/station/trace/{snCode}`<br>`GET /mes/station-admin/device/list` |
 | `demo` | 75 | 0/19 | BoundedQueueController、DelayedQueueController、MailSendController、PriorityQueueController、RedisCacheController、RedisLockController、RedisPubSubController、RedisRateLimiterController | `GET /demo/mail/sendSimpleMessage`<br>`GET /demo/mail/sendMessageWithAttachment`<br>`GET /demo/mail/sendMessageWithAttachments`<br>`GET /demo/cache/test1` |
+| `erp/wm` | 17 | 48/58 | AppPdaBasedataController、AppPdaIssueController、AppPdaTodoController、TraceRepairController、WmCertifiedArrivalNoticeController、WmCertifiedReceiptDraftController、WmCertifiedReceiptPostingController、WmCertifiedReceiptRecoveryController | `POST /erp/wm/arrivalnotice/certified`<br>`POST /erp/wm/arrivalnotice/certified/{id}/submit`<br>`POST /erp/wm/arrivalnotice/certified/{id}/synchronize`<br>`POST /erp/wm/receive/certified/draft` |
 | `flow` | 22 | 1/2 | FlowInstanceController | `GET /ai/flow/list`<br>`GET /ai/flow/{flowId}`<br>`GET /ai/flow/node-types`<br>`POST /ai/flow` |
 
 ## 4. 数据表覆盖

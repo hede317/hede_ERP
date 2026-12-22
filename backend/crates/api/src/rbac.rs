@@ -228,6 +228,17 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
     if path == "/api/v1/erp/wm/receipt-amount-correction" {
         return Some(&["wm:receive:amountCorrection"]);
     }
+    // Day 23 / Batch B-8：委外发料 / 委外收货（原版权限点 prd:subcontract:issue / receive，兼容既有委外编辑权限）
+    if path == "/api/v1/erp/wm/sc-issue" || path.starts_with("/api/v1/erp/wm/sc-issue/") {
+        return Some(&[
+            "prd:subcontract:issue", "prd:subcontract:edit", "wm:subcontractIssue:edit", "wm:subcontractIssue:add",
+        ]);
+    }
+    if path == "/api/v1/erp/wm/sc-receive" || path.starts_with("/api/v1/erp/wm/sc-receive/") {
+        return Some(&[
+            "prd:subcontract:receive", "prd:subcontract:edit", "wm:subcontractReceive:edit", "wm:subcontractReceive:add",
+        ]);
+    }
     // 字典 / 参数管理（读权限由 requirement 的 system:dict:/system:config: 前缀控制）
     if path.starts_with("/api/v1/system/dicts") {
         if is_post {

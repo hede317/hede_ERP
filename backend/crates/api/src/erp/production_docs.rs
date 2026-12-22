@@ -213,7 +213,7 @@ static SUBCONTRACT: BillSpec = BillSpec {
     status_col: "status",
     initial_status: "DRAFT",
     editable: &["DRAFT"],
-    select: "subcontract_id, subcontract_no, vendor_id, vendor_code, vendor_name, material_id, material_code, material_name, material_spec, base_uom_name, planned_qty, actual_qty, unit_price, total_amount, plan_start_date, plan_end_date, actual_start_date, actual_end_date, wo_no, status, remark, create_time",
+    select: "subcontract_id, subcontract_no, vendor_id, vendor_code, vendor_name, material_id, material_code, material_name, material_spec, base_uom_name, planned_qty, actual_qty, unit_price, total_amount, plan_start_date, plan_end_date, actual_start_date, actual_end_date, wo_no, status, remark, create_time, target_warehouse_id, target_warehouse_name",
     extra_select: "",
     search: "(CAST($1 AS text) IS NULL OR subcontract_no ILIKE '%' || $1 || '%' OR vendor_name ILIKE '%' || $1 || '%' OR material_name ILIKE '%' || $1 || '%' OR wo_no ILIKE '%' || $1 || '%' OR remark ILIKE '%' || $1 || '%')",
     lookups: SUBCONTRACT_LOOKUPS,

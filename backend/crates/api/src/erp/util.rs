@@ -33,6 +33,18 @@ pub fn forbidden(locale: Locale, key: &str) -> ApiError {
     ApiError::from(AppError::Forbidden(t(locale, key).to_string()))
 }
 
+pub fn conflict(locale: Locale, key: &str) -> ApiError {
+    ApiError::from(AppError::Conflict(t(locale, key).to_string()))
+}
+
+pub fn conflict_msg(locale: Locale, key: &str, detail: &str) -> ApiError {
+    ApiError::from(AppError::Conflict(format!(
+        "{}: {}",
+        t(locale, key),
+        detail
+    )))
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ListQuery {

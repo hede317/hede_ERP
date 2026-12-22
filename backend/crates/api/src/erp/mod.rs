@@ -38,6 +38,7 @@ pub mod wm_stockx;
 pub mod wm_miscdocs;
 pub mod wm_salesdocs;
 pub mod wm_trace;
+pub mod wm_subcontract;
 
 use axum::routing::{get, post, put};
 use axum::Router;
@@ -680,6 +681,40 @@ pub fn router() -> Router<AppState> {
         .route("/wm/trace-authorization/backflush-reservation", post(wm_trace::trace_backflush_reserve))
         .route("/wm/receipt-amount-correction", post(wm_trace::receipt_amount_correction_create))
         .route("/wm/receipt-amount-correction/{tx_id}", get(wm_trace::receipt_amount_correction_read))
+        // ---- Day 23 / Batch B-8：委外发料 / 委外收货（2 Controller / 19 接口） ----
+        .route("/wm/sc-issue/list/{subcontract_id}", get(wm_subcontract::sc_issue_list))
+        .route("/wm/sc-issue/suggest/{subcontract_id}", get(wm_subcontract::sc_issue_suggest))
+        .route("/wm/sc-issue/post/{issue_id}", put(wm_subcontract::sc_issue_post))
+        .route(
+            "/wm/sc-issue/{issue_id}",
+            get(wm_subcontract::sc_issue_get).delete(wm_subcontract::sc_issue_remove),
+        )
+        .route("/wm/sc-issue", post(wm_subcontract::sc_issue_create))
+        .route("/wm/sc-receive/list/{subcontract_id}", get(wm_subcontract::sc_receive_list))
+        .route("/wm/sc-receive/locations/{warehouse_id}", get(wm_subcontract::sc_receive_locations))
+        .route("/wm/sc-receive/post/{receive_id}", put(wm_subcontract::sc_receive_post))
+        .route(
+            "/wm/sc-receive/{receive_id}/dispositions",
+            get(wm_subcontract::sc_receive_dispositions).post(wm_subcontract::sc_receive_record_disposition),
+        )
+        .route(
+            "/wm/sc-receive/{receive_id}/dispositions/{disposition_id}/receipts",
+            post(wm_subcontract::sc_receive_followup),
+        )
+        .route(
+            "/wm/sc-receive/{receive_id}/replacement-serials",
+            get(wm_subcontract::sc_receive_replacement_serials),
+        )
+        .route("/wm/sc-receive/{receive_id}/iqc", post(wm_subcontract::sc_receive_ensure_iqc))
+        .route(
+            "/wm/sc-receive/{receive_id}/serials",
+            get(wm_subcontract::sc_receive_serials_get).put(wm_subcontract::sc_receive_serials_put),
+        )
+        .route(
+            "/wm/sc-receive/{receive_id}",
+            get(wm_subcontract::sc_receive_get).delete(wm_subcontract::sc_receive_remove),
+        )
+        .route("/wm/sc-receive", post(wm_subcontract::sc_receive_create))
 }
 
 pub(crate) fn page_params(page: Option<i64>, page_size: Option<i64>) -> (i64, i64) {

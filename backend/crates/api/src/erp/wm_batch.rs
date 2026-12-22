@@ -160,7 +160,7 @@ async fn batch_row(conn: &mut PgConnection, tenant: &str, batch_id: i64, locale:
 }
 
 #[derive(Debug, Clone)]
-struct Rule {
+pub(crate) struct Rule {
     id: Option<i64>,
     prefix: String,
     date_format: String,
@@ -171,6 +171,14 @@ struct Rule {
 }
 
 impl Rule {
+    pub(crate) fn id(&self) -> Option<i64> {
+        self.id
+    }
+
+    pub(crate) fn version(&self) -> i64 {
+        self.version
+    }
+
     fn validate(&self, locale: Locale) -> Result<(), ApiError> {
         let prefix_ok = self.prefix.len() <= 32
             && self.prefix.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_' || c == '-');
@@ -250,7 +258,7 @@ impl Rule {
     }
 }
 
-async fn today_parts(conn: &mut PgConnection, locale: Locale) -> Result<(String, i64, i64, i64), ApiError> {
+pub(crate) async fn today_parts(conn: &mut PgConnection, locale: Locale) -> Result<(String, i64, i64, i64), ApiError> {
     let text = util::scalar(conn, "SELECT CURRENT_DATE::text", &[])
         .await?
         .ok_or_else(|| util::bad(locale, "wm.batch_invalid"))?;
@@ -261,7 +269,7 @@ async fn today_parts(conn: &mut PgConnection, locale: Locale) -> Result<(String,
     Ok((text, y, m, d))
 }
 
-async fn resolve_rule(
+pub(crate) async fn resolve_rule(
     conn: &mut PgConnection,
     tenant: &str,
     material: &Value,
@@ -327,7 +335,7 @@ async fn resolve_rule(
     Ok(rule)
 }
 
-async fn allocate_code(
+pub(crate) async fn allocate_code(
     conn: &mut PgConnection,
     tenant: &str,
     rule: &Rule,

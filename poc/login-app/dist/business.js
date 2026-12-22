@@ -3423,6 +3423,9 @@
       { name: "complete", from: ["IN_PROGRESS"], label: "docComplete", kind: "ok" },
       { name: "cancel", from: ["DRAFT"], label: "docCancel", kind: "warn" },
     ],
+    rowActions: [
+      { name: "flow", labelKey: "wmScFlowAction", onClick: function (row, reload) { return root.wmOpenSubcontractFlow(row, reload); } },
+    ],
   });
 
   registerDoc({

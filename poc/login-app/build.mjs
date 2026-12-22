@@ -7,7 +7,7 @@ const out = join(root, "dist");
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-for (const name of ["index.html", "styles.css", "app.js", "i18n.js", "workspace.html", "workspace.css", "workspace.js", "finance.js", "tables.js", "business.js", "system.js", "wm.js", "wm2.js", "wm3.js", "wm4.js", "wm5.js", "wm6.js", "wm7.js"]) {
+for (const name of ["index.html", "styles.css", "app.js", "i18n.js", "workspace.html", "workspace.css", "workspace.js", "finance.js", "tables.js", "business.js", "system.js", "wm.js", "wm2.js", "wm3.js", "wm4.js", "wm5.js", "wm6.js", "wm7.js", "wm8.js"]) {
   cpSync(join(root, name), join(out, name));
 }
 console.log("Built static files into " + out);

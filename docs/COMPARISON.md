@@ -626,3 +626,15 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | `phase28_test.py` 79/79；`e2e_phase25.py` 12/12（zh/en/ur RTL）；干净库后端 28 套 2,077 项 + `cargo test` 18 项全绿；前端 25 套 579 项中 23 套顺序通过，e2e_phase14（在线用户刷新 1 项）与 e2e_phase22（已知等待超时）整套顺序运行时偶发失败，单独复验分别 22/22、15/15 通过 |
 | 覆盖变化 | 接口方法 831→841（+10）；精确匹配 288→298（+10）；控制器级命中 111（870 接口）；`erp/wm` 精确匹配 269→279/315（88.6%）、缺口 46→36、缺口积分 59.8→46.8；剩余 36 接口仅认证收货四件套与冲回 17 + 委外发料/收货 19 |
 | 已知边界 | 序列选择源单摘要采用行 JSON 内容摘要（字段变化即视为新版本，不含原版 50+ 字段白名单裁剪）；production-lot 与 backflush 的 outbox 事件为 PENDING 落库，未启动外发投递消费者；金额更正按首版原版口径仅处理 RECEIVE_IN 且原金额 0 的单行单分配流水，不处理后续消费后的追补；`wm_trace_repair`/`wm_trace_audit` 等审计运行端点不在本批范围 |
+
+## Day 23 批次：erp/wm 委外发料 / 委外收货（2026-12-22）
+
+| 项 | 内容 |
+| --- | --- |
+| 范围 | Batch B-8 继续 `erp/wm`：2 个 Controller / 19 条原版接口 —— WmSubcontractIssueController 6（`GET /sc-issue/list/{subcontractId}`、`GET /sc-issue/{issueId}`、`GET /sc-issue/suggest/{subcontractId}`、`POST /sc-issue`、`DELETE /sc-issue/{issueId}`、`PUT /sc-issue/post/{issueId}`）、WmSubcontractReceiveController 13（列表/详情/库位/处置视图/登记处置/处置后续收货/补货SN/创建/删除/补建IQC/序列读取与保存/过账） |
+| 数据与审计 | 写入 `wm_subcontract_issue[_line]`、`prd_subcontract_bom_line.issued_qty`、`wm_material_stock`、`wm_material_stock_tx`（SUBCONTRACT_ISSUE/SUBCONTRACT_RECEIVE）、`prd_subcontract`（RELEASED/IN_PROGRESS/COMPLETED、actual_qty、wo_id）、`prd_work_order`（WO-SC- 自动工单）、`wm_trace_outbox`（委外逐件发号请求）、`wm_subcontract_receive`、`wm_batch[_number_receipt]`、`wm_sn`、`wm_trace_posting_group`、`wm_document_sn`、`wm_serial_reservation`、`qc_iqc`、`qc_subcontract_iqc`、`wm_subcontract_disposition[_sn/_receipt]`；哈希沿用长度前缀 SHA-256 指纹，全部 SQL 参数绑定并按 `AuthContext.tenant_id` 隔离 |
+| 权限与词条 | `rbac.rs` 新增 `/wm/sc-issue` 与 `/wm/sc-receive` 写映射（原版 `prd:subcontract:issue` / `prd:subcontract:receive`，兼容 `prd:subcontract:edit` 与 `wm:subcontractIssue:*` / `wm:subcontractReceive:*`），处理器内按权限集合二次校验；`i18n.rs` 新增 91 个 `wm.*` 六语言键（静态 484→575）；无新增迁移/菜单，静态库保持 462 菜单（6+113+343）/ 6,096 词条 1,016 键 / 671 表 |
+| 前端 | 新增 `wm8.js`：委外加工单列表行「委外收发」弹窗（备料建议一键建发料单、发料/收货过账、库位选择新建收货单、补建检验、删除草稿）；`WM8_TEXTS` 30 键 × 6 语言；`business.js` 委外加工 `rowActions` 接入；`production_docs.rs` 委外订单选择列补 `target_warehouse_id/target_warehouse_name`；`build.mjs` 复制 19 个文件、`workspace.html` 引用 `wm8.js` |
+| 验收 | `phase29_test.py` 100/100；`e2e_phase26.py` 11/11（zh/en/ur RTL）；干净库后端 29 套 2,177 项 + `cargo test` 18 项全绿；前端 26 套 590 项：25 套顺序通过（575 项），`e2e_phase22` 顺序运行已知 flake 单独复验 15/15 通过 |
+| 覆盖变化 | 接口方法 841→860（+19）；精确匹配 298→317（+19）；控制器级命中 113（889 接口）；`erp/wm` 精确匹配 279→298/315（94.6%）、缺口 36→17、缺口积分 46.8→22.1；剩余 17 接口仅认证收货四件套与冲回（WmCertifiedArrivalNotice 3 / Draft 3 / Posting 2 / Recovery 1 / WarehouseRead 8） |
+| 已知边界 | IQC 由 ERP 侧直接落 `qc_iqc` + `qc_subcontract_iqc`（PENDING），不经过 MES 工序/抽样模板明细生成；处置数量按基本单位 4 位小数校验；委外补货发号复用 `reserve_identities` 规则窗口（需物料 `sn_rule_id` 或默认 PRODUCT_SN 规则），无 MES 消费者所以 `wm_trace_outbox` 发号事件仅 PENDING；CANCELLED 订单不可见入库单删除按原版仅 DRAFT 规则；`/sc-issue/post` 严格单件发料路径按冻结 `wm_document_sn` 逐件扣库，但原版串行并发 MQ 锁以数据库行锁近似 |

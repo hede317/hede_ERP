@@ -805,22 +805,55 @@ pub async fn sn_reserve(
     ]);
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
+    let result = reserve_identities(
+        conn,
+        &auth.tenant_id,
+        auth.user_id,
+        &command_id,
+        material_id,
+        quantity,
+        rule_id,
+        &source_type,
+        source_id,
+        batch_id,
+        &fingerprint,
+        loc,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(result)))
+}
+
+/// 在原业务事务内按规则窗口发放正式 SN（手工 ERP_MANUAL 与委外补货共用）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn reserve_identities(
+    conn: &mut PgConnection,
+    tenant: &str,
+    user_id: i64,
+    command_id: &str,
+    material_id: i64,
+    quantity: i64,
+    rule_id: Option<i64>,
+    source_type: &str,
+    source_id: Option<i64>,
+    batch_id: Option<i64>,
+    fingerprint: &str,
+    loc: Locale,
+) -> Result<Value, ApiError> {
     let prior = util::scalar(
         conn,
         "SELECT command_id FROM wm_serial_reservation WHERE tenant_id = $1 AND command_id = $2",
-        &[util::opt(&auth.tenant_id), util::opt(&command_id)],
+        &[util::opt(tenant), util::opt(command_id)],
     )
     .await?;
     if prior.is_some() {
-        let existing = existing_reservation(conn, &auth.tenant_id, &command_id, &fingerprint, loc).await?;
-        tx.commit().await?;
-        return Ok(Json(ApiEnvelope::ok(existing)));
+        return existing_reservation(conn, tenant, command_id, fingerprint, loc).await;
     }
-    let (policy, material) = load_material_policy(conn, &auth.tenant_id, material_id, loc).await?;
+    let (policy, material) = load_material_policy(conn, tenant, material_id, loc).await?;
     if material.get("status").and_then(Value::as_i64) != Some(1) {
         return Err(util::bad(loc, "wm.material_disabled"));
     }
-    if policy.batch && batch_id.is_none() {
+    if source_type == "ERP_MANUAL" && policy.batch && batch_id.is_none() {
         return Err(util::bad(loc, "wm.sn_batch_required"));
     }
     let batch = match batch_id {
@@ -829,7 +862,7 @@ pub async fn sn_reserve(
                 conn,
                 "SELECT row_to_json(t)::text FROM (SELECT batch_id, batch_code, material_id FROM wm_batch \
                  WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint) AND del_flag = '0' FOR UPDATE) t",
-                &[util::opt(&auth.tenant_id), util::opt(bid)],
+                &[util::opt(tenant), util::opt(bid)],
             )
             .await?
             .ok_or_else(|| util::bad(loc, "wm.sn_batch_not_found"))?;
@@ -845,7 +878,7 @@ pub async fn sn_reserve(
         resolved_rule = util::scalar(
             conn,
             "SELECT rule_id::text FROM bd_trace_number_default WHERE tenant_id = $1 AND rule_type = 'PRODUCT_SN'",
-            &[util::opt(&auth.tenant_id)],
+            &[util::opt(tenant)],
         )
         .await?
         .and_then(|v| v.parse::<i64>().ok());
@@ -860,7 +893,7 @@ pub async fn sn_reserve(
          check_digit_rule, rule_version FROM bd_serial_number_rule \
          WHERE tenant_id = $1 AND rule_id = CAST($2 AS bigint) AND rule_type = 'PRODUCT_SN' \
            AND status = 'ACTIVE' AND del_flag = '0' FOR UPDATE) t",
-        &[util::opt(&auth.tenant_id), util::opt(rule_id)],
+        &[util::opt(tenant), util::opt(rule_id)],
     )
     .await?
     .ok_or_else(|| util::bad(loc, "wm.sn_rule_not_active"))?;
@@ -874,11 +907,7 @@ pub async fn sn_reserve(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT sequence_id, current_value FROM wm_serial_sequence \
          WHERE tenant_id = $1 AND namespace = 'SERIAL' AND rule_key = $2 AND cycle_key = $3 FOR UPDATE) t",
-        &[
-            util::opt(&auth.tenant_id),
-            util::opt(&seq_key),
-            util::opt(&cycle),
-        ],
+        &[util::opt(tenant), util::opt(&seq_key), util::opt(&cycle)],
     )
     .await?;
     let sequence_id;
@@ -893,7 +922,7 @@ pub async fn sn_reserve(
             conn,
             "SELECT row_to_json(t)::text FROM (SELECT sn_code FROM wm_sn WHERE tenant_id = $1 AND sn_code LIKE $2 \
              ORDER BY sn_code) t",
-            &[util::opt(&auth.tenant_id), util::opt(&format!("{stem}%"))],
+            &[util::opt(tenant), util::opt(&format!("{stem}%"))],
         )
         .await?;
         current = existing_codes
@@ -909,7 +938,7 @@ pub async fn sn_reserve(
              VALUES (CAST($1 AS bigint), $2, 'SERIAL', $3, $4, CAST($5 AS bigint), 0, now(), now()) ON CONFLICT DO NOTHING",
             &[
                 util::opt(next_seq_id),
-                util::opt(&auth.tenant_id),
+                util::opt(tenant),
                 util::opt(&seq_key),
                 util::opt(&cycle),
                 util::opt(current),
@@ -920,11 +949,7 @@ pub async fn sn_reserve(
             conn,
             "SELECT row_to_json(t)::text FROM (SELECT sequence_id, current_value FROM wm_serial_sequence \
              WHERE tenant_id = $1 AND namespace = 'SERIAL' AND rule_key = $2 AND cycle_key = $3 FOR UPDATE) t",
-            &[
-                util::opt(&auth.tenant_id),
-                util::opt(&seq_key),
-                util::opt(&cycle),
-            ],
+            &[util::opt(tenant), util::opt(&seq_key), util::opt(&cycle)],
         )
         .await?
         .ok_or_else(|| util::bad(loc, "wm.sn_sequence_missing"))?;
@@ -948,7 +973,7 @@ pub async fn sn_reserve(
             conn,
             "SELECT COUNT(*)::text FROM wm_sn WHERE tenant_id = $1 \
              AND sn_code IN (SELECT json_array_elements_text(CAST($2 AS json)))",
-            &[util::opt(&auth.tenant_id), util::opt(&json_codes)],
+            &[util::opt(tenant), util::opt(&json_codes)],
         )
         .await?
         .unwrap_or_else(|| "0".to_string());
@@ -959,7 +984,7 @@ pub async fn sn_reserve(
             &[
                 util::opt(sequence_id),
                 util::opt(end),
-                util::opt(&auth.tenant_id),
+                util::opt(tenant),
                 util::opt(current),
             ],
         )
@@ -978,28 +1003,27 @@ pub async fn sn_reserve(
                  (reservation_id, tenant_id, command_id, fingerprint, material_id, quantity, rule_id, rule_version, \
                   rule_snapshot, source_type, source_id, cycle_key, biz_date, status, created_at, updated_at) \
                  VALUES (CAST($1 AS bigint), $2, $3, $4, CAST($5 AS bigint), CAST($6 AS integer), CAST($7 AS bigint), \
-                  CAST($8 AS bigint), $9, $10, NULL, $11, CAST($12 AS date), 'RESERVED', now(), now()) \
+                  CAST($8 AS bigint), $9, $10, CAST($11 AS bigint), $12, CAST($13 AS date), 'RESERVED', now(), now()) \
                  ON CONFLICT (tenant_id, command_id) DO NOTHING",
                 &[
                     util::opt(reservation_id),
-                    util::opt(&auth.tenant_id),
-                    util::opt(&command_id),
-                    util::opt(&fingerprint),
+                    util::opt(tenant),
+                    util::opt(command_id),
+                    util::opt(fingerprint),
                     util::opt(material_id),
                     util::opt(quantity),
                     util::opt(rule_id),
                     util::opt(rule.version),
                     util::opt(&rule_snapshot),
-                    util::opt(&source_type),
+                    util::opt(source_type),
+                    source_id.map(|v| v.to_string()),
                     util::opt(&cycle),
                     util::opt(&date_text),
                 ],
             )
             .await?;
             if inserted == 0 {
-                let existing = existing_reservation(conn, &auth.tenant_id, &command_id, &fingerprint, loc).await?;
-                tx.commit().await?;
-                return Ok(Json(ApiEnvelope::ok(existing)));
+                return existing_reservation(conn, tenant, command_id, fingerprint, loc).await;
             }
         }
         for code in &codes {
@@ -1010,10 +1034,10 @@ pub async fn sn_reserve(
                  (sn_id, tenant_id, sn_code, material_id, material_code, material_name, material_spec, batch_id, batch_code, \
                   status, source_doc_type, source_doc_id, registration_command, identity_version, rule_id, del_flag, create_by, create_time) \
                  VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, $6, $7, CAST($8 AS bigint), $9, \
-                  'REGISTERED', $10, NULL, $11, 1, CAST($12 AS bigint), '0', CAST($13 AS bigint), now())",
+                  'REGISTERED', $10, CAST($11 AS bigint), $12, 1, CAST($13 AS bigint), '0', CAST($14 AS bigint), now())",
                 &[
                     util::opt(sn_id),
-                    util::opt(&auth.tenant_id),
+                    util::opt(tenant),
                     util::opt(code),
                     util::opt(material_id),
                     material.get("material_code").and_then(Value::as_str).map(str::to_string),
@@ -1021,10 +1045,11 @@ pub async fn sn_reserve(
                     material.get("material_spec").and_then(Value::as_str).map(str::to_string),
                     batch_id.map(|v| v.to_string()),
                     batch.as_ref().and_then(|b| b.get("batch_code").and_then(Value::as_str)).map(str::to_string),
-                    util::opt(&source_type),
-                    util::opt(&command_id),
+                    util::opt(source_type),
+                    source_id.map(|v| v.to_string()),
+                    util::opt(command_id),
                     util::opt(rule_id),
-                    util::opt(auth.user_id),
+                    util::opt(user_id),
                 ],
             )
             .await?;
@@ -1041,14 +1066,13 @@ pub async fn sn_reserve(
     if allocated.is_empty() {
         return Err(util::bad(loc, "wm.sn_sequence_exhausted"));
     }
-    tx.commit().await?;
-    Ok(Json(ApiEnvelope::ok(json!({
+    Ok(json!({
         "reservation_id": reservation_id.to_string(),
         "command_id": command_id,
         "fingerprint": fingerprint,
         "identities": allocated,
         "status": "RESERVED",
-    }))))
+    }))
 }
 
 pub async fn sn_retire(

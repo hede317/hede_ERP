@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 22:51:31",
+  "generated_at": "2026-12-22 22:56:57",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 1316,
+    "current_routes": 1379,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 773,
-    "controller_matched_endpoints": 1098,
-    "controllers_matched": 144,
+    "exact_matched_endpoints": 836,
+    "controller_matched_endpoints": 1107,
+    "controllers_matched": 147,
     "matched_tables": 639,
     "excluded_families": [
       "campus",
@@ -33,14 +33,14 @@
     "lightweight_endpoints": 515,
     "must_replicate_endpoints": 2001,
     "active_endpoints": 2516,
-    "functional_matched_endpoints": 345,
+    "functional_matched_endpoints": 303,
     "tier_endpoints": {
       "T1": 872,
       "T2": 1129,
       "T3": 674
     },
     "tier_exact_matched": {
-      "T1": 768,
+      "T1": 831,
       "T2": 5,
       "T3": 0
     }
@@ -60,8 +60,8 @@
         "erp/wm"
       ],
       "endpoints": 872,
-      "matched": 768,
-      "functional_matched": 42,
+      "matched": 831,
+      "functional_matched": 0,
       "crud_total": {
         "detail": 127,
         "business": 407,
@@ -71,23 +71,18 @@
         "write": 120
       },
       "crud_matched": {
-        "detail": 116,
-        "business": 349,
-        "delete": 66,
-        "query": 72,
-        "io": 57,
-        "write": 108
+        "detail": 123,
+        "business": 373,
+        "delete": 73,
+        "query": 78,
+        "io": 64,
+        "write": 120
       },
-      "crud_functional": {
-        "detail": 6,
-        "write": 10,
-        "delete": 5,
-        "business": 21
-      },
+      "crud_functional": {},
       "business_total": 407,
-      "business_missing": 37,
+      "business_missing": 34,
       "crud_endpoints": 465,
-      "crud_covered": 440
+      "crud_covered": 458
     },
     "T2": {
       "tier": "T2",
@@ -1592,18 +1587,18 @@
     },
     "erp/so": {
       "controllers": 9,
-      "controllers_matched": 6,
+      "controllers_matched": 9,
       "endpoints": 72,
-      "endpoints_in_matched_controllers": 63,
-      "exact_matched": 9,
-      "functional_matched": 42,
-      "missing": 63,
-      "cur_family_endpoints": 61,
-      "status": "部分实现（控制器对应）",
+      "endpoints_in_matched_controllers": 72,
+      "exact_matched": 72,
+      "functional_matched": 0,
+      "missing": 0,
+      "cur_family_endpoints": 124,
+      "status": "路径全部匹配",
       "tier": "T1",
       "disposition": "must",
       "excluded": false,
-      "score": 81.9,
+      "score": 0.0,
       "crud_total": {
         "query": 7,
         "io": 7,
@@ -1613,152 +1608,18 @@
         "business": 27
       },
       "crud_matched": {
-        "query": 1,
-        "detail": 3,
-        "write": 2,
-        "business": 3
+        "query": 7,
+        "io": 7,
+        "detail": 10,
+        "write": 14,
+        "delete": 7,
+        "business": 27
       },
-      "crud_functional": {
-        "detail": 6,
-        "write": 10,
-        "delete": 5,
-        "business": 21
-      },
+      "crud_functional": {},
       "business_total": 27,
-      "business_missing": 3,
-      "missing_controllers": [
-        "SoContractController",
-        "SoCustomerOrderController",
-        "SoInvoiceController",
-        "SoPriceListController",
-        "SoQuotationController",
-        "SoReturnController",
-        "SoSalesOrderHeaderController",
-        "SoSalesPricingController",
-        "SoSalesReportController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/erp/so/contract/list",
-          "controller": "SoContractController",
-          "perms": [
-            "so:contract:list"
-          ],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/so/contract/export",
-          "controller": "SoContractController",
-          "perms": [
-            "so:contract:export"
-          ],
-          "crud": "io",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/so/contract/{id}",
-          "controller": "SoContractController",
-          "perms": [
-            "so:contract:query"
-          ],
-          "crud": "detail",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/erp/so/contract",
-          "controller": "SoContractController",
-          "perms": [
-            "so:contract:add"
-          ],
-          "crud": "write",
-          "functional_equivalent": true
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/so/contract",
-          "controller": "SoContractController",
-          "perms": [
-            "so:contract:edit"
-          ],
-          "crud": "write",
-          "functional_equivalent": true
-        },
-        {
-          "method": "DELETE",
-          "path": "/erp/so/contract/{ids}",
-          "controller": "SoContractController",
-          "perms": [
-            "so:contract:remove"
-          ],
-          "crud": "delete",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/erp/so/contract/submit",
-          "controller": "SoContractController",
-          "perms": [
-            "so:contract:edit"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "GET",
-          "path": "/erp/so/contract/procInsId/{contractIdStr}",
-          "controller": "SoContractController",
-          "perms": [
-            "so:contract:query"
-          ],
-          "crud": "detail",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/erp/so/contract/terminate",
-          "controller": "SoContractController",
-          "perms": [
-            "so:contract:terminate"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "GET",
-          "path": "/erp/so/customerOrder/list",
-          "controller": "SoCustomerOrderController",
-          "perms": [
-            "so:customerOrder:list"
-          ],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/so/customerOrder/export",
-          "controller": "SoCustomerOrderController",
-          "perms": [
-            "so:customerOrder:export"
-          ],
-          "crud": "io",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/so/customerOrder/{id}",
-          "controller": "SoCustomerOrderController",
-          "perms": [
-            "so:customerOrder:query"
-          ],
-          "crud": "detail",
-          "functional_equivalent": false
-        }
-      ]
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "erp/wm": {
       "controllers": 58,
@@ -4020,6 +3881,316 @@
       "file": "erp/mod.rs"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/erp/so/orderheader/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/orderheader/fulfill/{soId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/orderheader/resolvePrice",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/orderheader/resolvePriceDetails",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/orderheader/{soId}/proc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/orderheader/{soId}/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/customerOrder/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/customerOrder/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/customerOrder/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/so/customerOrder/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/customerOrder",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/customerOrder",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/quotation/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/quotation/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/quotation/confirm/{quotationId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/quotation/convertToOrder/{quotationId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/quotation/{quotationId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/so/quotation/{quotationId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/quotation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/quotation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/contract/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/contract/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/contract/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/contract/terminate",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/contract/procInsId/{contractIdStr}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/contract/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/so/contract/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/contract",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/contract",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/price-list/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/price-list/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/price-list/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/so/price-list/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/price-list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/price-list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/return/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/return/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/return/source-outs",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/return/source-outs/sn",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/return/confirm/{returnId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/return/execute/{returnId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/return/{returnId}/proc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/return/{returnId}/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/return/{returnId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/so/return/{returnId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/return",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/return",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/invoice/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/invoice/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/invoice/cancel/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/invoice/verify/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/invoice/redFlush/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/invoice/draft-from-order/{soId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/invoice/{invoiceId}/proc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/invoice/{invoiceId}/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/invoice/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/so/invoice/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/invoice",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/so/invoice",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/report/customerRanking",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/report/execution",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/pricing/resolve",
+      "file": "erp/mod.rs"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/erp/fin/gl/account/list",
       "file": "erp/mod.rs"
@@ -5756,6 +5927,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/erp/so/orderheader/{so_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/erp/so/orderheader/{so_id}",
       "file": "erp/mod.rs"
     },
@@ -10145,6 +10321,15 @@
     "system|security": 1,
     "system|config": 4,
     "erp/bd|material": 13,
+    "erp/so|orderheader": 28,
+    "erp/so|customerorder": 6,
+    "erp/so|quotation": 14,
+    "erp/so|contract": 15,
+    "erp/so|pricelist": 12,
+    "erp/so|return": 18,
+    "erp/so|invoice": 18,
+    "erp/so|report": 2,
+    "erp/so|pricing": 1,
     "erp/fin|gl": 29,
     "erp/fin|report": 6,
     "erp/fin|fa": 18,
@@ -10160,7 +10345,6 @@
     "erp/pu|return": 20,
     "erp/pu|vendorevaluation": 10,
     "erp/pu|report": 3,
-    "erp/so|orderheader": 21,
     "erp/po|requisition": 6,
     "erp/dashboard|stat": 1,
     "erp/bd|vendor": 9,
@@ -10245,14 +10429,9 @@
     "erp/prd|bomalternative": 1,
     "erp/wm|prdissue": 6,
     "erp/wm|prdreturn": 5,
-    "erp/so|quotation": 6,
-    "erp/so|contract": 6,
-    "erp/so|pricelist": 6,
     "erp/so|credit": 5,
     "erp/so|creditlimit": 4,
     "erp/so|creditsummary": 1,
-    "erp/so|return": 6,
-    "erp/so|invoice": 6,
     "erp/pu|evaluation": 5,
     "erp/wm|miscrecpt": 13,
     "erp/wm|miscissue": 13,

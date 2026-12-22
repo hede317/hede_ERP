@@ -4,6 +4,7 @@ pub mod dashboard;
 pub mod fin;
 pub mod po;
 pub mod pu;
+pub mod so;
 pub mod bd_engineering;
 pub mod bd_report;
 pub mod bpmn;
@@ -66,6 +67,57 @@ pub fn router() -> Router<AppState> {
             get(material::get).delete(material::remove),
         )
         .route("/bd/material", post(material::create).put(material::update))
+        // ==================== Day 30 / Batch S-1：erp/so 销售全量原版路径 ====================
+        .route("/so/orderheader/export", post(so::so_order_export))
+        .route("/so/orderheader/fulfill/{soId}", put(so::so_order_fulfill))
+        .route("/so/orderheader/resolvePrice", get(so::so_order_resolve_price))
+        .route("/so/orderheader/resolvePriceDetails", get(so::so_order_resolve_price_details))
+        .route("/so/orderheader/{soId}/proc", get(so::so_order_proc))
+        .route("/so/orderheader/{soId}/submit", post(so::so_order_submit))
+        .route("/so/customerOrder/list", get(so::so_customer_order_list))
+        .route("/so/customerOrder/export", post(so::so_customer_order_export))
+        .route("/so/customerOrder/{id}", get(so::so_customer_order_get).delete(so::so_customer_order_remove))
+        .route("/so/customerOrder", post(so::so_customer_order_create).put(so::so_customer_order_update))
+        .route("/so/quotation/list", get(so::so_quotation_list))
+        .route("/so/quotation/export", post(so::so_quotation_export))
+        .route("/so/quotation/confirm/{quotationId}", put(so::so_quotation_confirm))
+        .route("/so/quotation/convertToOrder/{quotationId}", post(so::so_quotation_convert))
+        .route("/so/quotation/{quotationId}", get(so::so_quotation_get).delete(so::so_quotation_remove))
+        .route("/so/quotation", post(so::so_quotation_create).put(so::so_quotation_update))
+        .route("/so/contract/list", get(so::so_contract_list))
+        .route("/so/contract/export", post(so::so_contract_export))
+        .route("/so/contract/submit", post(so::so_contract_submit))
+        .route("/so/contract/terminate", post(so::so_contract_terminate))
+        .route("/so/contract/procInsId/{contractIdStr}", get(so::so_contract_proc))
+        .route("/so/contract/{id}", get(so::so_contract_get).delete(so::so_contract_remove))
+        .route("/so/contract", post(so::so_contract_create).put(so::so_contract_update))
+        .route("/so/price-list/list", get(so::so_price_list_list))
+        .route("/so/price-list/export", post(so::so_price_list_export))
+        .route("/so/price-list/{id}", get(so::so_price_list_get).delete(so::so_price_list_remove))
+        .route("/so/price-list", post(so::so_price_list_create).put(so::so_price_list_update))
+        .route("/so/return/list", get(so::so_return_list))
+        .route("/so/return/export", post(so::so_return_export))
+        .route("/so/return/source-outs", get(so::so_return_source_outs))
+        .route("/so/return/source-outs/sn", get(so::so_return_source_sn))
+        .route("/so/return/confirm/{returnId}", put(so::so_return_confirm))
+        .route("/so/return/execute/{returnId}", put(so::so_return_execute))
+        .route("/so/return/{returnId}/proc", get(so::so_return_proc))
+        .route("/so/return/{returnId}/submit", post(so::so_return_submit))
+        .route("/so/return/{returnId}", get(so::so_return_get).delete(so::so_return_remove))
+        .route("/so/return", post(so::so_return_create).put(so::so_return_update))
+        .route("/so/invoice/list", get(so::so_invoice_list))
+        .route("/so/invoice/export", post(so::so_invoice_export))
+        .route("/so/invoice/cancel/{id}", put(so::so_invoice_cancel))
+        .route("/so/invoice/verify/{id}", put(so::so_invoice_verify))
+        .route("/so/invoice/redFlush/{id}", put(so::so_invoice_red_flush))
+        .route("/so/invoice/draft-from-order/{soId}", post(so::so_invoice_draft_from_order))
+        .route("/so/invoice/{invoiceId}/proc", get(so::so_invoice_proc))
+        .route("/so/invoice/{invoiceId}/submit", post(so::so_invoice_submit))
+        .route("/so/invoice/{id}", get(so::so_invoice_get).delete(so::so_invoice_remove))
+        .route("/so/invoice", post(so::so_invoice_create).put(so::so_invoice_update))
+        .route("/so/report/customerRanking", get(so::so_report_customer_ranking))
+        .route("/so/report/execution", get(so::so_report_execution))
+        .route("/so/pricing/resolve", get(so::so_pricing_resolve))
         // ==================== Day 29 / Batch F-1：erp/fin 财务全量原版路径 ====================
         // GL 科目
         .route("/fin/gl/account/list", get(fin::gl_account_list))
@@ -415,7 +467,7 @@ pub fn router() -> Router<AppState> {
         .route("/so/orderheader/{so_id}/submit-approval", post(sales_order::submit_approval))
         .route("/so/orderheader/cancel/{so_id}", put(sales_order::cancel))
         .route("/so/orderheader/close/{so_id}", put(sales_order::close))
-        .route("/so/orderheader/{so_id}", get(sales_order::get))
+        .route("/so/orderheader/{so_id}", get(sales_order::get).delete(so::so_order_delete))
         .route(
             "/so/orderheader",
             post(sales_order::create).put(sales_order::update),

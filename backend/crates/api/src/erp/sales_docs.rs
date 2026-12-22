@@ -49,7 +49,7 @@ static QUOTATION_ACTIONS: &[Action] = &[
     Action { name: "reject", from: &["SENT"], to: "REJECTED", effect: Effect::None, stamp_now: &[] },
     Action { name: "cancel", from: &["DRAFT", "SENT", "REJECTED"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];
-static QUOTATION: BillSpec = BillSpec {
+pub(crate) static QUOTATION: BillSpec = BillSpec {
     table: "so_quotation",
     pk: "quotation_id",
     no_col: "quotation_no",
@@ -103,7 +103,7 @@ static SCONTRACT_ACTIONS: &[Action] = &[
     Action { name: "terminate", from: &["ACTIVE"], to: "TERMINATED", effect: Effect::None, stamp_now: &[] },
     Action { name: "cancel", from: &["DRAFT"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];
-static SCONTRACT: BillSpec = BillSpec {
+pub(crate) static SCONTRACT: BillSpec = BillSpec {
     table: "so_contract",
     pk: "contract_id",
     no_col: "contract_no",
@@ -151,7 +151,7 @@ static PRICELIST_ACTIONS: &[Action] = &[
     Action { name: "activate", from: &["DRAFT"], to: "ACTIVE", effect: Effect::None, stamp_now: &[] },
     Action { name: "cancel", from: &["DRAFT"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];
-static PRICELIST: BillSpec = BillSpec {
+pub(crate) static PRICELIST: BillSpec = BillSpec {
     table: "so_price_list",
     pk: "price_list_id",
     no_col: "",
@@ -208,7 +208,7 @@ static SRETURN_ACTIONS: &[Action] = &[
     Action { name: "complete", from: &["CONFIRMED"], to: "COMPLETED", effect: Effect::None, stamp_now: &[] },
     Action { name: "cancel", from: &["DRAFT", "CONFIRMED"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];
-static SRETURN: BillSpec = BillSpec {
+pub(crate) static SRETURN: BillSpec = BillSpec {
     table: "so_return",
     pk: "return_id",
     no_col: "return_no",
@@ -258,7 +258,7 @@ static SINVOICE_ACTIONS: &[Action] = &[
     Action { name: "verify", from: &["DRAFT"], to: "VERIFIED", effect: Effect::None, stamp_now: &[] },
     Action { name: "cancel", from: &["DRAFT"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];
-static SINVOICE: BillSpec = BillSpec {
+pub(crate) static SINVOICE: BillSpec = BillSpec {
     table: "so_invoice",
     pk: "invoice_id",
     no_col: "invoice_no",

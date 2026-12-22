@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 21:09:13",
+  "generated_at": "2026-12-22 21:30:34",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 956,
+    "current_routes": 976,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 413,
-    "controller_matched_endpoints": 938,
-    "controllers_matched": 120,
+    "exact_matched_endpoints": 433,
+    "controller_matched_endpoints": 958,
+    "controllers_matched": 122,
     "matched_tables": 639,
     "excluded_families": [
       "demo"
@@ -608,7 +608,7 @@
       "endpoints_in_matched_controllers": 29,
       "exact_matched": 5,
       "missing": 138,
-      "cur_family_endpoints": 142,
+      "cur_family_endpoints": 162,
       "status": "部分实现（控制器对应）",
       "excluded": false,
       "score": 179.4,
@@ -1067,45 +1067,25 @@
     },
     "erp/prd": {
       "controllers": 16,
-      "controllers_matched": 8,
+      "controllers_matched": 10,
       "endpoints": 140,
-      "endpoints_in_matched_controllers": 81,
-      "exact_matched": 79,
-      "missing": 61,
-      "cur_family_endpoints": 142,
+      "endpoints_in_matched_controllers": 101,
+      "exact_matched": 99,
+      "missing": 41,
+      "cur_family_endpoints": 162,
       "status": "部分实现（控制器对应）",
       "excluded": false,
-      "score": 79.3,
+      "score": 53.3,
       "missing_controllers": [
-        "PrdDirectComponentLinkController",
         "PrdProductionReportController",
         "PrdScheduleController",
         "PrdScheduleV2Controller",
         "PrdShortageRiskController",
-        "PrdWorkOrderController",
         "PrdWorkOrderMaterialSupplementController",
         "PrdWorkOrderPolicyAdoptionController",
         "PrdWorkOrderSupplementController"
       ],
       "sample_missing": [
-        {
-          "method": "PUT",
-          "path": "/erp/prd/work/{woId}/prepare-issue",
-          "controller": "PrdDirectComponentLinkController",
-          "perms": [
-            "prd:work:edit",
-            "prd:requirement:edit"
-          ]
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/prd/work/{woId}/direct-component-link",
-          "controller": "PrdDirectComponentLinkController",
-          "perms": [
-            "prd:work:edit",
-            "prd:requirement:edit"
-          ]
-        },
         {
           "method": "GET",
           "path": "/erp/prd/schedule/list",
@@ -1181,6 +1161,22 @@
         {
           "method": "GET",
           "path": "/erp/prd/schedule/v2/{id}/gantt",
+          "controller": "PrdScheduleV2Controller",
+          "perms": [
+            "prd:schedule:query"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/prd/schedule/v2/{id}/compare",
+          "controller": "PrdScheduleV2Controller",
+          "perms": [
+            "prd:schedule:query"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/erp/prd/schedule/v2/{id}/validate",
           "controller": "PrdScheduleV2Controller",
           "perms": [
             "prd:schedule:query"
@@ -7636,6 +7632,106 @@
       "method": "DELETE",
       "path": "/erp/prd/requirement/{id}",
       "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/work/plan-source/{planId}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/work/list",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/work/export",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/work/with-resources",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/work/with-resources",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/work/release/{woId}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/work/start/{woId}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/work/complete/{woId}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/work/close/{woId}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/work/{woId}/mes-receipt",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/work/{woId}/mes-dispatch/retry",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/work/{woId}/submit",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/work/{woId}/proc",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/work/{woId}/prepare-issue",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/work/{woId}/direct-component-link",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/work/{woId}/bind-trace-number-rules",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/work",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/work",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/work/{woId}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/erp/prd/work/{woId}",
+      "file": "legacy.rs"
     }
   ],
   "current_resources": {
@@ -7798,7 +7894,8 @@
     "erp/prd|workorderresource": 9,
     "erp/prd|capacitycalendar": 8,
     "erp/prd|rework": 10,
-    "erp/prd|requirement": 9
+    "erp/prd|requirement": 9,
+    "erp/prd|work": 20
   },
   "original_controllers": [
     {

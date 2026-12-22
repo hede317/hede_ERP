@@ -16,6 +16,7 @@ pub mod production_docs;
 pub mod production_exec;
 pub mod production_planning;
 pub mod production_subcontract;
+pub mod production_work;
 pub mod production_extra;
 pub mod system_docs;
 pub mod system_extra;

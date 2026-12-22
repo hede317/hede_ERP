@@ -118,6 +118,35 @@ enum Requirement {
 fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
     let is_post = method == Method::POST;
     let is_del = method == Method::DELETE;
+    // Day 26 / Batch P-4：生产工单 / 直接件补链原版路径按钮权限（兼容旧 prd:wo:* 按钮）
+    if path == "/erp/prd/work" || path.starts_with("/erp/prd/work/") {
+        if path == "/erp/prd/work/export" {
+            return Some(&["prd:work:export", "prd:work:list"]);
+        }
+        if path == "/erp/prd/work" {
+            return Some(if is_post { &["prd:work:add", "prd:wo:add"] } else { &["prd:work:edit", "prd:wo:edit"] });
+        }
+        if path == "/erp/prd/work/with-resources" {
+            return Some(if is_post {
+                &["prd:work:add", "prd:wo:add", "prd:workOrderResource:add"]
+            } else {
+                &["prd:work:edit", "prd:wo:edit"]
+            });
+        }
+        if path.ends_with("/prepare-issue") || path.ends_with("/direct-component-link") {
+            return Some(&["prd:work:edit", "prd:requirement:edit", "prd:wo:edit"]);
+        }
+        if path.ends_with("/submit") || path.contains("/release/") || path.contains("/start/")
+            || path.contains("/complete/") || path.contains("/close/") || path.contains("/mes-dispatch/retry")
+            || path.ends_with("/bind-trace-number-rules")
+        {
+            return Some(&["prd:work:edit", "prd:wo:edit"]);
+        }
+        if is_del {
+            return Some(&["prd:work:remove", "prd:wo:delete"]);
+        }
+        return Some(&["prd:work:edit", "prd:wo:edit"]);
+    }
     // Day 25 / Batch P-3：生产计划 / 物料需求原版路径按钮权限
     if path == "/erp/prd/plan" || path.starts_with("/erp/prd/plan/") {
         if path == "/erp/prd/plan/export" {
@@ -1049,6 +1078,9 @@ fn requirement(method: &Method, path: &str) -> Requirement {
     }
     if path == "/api/v1/erp/common/options" {
         return Requirement::Any;
+    }
+    if path == "/erp/prd/work" || path.starts_with("/erp/prd/work/") {
+        return Requirement::Prefixes(&["prd:work:", "prd:wo:", "prd:"]);
     }
     if path.starts_with("/erp/prd/plan") {
         return Requirement::Prefixes(&["prd:plan:", "prd:"]);

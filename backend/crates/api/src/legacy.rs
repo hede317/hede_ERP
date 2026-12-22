@@ -17,6 +17,7 @@ use crate::erp::material::MaterialListQuery;
 use crate::erp::production_exec;
 use crate::erp::production_planning;
 use crate::erp::production_subcontract;
+use crate::erp::production_work;
 use crate::erp::wm_certified;
 use crate::erp::page_params;
 use crate::erp::sales_order::{ActionQuery, OrderListQuery};
@@ -172,6 +173,30 @@ pub fn router() -> Router<AppState> {
         .route(
             "/prd/requirement/{id}",
             get(production_planning::requirement_get).delete(production_planning::requirement_remove),
+        )
+        // Day 26 / Batch P-4：生产工单 / 直接件补链（PrdWorkOrderController 18 + PrdDirectComponentLinkController 2）
+        .route("/prd/work/plan-source/{planId}", get(production_work::plan_source))
+        .route("/prd/work/list", get(production_work::work_list))
+        .route("/prd/work/export", post(production_work::work_export))
+        .route(
+            "/prd/work/with-resources",
+            post(production_work::work_add_with_resources).put(production_work::work_edit_with_resources),
+        )
+        .route("/prd/work/release/{woId}", put(production_work::work_release))
+        .route("/prd/work/start/{woId}", put(production_work::work_start))
+        .route("/prd/work/complete/{woId}", put(production_work::work_complete))
+        .route("/prd/work/close/{woId}", put(production_work::work_close))
+        .route("/prd/work/{woId}/mes-receipt", get(production_work::work_mes_receipt))
+        .route("/prd/work/{woId}/mes-dispatch/retry", put(production_work::work_mes_retry))
+        .route("/prd/work/{woId}/submit", post(production_work::work_submit))
+        .route("/prd/work/{woId}/proc", get(production_work::work_proc))
+        .route("/prd/work/{woId}/prepare-issue", put(production_work::work_prepare_issue))
+        .route("/prd/work/{woId}/direct-component-link", put(production_work::work_direct_component_link))
+        .route("/prd/work/{woId}/bind-trace-number-rules", post(production_work::work_bind_trace_number_rules))
+        .route("/prd/work", post(production_work::work_add).put(production_work::work_edit))
+        .route(
+            "/prd/work/{woId}",
+            get(production_work::work_get).delete(production_work::work_remove),
         )
 }
 

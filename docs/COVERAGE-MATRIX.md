@@ -1,6 +1,6 @@
 # hede_ERP 原版复刻覆盖矩阵（机器生成）
 
-> 生成时间：2026-12-22 21:09:13　生成命令：`python3 backend/tools/coverage_matrix.py`
+> 生成时间：2026-12-22 21:30:34　生成命令：`python3 backend/tools/coverage_matrix.py`
 > 原版仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/nexus-erp`　当前仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/hede_ERP`
 > 本文件由脚本扫描源码与数据库生成，可随时复跑核对；机器可读明细见 [coverage-matrix.json](coverage-matrix.json)。
 
@@ -8,11 +8,11 @@
 
 | 维度 | 原版 NexusERP | hede_ERP 现状 | 覆盖率 / 说明 |
 | --- | --- | --- | --- |
-| Controller | **404 个**（`*Controller.java`） | Rust 按领域模块组织（`backend/crates/api/src/erp/*` 等） | 控制器级对应 **120 / 403**（29.8%，启发式：同 scope 资源名匹配） |
-| 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **956 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **413** 个（15.4%）；控制器级覆盖接口 **938** 个（35.1%） |
-| 前端 Vue 文件 | **679 个**（`plus-ui/src/**/*.vue`，其中 `views/` 477 个） | 静态六语言前端 + 动态菜单 **113 个页面**（另有 6 目录 + 385 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |
+| Controller | **404 个**（`*Controller.java`） | Rust 按领域模块组织（`backend/crates/api/src/erp/*` 等） | 控制器级对应 **122 / 403**（30.3%，启发式：同 scope 资源名匹配） |
+| 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **976 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **433** 个（16.2%）；控制器级覆盖接口 **958** 个（35.8%） |
+| 前端 Vue 文件 | **679 个**（`plus-ui/src/**/*.vue`，其中 `views/` 477 个） | 静态六语言前端 + 动态菜单 **113 个页面**（另有 6 目录 + 391 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |
 | 数据表 | **639 张**（`script/sql/**/*.sql` 去重） | **671 张**（db，不含 `_sqlx_migrations`） | 原版表已建 **639 / 639**（100.0%）；扩展表 **32** 张（国际化/对接/工作流/扩展模块） |
-| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **6348 条**；迁移至 **V33**；3 租户 / 9 角色 / 10 用户 | 六语言差异化能力 |
+| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **6384 条**；迁移至 **V34**；3 租户 / 10 角色 / 11 用户 | 六语言差异化能力 |
 
 > 口径说明：原版接口数按源码注解逐个解析（去注释；一个方法注解若声明多个 HTTP method 分别计数）；当前接口数按 `.route(...)` 注册的 HTTP 方法解析。两边的数字都可以用本脚本复跑核对。
 
@@ -26,15 +26,15 @@
 | 2 | `ai` | 246 | 0 | 0/36 | 15 | 同模块已起步（资源未对上） | 246.0 |
 | 3 | `system` | 176 | 1 | 13/27 | 75 | 部分实现（控制器对应） | 210.0 |
 | 4 | `iot` | 180 | 0 | 5/29 | 32 | 部分实现（控制器对应） | 180.0 |
-| 5 | `erp/bd` | 143 | 5 | 3/18 | 142 | 部分实现（控制器对应） | 179.4 |
+| 5 | `erp/bd` | 143 | 5 | 3/18 | 162 | 部分实现（控制器对应） | 179.4 |
 | 6 | `workflow` | 143 | 0 | 1/17 | 18 | 部分实现（控制器对应） | 157.3 |
 | 7 | `erp/pu` | 114 | 0 | 5/15 | 42 | 部分实现（控制器对应） | 148.2 |
 | 8 | `erp/sch` | 109 | 0 | 0/13 | 0 | 未实现 | 119.9 |
 | 9 | `erp/fin` | 81 | 0 | 7/17 | 41 | 部分实现（控制器对应） | 105.3 |
 | 10 | `report` | 92 | 0 | 1/11 | 15 | 部分实现（控制器对应） | 92.0 |
 | 11 | `erp/so` | 72 | 9 | 6/9 | 59 | 部分实现（控制器对应） | 81.9 |
-| 12 | `erp/prd` | 140 | 79 | 8/16 | 142 | 部分实现（控制器对应） | 79.3 |
-| 13 | `im` | 68 | 0 | 1/4 | 13 | 部分实现（控制器对应） | 54.4 |
+| 12 | `im` | 68 | 0 | 1/4 | 13 | 部分实现（控制器对应） | 54.4 |
+| 13 | `erp/prd` | 140 | 99 | 10/16 | 162 | 部分实现（控制器对应） | 53.3 |
 | 14 | `admin` | 40 | 4 | 5/10 | 142 | 部分实现（控制器对应） | 36.0 |
 | 15 | `station` | 41 | 0 | 3/11 | 6 | 部分实现（控制器对应） | 32.8 |
 | 16 | `flow` | 22 | 0 | 1/2 | 33 | 部分实现（控制器对应） | 22.0 |
@@ -65,8 +65,8 @@
 | `erp/fin` | 81 | 7/17 | ArapReportController、CostController、FaAssetCategoryController、FaAssetController、FaDepreciationController、FaDisposalController、FinClosingController、FinReceiptController | `GET /erp/fin/arap/report/openItems`<br>`GET /erp/fin/arap/receipt/list`<br>`GET /erp/fin/arap/receipt/partner-options`<br>`POST /erp/fin/arap/receipt/export` |
 | `report` | 92 | 1/11 | ReportAssetController、ReportBatchController、ReportDashboardController、ReportDatasetVersionController、ReportDefinitionController、ReportDeliveryController、ReportLookupController、ReportQueryController | `GET /report/assets`<br>`POST /report/assets`<br>`GET /report/assets/versions/{id}/file`<br>`GET /report/assets/versions/{id}/metadata` |
 | `erp/so` | 63 | 6/9 | SoContractController、SoCustomerOrderController、SoInvoiceController、SoPriceListController、SoQuotationController、SoReturnController、SoSalesOrderHeaderController、SoSalesPricingController | `GET /erp/so/contract/list`<br>`POST /erp/so/contract/export`<br>`GET /erp/so/contract/{id}`<br>`POST /erp/so/contract` |
-| `erp/prd` | 61 | 8/16 | PrdDirectComponentLinkController、PrdProductionReportController、PrdScheduleController、PrdScheduleV2Controller、PrdShortageRiskController、PrdWorkOrderController、PrdWorkOrderMaterialSupplementController、PrdWorkOrderPolicyAdoptionController | `PUT /erp/prd/work/{woId}/prepare-issue`<br>`PUT /erp/prd/work/{woId}/direct-component-link`<br>`GET /erp/prd/schedule/list`<br>`GET /erp/prd/schedule/task/{planId}` |
 | `im` | 68 | 1/4 | AppImController、AppLocationController、ImChatController、SysUserNotificationController | `POST /im/app/login`<br>`POST /im/app/logout`<br>`POST /im/app/heartbeat`<br>`GET /im/app/user/info` |
+| `erp/prd` | 41 | 10/16 | PrdProductionReportController、PrdScheduleController、PrdScheduleV2Controller、PrdShortageRiskController、PrdWorkOrderMaterialSupplementController、PrdWorkOrderPolicyAdoptionController、PrdWorkOrderSupplementController | `GET /erp/prd/schedule/list`<br>`GET /erp/prd/schedule/task/{planId}`<br>`GET /erp/prd/schedule/gantt/{planId}`<br>`POST /erp/prd/schedule/run` |
 | `admin` | 36 | 5/10 | AppAuthController、AppDashboardController、AppModuleOverviewController、AppPdaTraceController、AppSearchScanController、AuthController、CaptchaController、DeadLetterAdminController | `GET /app/auth/smsCode`<br>`POST /app/auth/login`<br>`POST /app/auth/smsLogin`<br>`POST /app/auth/socialLogin` |
 | `station` | 41 | 3/11 | StationCodeController、StationDeviceAdminController、StationDeviceController、StationDispatchController、StationFlashPrepareController、StationHeartbeatController、StationIpqcEvidenceController、StationLabelController | `POST /mes/station/code/resolve`<br>`GET /mes/station/trace`<br>`GET /mes/station/trace/{snCode}`<br>`GET /mes/station-admin/device/list` |
 | `flow` | 22 | 1/2 | FlowController、FlowInstanceController | `GET /ai/flow/list`<br>`GET /ai/flow/{flowId}`<br>`GET /ai/flow/node-types`<br>`POST /ai/flow` |
@@ -117,7 +117,7 @@
 | 批次 | 范围 | 依据 |
 | --- | --- | --- |
 | Batch A（安全/质量收口） | 已完成（Day 15）：搜索权限过滤、导出 HIDDEN/MASK 与 CSV 注入、租户硬编码清理、nonce/限流 Redis 化、Day 14 新功能 7 个前端页 | 不新增路由但消除 P0/P1 风险；后续每批继续滚动复查 |
-| Batch B（ERP 主链 1:1） | `erp/bd`（缺 138）、`erp/pu`（缺 114）、`erp/sch`（缺 109）、`erp/fin`（缺 81）、`erp/so`（缺 63）、`erp/prd`（缺 61） | 缺口积分最高的 ERP 核心域 |
+| Batch B（ERP 主链 1:1） | `erp/bd`（缺 138）、`erp/pu`（缺 114）、`erp/sch`（缺 109）、`erp/fin`（缺 81）、`erp/so`（缺 63）、`erp/prd`（缺 41） | 缺口积分最高的 ERP 核心域 |
 | Batch C（外围模块） | `mes`（缺 506）、`ai`（缺 246）、`system`（缺 175）、`iot`（缺 180）、`workflow`（缺 143）、`report`（缺 92） | 非 ERP 模块缺口排序 |
 | Batch D（前端方案 B） | 按第 5 节页面清单，逐模块补齐当前 89 页之外的页面 | 页面覆盖矩阵 |
 

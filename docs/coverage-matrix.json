@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 18:09:19",
+  "generated_at": "2026-12-22 21:09:13",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 935,
+    "current_routes": 956,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 392,
-    "controller_matched_endpoints": 929,
-    "controllers_matched": 119,
+    "exact_matched_endpoints": 413,
+    "controller_matched_endpoints": 938,
+    "controllers_matched": 120,
     "matched_tables": 639,
     "excluded_families": [
       "demo"
@@ -608,7 +608,7 @@
       "endpoints_in_matched_controllers": 29,
       "exact_matched": 5,
       "missing": 138,
-      "cur_family_endpoints": 121,
+      "cur_family_endpoints": 142,
       "status": "部分实现（控制器对应）",
       "excluded": false,
       "score": 179.4,
@@ -1067,19 +1067,17 @@
     },
     "erp/prd": {
       "controllers": 16,
-      "controllers_matched": 7,
+      "controllers_matched": 8,
       "endpoints": 140,
-      "endpoints_in_matched_controllers": 72,
-      "exact_matched": 58,
-      "missing": 82,
-      "cur_family_endpoints": 121,
+      "endpoints_in_matched_controllers": 81,
+      "exact_matched": 79,
+      "missing": 61,
+      "cur_family_endpoints": 142,
       "status": "部分实现（控制器对应）",
       "excluded": false,
-      "score": 106.6,
+      "score": 79.3,
       "missing_controllers": [
         "PrdDirectComponentLinkController",
-        "PrdMaterialRequirementController",
-        "PrdProductionPlanController",
         "PrdProductionReportController",
         "PrdScheduleController",
         "PrdScheduleV2Controller",
@@ -1110,82 +1108,82 @@
         },
         {
           "method": "GET",
-          "path": "/erp/prd/requirement/list",
-          "controller": "PrdMaterialRequirementController",
+          "path": "/erp/prd/schedule/list",
+          "controller": "PrdScheduleController",
           "perms": [
-            "prd:requirement:list"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/prd/requirement/export",
-          "controller": "PrdMaterialRequirementController",
-          "perms": [
-            "prd:requirement:export"
+            "prd:schedule:list"
           ]
         },
         {
           "method": "GET",
-          "path": "/erp/prd/requirement/{requirementId}",
-          "controller": "PrdMaterialRequirementController",
+          "path": "/erp/prd/schedule/task/{planId}",
+          "controller": "PrdScheduleController",
           "perms": [
-            "prd:requirement:query"
+            "prd:schedule:query"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/prd/schedule/gantt/{planId}",
+          "controller": "PrdScheduleController",
+          "perms": [
+            "prd:schedule:query"
           ]
         },
         {
           "method": "POST",
-          "path": "/erp/prd/requirement",
-          "controller": "PrdMaterialRequirementController",
+          "path": "/erp/prd/schedule/run",
+          "controller": "PrdScheduleController",
           "perms": [
-            "prd:requirement:add"
+            "prd:schedule:run"
           ]
         },
         {
           "method": "PUT",
-          "path": "/erp/prd/requirement",
-          "controller": "PrdMaterialRequirementController",
+          "path": "/erp/prd/schedule/publish/{planId}",
+          "controller": "PrdScheduleController",
           "perms": [
-            "prd:requirement:edit"
+            "prd:schedule:publish"
           ]
         },
         {
           "method": "DELETE",
-          "path": "/erp/prd/requirement/{requirementIds}",
-          "controller": "PrdMaterialRequirementController",
+          "path": "/erp/prd/schedule/{planIds}",
+          "controller": "PrdScheduleController",
           "perms": [
-            "prd:requirement:remove"
+            "prd:schedule:remove"
           ]
         },
         {
           "method": "GET",
-          "path": "/erp/prd/requirement/listDetailsByPlanNo/{planNo}",
-          "controller": "PrdMaterialRequirementController",
+          "path": "/erp/prd/schedule/v2/list",
+          "controller": "PrdScheduleV2Controller",
           "perms": [
-            "prd:requirement:list"
+            "prd:schedule:list"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/erp/prd/schedule/v2/run",
+          "controller": "PrdScheduleV2Controller",
+          "perms": [
+            "prd:schedule:run"
           ]
         },
         {
           "method": "GET",
-          "path": "/erp/prd/requirement/treeByPlanNo/{planNo}",
-          "controller": "PrdMaterialRequirementController",
+          "path": "/erp/prd/schedule/v2/{id}",
+          "controller": "PrdScheduleV2Controller",
           "perms": [
-            "prd:requirement:list"
+            "prd:schedule:query"
           ]
         },
         {
           "method": "GET",
-          "path": "/erp/prd/requirement/importBomDetails",
-          "controller": "PrdMaterialRequirementController",
+          "path": "/erp/prd/schedule/v2/{id}/gantt",
+          "controller": "PrdScheduleV2Controller",
           "perms": [
-            "prd:requirement:query"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/prd/plan/list",
-          "controller": "PrdProductionPlanController",
-          "perms": [
-            "prd:plan:list"
+            "prd:schedule:query"
           ]
         }
       ]
@@ -7533,6 +7531,111 @@
       "method": "DELETE",
       "path": "/erp/prd/rework/{id}",
       "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/plan/list",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/plan/export",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/plan/updateVersion",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/plan/confirm/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/plan/release/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/plan/calculateBom/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/plan/generateMaterialRequirementsWithDetails/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/plan/generateWorkOrders/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/plan",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/plan",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/plan/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/erp/prd/plan/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/requirement/list",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/requirement/export",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/requirement/listDetailsByPlanNo/{plan_no}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/requirement/treeByPlanNo/{plan_no}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/requirement/importBomDetails",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/erp/prd/requirement",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/erp/prd/requirement",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/erp/prd/requirement/{id}",
+      "file": "legacy.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/erp/prd/requirement/{id}",
+      "file": "legacy.rs"
     }
   ],
   "current_resources": {
@@ -7627,7 +7730,7 @@
     "erp/wm|reservation": 11,
     "erp/wm|snrule": 5,
     "erp/wm|sns": 7,
-    "erp/prd|plan": 6,
+    "erp/prd|plan": 18,
     "erp/prd|mrp": 7,
     "erp/prd|workreport": 6,
     "erp/prd|subcontract": 31,
@@ -7694,7 +7797,8 @@
     "erp/prd|report": 6,
     "erp/prd|workorderresource": 9,
     "erp/prd|capacitycalendar": 8,
-    "erp/prd|rework": 10
+    "erp/prd|rework": 10,
+    "erp/prd|requirement": 9
   },
   "original_controllers": [
     {

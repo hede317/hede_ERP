@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use crate::erp::material::MaterialListQuery;
 use crate::erp::production_exec;
+use crate::erp::production_planning;
 use crate::erp::production_subcontract;
 use crate::erp::wm_certified;
 use crate::erp::page_params;
@@ -136,6 +137,42 @@ pub fn router() -> Router<AppState> {
         .route("/prd/rework/receive/{id}", put(production_exec::rework_receive))
         .route("/prd/rework", post(production_exec::rework_add).put(production_exec::rework_edit))
         .route("/prd/rework/{id}", get(production_exec::rework_get).delete(production_exec::rework_remove))
+        // Day 25 / Batch P-3：生产计划 / 物料需求（2 Controller / 21 接口）
+        .route("/prd/plan/list", get(production_planning::plan_list))
+        .route("/prd/plan/export", post(production_planning::plan_export))
+        .route("/prd/plan/updateVersion", put(production_planning::plan_update_version))
+        .route("/prd/plan/confirm/{id}", put(production_planning::plan_confirm))
+        .route("/prd/plan/release/{id}", put(production_planning::plan_release))
+        .route("/prd/plan/calculateBom/{id}", get(production_planning::plan_calculate_bom))
+        .route(
+            "/prd/plan/generateMaterialRequirementsWithDetails/{id}",
+            post(production_planning::plan_generate_material_requirements),
+        )
+        .route("/prd/plan/generateWorkOrders/{id}", post(production_planning::plan_generate_work_orders))
+        .route("/prd/plan", post(production_planning::plan_add).put(production_planning::plan_edit))
+        .route(
+            "/prd/plan/{id}",
+            get(production_planning::plan_get).delete(production_planning::plan_remove),
+        )
+        .route("/prd/requirement/list", get(production_planning::requirement_list))
+        .route("/prd/requirement/export", post(production_planning::requirement_export))
+        .route(
+            "/prd/requirement/listDetailsByPlanNo/{plan_no}",
+            get(production_planning::requirement_list_details_by_plan_no),
+        )
+        .route(
+            "/prd/requirement/treeByPlanNo/{plan_no}",
+            get(production_planning::requirement_tree_by_plan_no),
+        )
+        .route("/prd/requirement/importBomDetails", get(production_planning::requirement_import_bom_details))
+        .route(
+            "/prd/requirement",
+            post(production_planning::requirement_add).put(production_planning::requirement_edit),
+        )
+        .route(
+            "/prd/requirement/{id}",
+            get(production_planning::requirement_get).delete(production_planning::requirement_remove),
+        )
 }
 
 async fn material_list(

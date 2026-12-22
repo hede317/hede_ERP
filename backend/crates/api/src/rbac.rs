@@ -118,6 +118,34 @@ enum Requirement {
 fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
     let is_post = method == Method::POST;
     let is_del = method == Method::DELETE;
+    // Day 25 / Batch P-3：生产计划 / 物料需求原版路径按钮权限
+    if path == "/erp/prd/plan" || path.starts_with("/erp/prd/plan/") {
+        if path == "/erp/prd/plan/export" {
+            return Some(&["prd:plan:export", "prd:plan:list"]);
+        }
+        if path == "/erp/prd/plan" {
+            return Some(if is_post { &["prd:plan:add"] } else { &["prd:plan:edit"] });
+        }
+        if is_del {
+            return Some(&["prd:plan:remove", "prd:plan:delete"]);
+        }
+        return Some(&["prd:plan:edit"]);
+    }
+    if path == "/erp/prd/requirement" || path.starts_with("/erp/prd/requirement/") {
+        if path == "/erp/prd/requirement/export" {
+            return Some(&["prd:requirement:export", "prd:requirement:list"]);
+        }
+        if path == "/erp/prd/requirement" {
+            return Some(if is_post { &["prd:requirement:add"] } else { &["prd:requirement:edit"] });
+        }
+        if is_del {
+            return Some(&["prd:requirement:remove"]);
+        }
+        if path.ends_with("/importBomDetails") {
+            return Some(&["prd:requirement:query", "prd:requirement:list"]);
+        }
+        return Some(&["prd:requirement:list"]);
+    }
     // Day 24 / Batch P-2：生产报工 / 工单资源 / 产能日历 / 返工订单原版路径按钮权限
     if path.starts_with("/erp/prd/report") {
         if path.ends_with("/export") {
@@ -1021,6 +1049,12 @@ fn requirement(method: &Method, path: &str) -> Requirement {
     }
     if path == "/api/v1/erp/common/options" {
         return Requirement::Any;
+    }
+    if path.starts_with("/erp/prd/plan") {
+        return Requirement::Prefixes(&["prd:plan:", "prd:"]);
+    }
+    if path.starts_with("/erp/prd/requirement") {
+        return Requirement::Prefixes(&["prd:requirement:", "prd:"]);
     }
     if path.starts_with("/erp/prd/report") {
         return Requirement::Prefixes(&["prd:report:", "prd:"]);

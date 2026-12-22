@@ -947,6 +947,33 @@ pub(crate) fn batch_eligibility(stock: &Value) -> &'static str {
     "ELIGIBLE"
 }
 
+/// 当前租户某物料的合格可供量（与预留可用量同口径：排除冻结、过期、不合格批次与无效数量）。
+pub(crate) async fn eligible_on_hand(
+    conn: &mut PgConnection,
+    tenant: &str,
+    material_id: i64,
+) -> Result<i128, sqlx::Error> {
+    let stocks = reservation_candidates(conn, tenant, material_id, None, "", "").await?;
+    let mut eligible = 0i128;
+    for stock in &stocks {
+        let stock_qty = micro_of(stock.get("stock_qty"));
+        let reserved = micro_of(stock.get("reserved_qty"));
+        let Some(frozen) = stock.get("frozen_flag").and_then(Value::as_i64) else {
+            continue;
+        };
+        let expired = stock.get("stock_expired").and_then(Value::as_bool).unwrap_or(false);
+        let bound_expired = stock.get("bound_expired").and_then(Value::as_bool).unwrap_or(false);
+        if stock_qty < 0 || reserved < 0 || reserved > stock_qty || frozen != 0 || expired || bound_expired {
+            continue;
+        }
+        if batch_eligibility(stock) != "ELIGIBLE" {
+            continue;
+        }
+        eligible += stock_qty - reserved;
+    }
+    Ok(eligible)
+}
+
 async fn reservation_candidates(
     conn: &mut PgConnection,
     tenant: &str,

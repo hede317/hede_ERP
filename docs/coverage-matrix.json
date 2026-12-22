@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-21 21:36:53",
+  "generated_at": "2026-12-21 23:09:07",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 720,
+    "current_routes": 750,
     "current_tables": 671,
-    "current_menu_pages": 109,
-    "exact_matched_endpoints": 177,
-    "controller_matched_endpoints": 845,
-    "controllers_matched": 105,
+    "current_menu_pages": 112,
+    "exact_matched_endpoints": 207,
+    "controller_matched_endpoints": 863,
+    "controllers_matched": 108,
     "matched_tables": 639
   },
   "families": {
@@ -1513,14 +1513,14 @@
     },
     "erp/wm": {
       "controllers": 58,
-      "controllers_matched": 40,
+      "controllers_matched": 43,
       "endpoints": 315,
-      "endpoints_in_matched_controllers": 243,
-      "exact_matched": 158,
-      "missing": 157,
-      "cur_family_endpoints": 224,
+      "endpoints_in_matched_controllers": 261,
+      "exact_matched": 188,
+      "missing": 127,
+      "cur_family_endpoints": 254,
       "status": "部分实现（控制器对应）",
-      "score": 204.1,
+      "score": 165.1,
       "missing_controllers": [
         "AppPdaBasedataController",
         "AppPdaIssueController",
@@ -1531,9 +1531,6 @@
         "WmCertifiedReceiptPostingController",
         "WmCertifiedReceiptRecoveryController",
         "WmCertifiedWarehouseReadController",
-        "WmProductionIssueController",
-        "WmProductionRecptController",
-        "WmProductionRecptOrdinaryController",
         "WmRawCodeLabelController",
         "WmReceiptAmountCorrectionController",
         "WmSerialSelectionController",
@@ -1568,75 +1565,73 @@
           ]
         },
         {
-          "method": "GET",
-          "path": "/erp/wm/batch/list",
-          "controller": "WmBatchController",
+          "method": "POST",
+          "path": "/erp/wm/arrivalnotice/certified",
+          "controller": "WmCertifiedArrivalNoticeController",
           "perms": [
-            "wm:batch:list"
+            "wm:arrivalnotice:add"
           ]
         },
         {
           "method": "POST",
-          "path": "/erp/wm/batch/export",
-          "controller": "WmBatchController",
+          "path": "/erp/wm/arrivalnotice/certified/{id}/submit",
+          "controller": "WmCertifiedArrivalNoticeController",
           "perms": [
-            "wm:batch:export"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/wm/batch/{id}",
-          "controller": "WmBatchController",
-          "perms": [
-            "wm:batch:query"
+            "wm:arrivalnotice:submit"
           ]
         },
         {
           "method": "POST",
-          "path": "/erp/wm/batch",
-          "controller": "WmBatchController",
+          "path": "/erp/wm/arrivalnotice/certified/{id}/synchronize",
+          "controller": "WmCertifiedArrivalNoticeController",
           "perms": [
-            "wm:batch:add"
-          ]
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/wm/batch",
-          "controller": "WmBatchController",
-          "perms": [
-            "wm:batch:edit"
-          ]
-        },
-        {
-          "method": "DELETE",
-          "path": "/erp/wm/batch/{ids}",
-          "controller": "WmBatchController",
-          "perms": [
-            "wm:batch:remove"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/wm/batch/code/{batchCode}",
-          "controller": "WmBatchController",
-          "perms": [
-            "wm:batch:query"
+            "wm:arrivalnotice:submit"
           ]
         },
         {
           "method": "POST",
-          "path": "/erp/wm/batch/createBatch",
-          "controller": "WmBatchController",
+          "path": "/erp/wm/receive/certified/draft",
+          "controller": "WmCertifiedReceiptDraftController",
+          "perms": []
+        },
+        {
+          "method": "POST",
+          "path": "/erp/wm/receive/certified/{id}/submit",
+          "controller": "WmCertifiedReceiptDraftController",
           "perms": [
-            "wm:batch:add"
+            "wm:receive:add"
           ]
         },
         {
-          "method": "PUT",
-          "path": "/erp/wm/batch/updateQuantity",
-          "controller": "WmBatchController",
+          "method": "POST",
+          "path": "/erp/wm/receive/certified/{id}/shelf-data",
+          "controller": "WmCertifiedReceiptDraftController",
           "perms": [
-            "wm:batch:edit"
+            "wm:receive:submit"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/erp/wm/receive/certified/shelf/{receiveId}",
+          "controller": "WmCertifiedReceiptPostingController",
+          "perms": [
+            "wm:receive:shelf"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/erp/wm/receive/certified/execute/{receiveId}",
+          "controller": "WmCertifiedReceiptPostingController",
+          "perms": [
+            "wm:receive:execute"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/erp/wm/receive/certified/recovery/{receiveId}",
+          "controller": "WmCertifiedReceiptRecoveryController",
+          "perms": [
+            "wm:receive:query"
           ]
         }
       ]
@@ -6280,6 +6275,156 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/erp/wm/batch/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/batch/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/batch/code/{batchCode}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/batch/createBatch",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/batch/updateQuantity",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/batch/changeStatus",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/batch/checkExpiry",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/batch",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/batch",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/batch/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/batch/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/batch/{id}/label",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/productionissue/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/productionissue/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/productionissue/availableStock",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/productionissue/availableStockBatch",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/productionissue/workOrderLines/{woId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/productionissue/execute/{issueId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/productionissue",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/productionissue",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/productionissue/{issueId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/productionissue/{issueId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/productionrecpt/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/productionrecpt/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/productionrecpt/execute/{recptId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/productionrecpt",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/productionrecpt",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/productionrecpt/{recptId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/productionrecpt/{recptId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/productionrecpt-ordinary/execute/{recptId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/app/pda/wm/receive/todo",
       "file": "pda.rs"
     },
@@ -6599,7 +6744,7 @@
     "erp/wm|miscrecpt": 6,
     "erp/wm|miscissue": 6,
     "erp/wm|transfer": 6,
-    "erp/wm|batch": 6,
+    "erp/wm|batch": 18,
     "erp/wm|count": 9,
     "erp/wm|alert": 6,
     "erp/pu|requisition": 10,
@@ -6630,6 +6775,9 @@
     "erp/wm|receive": 13,
     "erp/wm|receiveline": 6,
     "erp/wm|detail": 6,
+    "erp/wm|productionissue": 10,
+    "erp/wm|productionrecpt": 7,
+    "erp/wm|productionrecptordinary": 1,
     "admin|app": 14,
     "admin|integration": 13
   },

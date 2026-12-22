@@ -29,7 +29,9 @@ pub mod warehouse_day8;
 pub mod warehouse_docs;
 pub mod warehouse_extra;
 pub mod wm_master;
+pub mod wm_batch;
 pub mod wm_ops;
+pub mod wm_prod;
 pub mod wm_recv;
 
 use axum::routing::{get, post, put};
@@ -568,6 +570,31 @@ pub fn router() -> Router<AppState> {
         .route("/wm/detail/export", post(wm_recv::receive_detail_export))
         .route("/wm/detail", post(wm_recv::receive_detail_create).put(wm_recv::receive_detail_update))
         .route("/wm/detail/{id}", get(wm_recv::receive_detail_get).delete(wm_recv::receive_detail_remove))
+        // ---- Day 19 / Batch B-4：erp/wm 第四批（批次管理 12 + 生产发料 10 + 生产入库 7 + 普通生产入库 1） ----
+        .route("/wm/batch/list", get(wm_batch::batch_list))
+        .route("/wm/batch/export", post(wm_batch::batch_export))
+        .route("/wm/batch/code/{batchCode}", get(wm_batch::batch_by_code))
+        .route("/wm/batch/createBatch", post(wm_batch::batch_create_registered))
+        .route("/wm/batch/updateQuantity", put(wm_batch::batch_update_quantity))
+        .route("/wm/batch/changeStatus", put(wm_batch::batch_change_status))
+        .route("/wm/batch/checkExpiry", post(wm_batch::batch_check_expiry))
+        .route("/wm/batch", post(wm_batch::batch_create).put(wm_batch::batch_update))
+        .route("/wm/batch/{id}", get(wm_batch::batch_get).delete(wm_batch::batch_remove))
+        .route("/wm/batch/{id}/label", get(wm_batch::batch_label))
+        .route("/wm/productionissue/list", get(wm_prod::prodissue_list))
+        .route("/wm/productionissue/export", post(wm_prod::prodissue_export))
+        .route("/wm/productionissue/availableStock", get(wm_prod::prodissue_available_stock))
+        .route("/wm/productionissue/availableStockBatch", get(wm_prod::prodissue_available_stock_batch))
+        .route("/wm/productionissue/workOrderLines/{woId}", get(wm_prod::prodissue_work_order_lines))
+        .route("/wm/productionissue/execute/{issueId}", put(wm_prod::prodissue_execute))
+        .route("/wm/productionissue", post(wm_prod::prodissue_create).put(wm_prod::prodissue_update))
+        .route("/wm/productionissue/{issueId}", get(wm_prod::prodissue_get).delete(wm_prod::prodissue_remove))
+        .route("/wm/productionrecpt/list", get(wm_prod::recpt_list))
+        .route("/wm/productionrecpt/export", post(wm_prod::recpt_export))
+        .route("/wm/productionrecpt/execute/{recptId}", put(wm_prod::recpt_execute))
+        .route("/wm/productionrecpt", post(wm_prod::recpt_create).put(wm_prod::recpt_update))
+        .route("/wm/productionrecpt/{recptId}", get(wm_prod::recpt_get).delete(wm_prod::recpt_remove))
+        .route("/wm/productionrecpt-ordinary/execute/{recptId}", put(wm_prod::recpt_ordinary_execute))
 }
 
 pub(crate) fn page_params(page: Option<i64>, page_size: Option<i64>) -> (i64, i64) {

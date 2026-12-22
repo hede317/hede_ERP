@@ -2891,7 +2891,7 @@ pub async fn material_handover_create(
 // 7. 原码标签 WmRawCodeLabelController
 // ===========================================================================
 
-fn label_payload(code: &str, material_code: Option<&str>, material_name: Option<&str>, layout: &str) -> Value {
+pub(crate) fn label_payload(code: &str, material_code: Option<&str>, material_name: Option<&str>, layout: &str) -> Value {
     let layout = if matches!(layout.to_uppercase().as_str(), "QR" | "CODE128" | "EAN13") {
         layout.to_uppercase()
     } else {

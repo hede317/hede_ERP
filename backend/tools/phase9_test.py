@@ -182,14 +182,14 @@ check("keeper routers exclude 汇率管理 & 期间关账", "汇率管理" not i
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 7 groups / 109 pages", st == 200 and len(data) == 7 and leaf == 109, (len(data), leaf))
+check("admin routers 7 groups / 112 pages", st == 200 and len(data) == 7 and leaf == 112, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("routers localized (Exchange Rates / Period Closing / Aging Analysis / Cash Flow Statement)", all(x in atxt for x in ["Exchange Rates", "Period Closing", "Aging Analysis", "Cash Flow Statement"]), atxt[:100])
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)
 d = cov.get("data") or {}
 ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
-check("i18n coverage: 1012 keys x 6 zero missing", st == 200 and d.get("keyCount") == 1012 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
-check("i18n coverage: menu 381 / status 171 / table 114 / column 293", ns.get("menu", {}).get("keys") == 381 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") == 114 and ns.get("column", {}).get("keys") == 293, {k: v.get("keys") for k, v in ns.items()})
+check("i18n coverage: 1015 keys x 6 zero missing", st == 200 and d.get("keyCount") == 1015 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("missing")))
+check("i18n coverage: menu 384 / status 171 / table 114 / column 293", ns.get("menu", {}).get("keys") == 384 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") == 114 and ns.get("column", {}).get("keys") == 293, {k: v.get("keys") for k, v in ns.items()})
 st, entries = call("/api/v1/i18n/entries?namespace=status&locale=ur-PK")
 val = (entries.get("data") or {}).get("entries", {}).get("period.CLOSED")
 check("status dict period.CLOSED localized in ur", bool(val) and val != "period.CLOSED", val)

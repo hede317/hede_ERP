@@ -449,7 +449,7 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 2. **真实大模型与向量库**：需 LLM API Key/额度与向量数据库（如 pgvector/Milvus/Qdrant）及 Embedding 模型；当前已做 OpenAI 兼容 `llm_complete` 可选接入与本地哈希词袋向量检索，未配置自动回退轻量模式。
 3. **真实中间件集群联调**：MinIO/S3、RocketMQ、EMQX/MQTT Broker、Flowable 集群需要服务器/Docker 资源与网络；当前已完成 SigV4 客户端（含 mock S3 测试）、事件队列、内嵌 MQTT Broker（含单测）、BPMN 引擎的本地可运行实现，尚未做集群高可用/压测/故障演练。
 4. **MES/物联网硬件**：OPC-UA/Modbus/PLC 采集网关、扫码枪、电子秤、摄像头（RTSP/GB28181 信令）、传感器等需要硬件与现场网络；当前以工单/报工/检验/安灯/遥测上报模拟数据闭环。
-5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 109 个六语言静态路由页面 + 通用数据表浏览器 + 720 个接口方法提供等价能力，并按 Batch B 逐模块 1:1 复刻（Day 16~18 已交付 `erp/wm` 三批共 26 Controller / 158 接口 / 17 页）。
+5. **原版界面与业务规则 1:1 复刻**：原版 679 个 Vue 页面与 404 个 Controller 的页面交互/字段校验/打印样式需原始前端源码或业务方逐页验收；当前以 112 个六语言静态路由页面 + 通用数据表浏览器 + 750 个接口方法提供等价能力，并按 Batch B 逐模块 1:1 复刻（Day 16~19 已交付 `erp/wm` 四批共 30 Controller / 188 接口 / 20 页）。
 6. **生产部署加固与凭据**：必须替换演示账号、JWT 密钥、支付回调密钥，设置 `HEDE_ERP_ENV=production`、关闭验证码调试、配置 CORS 白名单/HTTPS/域名/备份与监控；这些依赖上线环境而非仓库代码，`/system/security/posture` 可逐项自检评分。
 7. **资质与外部系统直连**：银行银企直连、电子发票/税务接口、短信/邮件通道、统一身份认证（SSO/OAuth/LDAP）需要第三方授权与合规资质。
 8. **全量历史数据迁移**：仅迁移 25 张基础业务表；其余 600+ 表结构可通用访问，但真实历史数据清洗与专用业务规则需业务方提供数据字典与样本。
@@ -567,3 +567,16 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | `phase23_test.py` 104/104；`e2e_phase20.py` 22/22；干净库 42 套 2,157 项全绿（后端 23 套 1,658 + 前端 20 套 499）；`cargo test` 18 项；最终干净库（迁移 001~027）671 表 / 442 菜单（6 目录 + 109 页 + 327 按钮）/ 6,072 词条 1,012 键零缺失 / 2 租户 6 角色 6 用户 / 26 表业务数据 |
 | 覆盖变化 | 接口方法 682→720（+38）；精确匹配 138→177（+39）；控制器级命中 98→105（+7）；控制器级覆盖接口 806→845；`erp/wm`：控制器命中 36→40/58、精确匹配 119→158、缺口 196→157、缺口积分 254.8→204.1、当前同模块接口 200→224；下一批继续 `erp/wm` 剩余 18 Controller / 157 接口（检验/认证收货与冲回、生产收领退、委外收领、PDA 其他作业、SN 身份与追溯授权等）或切入 `erp/prd` |
 | 已知边界 | 收货 `submit` 直接审批通过（无外部流程引擎回调，流程实例 `RC-{id}-{flow}` 存于 `attr1`）；IQC 仅按状态字段拦截不生成检验单；序列号收货一行一 SN；采购回写由执行入库触发记 COMPLETED，无后台补偿 worker；PDA 盘点为在线调用 ERP 盘点核心（无离线队列）；PDA 基础数据为租户级全量快照 |
+
+## Day 19 批次：erp/wm 生产物流与批次管理 1:1 复刻（第四批，2026-12-21）
+
+| 项 | 内容 |
+| --- | --- |
+| 范围依据 | `docs/coverage-matrix.json`：Day 18 后 `erp/wm` 仍缺 157 接口（缺口积分 204.1）；本批继续 1:1 复刻「生产发料 + 生产入库 + 批次管理」，交付 3 个 Controller / 30 条原版路径接口（批次管理 12 + 生产发料 10 + 生产入库 7 + 普通生产入库 1） |
+| 后端（3 Controller / 30 接口） | `WmBatchController` 12（list/export/get/add/edit/remove/code/{batchCode}/createBatch/updateQuantity/changeStatus/checkExpiry/{id}/label，实现于 `erp/wm_batch.rs`）；`WmProductionIssueController` 10（list/export/get/create/update/remove/execute/availableStock/availableStockBatch/workOrderLines/{woId}）、`WmProductionRecptController` 7（list/export/get/create/update/remove/execute）与 `WmProductionRecptOrdinaryController` 1（`productionrecpt-ordinary/execute/{recptId}`，实现于 `erp/wm_prod.rs`）；`rbac.rs` 增补 `batch`/`productionissue`/`productionrecpt(-ordinary)` 按钮权限映射；`common/src/i18n.rs` 新增 17 个 `wm.*` 六语言错误键 |
+| 关键业务规则 | 批次：`createBatch` 强制 `command_id`（`wm_batch_number_receipt` 指纹幂等回放）、内部批次号仅按 `BATCH_NO` 规则（工单冻结快照 → 物料 `batch_rule_id` → 默认规则）由 `wm_serial_sequence` 发号（前缀/日期/流水/校验位/重置周期），供应商仅按 ID 或编码从 `bd_vendor` 绑定，身份字段与累计数量不可改、删除固定拒绝，`checkExpiry` 标记到期 ACTIVE→EXPIRED。生产发料：新建行绑定工单 MRP 需求明细（倒冲行跳过），手工无工单允许手工行；编辑保留 `line_id`、已领行不可删、不可改绑；执行 CREATED/PARTIAL→EXECUTING CAS，逐行按 `current_qty` 校验欠领上限与需求未领余额，FEFO（过期→入库→stockId）跨批次扣库存并结转成本、累加批次 `issued_qty`、写 `PRODUCTION_ISSUE` 流水，回写行已领/欠领/状态与需求明细已发/欠料，全部领满 COMPLETED 否则 PARTIAL；可用量按冻结/过期/ACTIVE 批次过滤并支持批量汇总。生产入库：同一工单仅一张有效入库单且不得已有入库流水；本次待入库量 = `completed_qty - Σ已审核报工 reported_qty`（当已审核报工已覆盖完成量时取 `good_qty` 并校验报废一致）；执行草稿→EXECUTING→EXECUTED 并幂等重放；无批次时自动登记 `PRD_WORK_ORDER` 成品批次；找/建库存按标准成本入账并写 `PRODUCTION_IN` 流水；序列号管理（严格追踪）成品拒绝普通入口；普通入口仅接受空/`{}` 载荷 |
+| 权限与种子 | 迁移 `028_day19_wm_prod_batch_seed.sql`：页面 925 生产发料（`/wm/production-issue`）、926 生产入库（`/wm/production-receipt`）、927 批次台账（`/wm/batch-ledger`，避开 Day17 已占用 890~902 按钮 ID）+ 按钮 928~940 共 13 个（`wm:productionissue:add/edit/remove/export/query`、`wm:productionrecpt:add/edit/remove/export/query`、`wm:batch:query/export/remove`）+ 18 条菜单六语言词条；管理员/租户二管理员/仓管员授权 |
+| 前端 | 新增 `poc/login-app/wm4.js`（3 页面：生产发料列表/按工单 ID 带出 BOM 领料行/动态行/执行领料/详情；生产入库列表/仓库→库位联动草稿/执行入库与普通执行/详情含批次；批次台账列表/规则登记/状态变更/标签/详情/过期校验）+ `WM4_TEXTS` 44 键 × 6 语言 + `build.mjs`（15 文件）/`workspace.html` 接入 |
+| 验收 | `phase24_test.py` 107/107；`e2e_phase21.py` 23/23；干净库 45 套 2,287 项全绿（后端 24 套 1,765 + 前端 21 套 522）；`cargo test` 18 项；最终干净库（迁移 001~028）671 表 / 458 菜单（6 目录 + 112 页 + 340 按钮）/ 6,090 词条 1,015 键零缺失 / 2 租户 6 角色 6 用户 / 26 表业务数据 |
+| 覆盖变化 | 接口方法 720→750（+30）；精确匹配 177→207（+30）；控制器级命中 105→108（+3；WmBatch 资源此前已命中）；控制器级覆盖接口 845→863；`erp/wm`：控制器命中 40→43/58、精确匹配 158→188、缺口 157→127、缺口积分 204.1→165.1、当前同模块接口 224→254；下一批继续 `erp/wm` 剩余 15 Controller / 127 接口（认证收货四件套与冲回、委外收发、PDA 其他作业、SN 身份预留/退役/别名与序列选择/追溯授权等）或切入 `erp/prd` |
+| 已知边界 | 严格追踪产品生产入库仅拒绝普通入口（MES 完工清单/序列号逐件入账属后续）；生产发料未实现工单补领（SUPPLEMENT）与缺货关闭；FEFO 未接预留分配（仅校验净可用量）；阶段/最终补差入库（`stage_source_id`）拒绝；批次累计已发量以 `issued_qty <= quantity` 为守卫（未重放采购收货证明哈希校验） |

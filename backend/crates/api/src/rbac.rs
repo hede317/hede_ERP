@@ -406,6 +406,52 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
         }
         return Some(&["wm:sn:edit"]);
     }
+    // Day 19 / Batch B-4：批次管理 + 生产发料 + 生产入库 + 普通生产入库
+    if path == "/api/v1/erp/wm/batch" || path.starts_with("/api/v1/erp/wm/batch/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:batch:export"]);
+        }
+        if path.ends_with("/createBatch") {
+            return Some(&["wm:batch:add"]);
+        }
+        if is_del {
+            return Some(&["wm:batch:remove"]);
+        }
+        if path == "/api/v1/erp/wm/batch" && is_post {
+            return Some(&["wm:batch:add"]);
+        }
+        if path.ends_with("/updateQuantity") || path.ends_with("/changeStatus") || path.ends_with("/checkExpiry") {
+            return Some(&["wm:batch:edit"]);
+        }
+        return Some(&["wm:batch:edit"]);
+    }
+    if path == "/api/v1/erp/wm/productionissue" || path.starts_with("/api/v1/erp/wm/productionissue/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:productionissue:export"]);
+        }
+        if path == "/api/v1/erp/wm/productionissue" && is_post {
+            return Some(&["wm:productionissue:add"]);
+        }
+        if is_del {
+            return Some(&["wm:productionissue:remove"]);
+        }
+        return Some(&["wm:productionissue:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/wm/productionrecpt-ordinary/") {
+        return Some(&["wm:productionrecpt:edit"]);
+    }
+    if path == "/api/v1/erp/wm/productionrecpt" || path.starts_with("/api/v1/erp/wm/productionrecpt/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:productionrecpt:export"]);
+        }
+        if path == "/api/v1/erp/wm/productionrecpt" && is_post {
+            return Some(&["wm:productionrecpt:add"]);
+        }
+        if is_del {
+            return Some(&["wm:productionrecpt:remove"]);
+        }
+        return Some(&["wm:productionrecpt:edit"]);
+    }
     // Day 18 / Batch B-3：物料收货单 / 收货行 / 上架明细 + PDA 收货与盘点
     if path == "/api/v1/erp/wm/receive" || path.starts_with("/api/v1/erp/wm/receive/") {
         if path.ends_with("/export") {

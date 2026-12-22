@@ -148,7 +148,7 @@ def main():
     data = cov["data"]
     ns = {item["namespace"]: item for item in data["namespaces"]}
     check("coverage 6 locales & namespaces", len(data["locales"]) == 6 and {"menu", "table", "column", "status", "account", "module"} <= set(ns.keys()), list(ns.keys()))
-    check("coverage menu 381 keys x 6", ns["menu"]["keys"] == 381 and all(v == 381 for v in ns["menu"]["locales"].values()), ns["menu"])
+    check("coverage menu 384 keys x 6", ns["menu"]["keys"] == 384 and all(v == 384 for v in ns["menu"]["locales"].values()), ns["menu"])
     check("coverage totals equal per locale (no missing)", len(set(data["totals"].values())) == 1 and all(v == 0 for v in data["missing"].values()), (data["totals"], data["missing"]))
     base_total = data["entriesTotal"]
     base_keys = data["keyCount"]
@@ -227,7 +227,7 @@ def main():
     _, r = call("/api/v1/system/menus")
     menus = r["data"]
     buttons = [m for m in menus if m["menu_type"] == "F"]
-    check("442 menus / 327 buttons", len(menus) == 442 and len(buttons) == 327, (len(menus), len(buttons)))
+    check("458 menus / 340 buttons", len(menus) == 458 and len(buttons) == 340, (len(menus), len(buttons)))
     check("button perms seeded", any(b["perms"] == "pu:order:add" and b["parent_id"] == 501 for b in buttons) and any(b["perms"] == "fin:voucher:post" and b["parent_id"] == 302 for b in buttons), [b["perms"] for b in buttons[:5]])
     _, roles = call("/api/v1/system/roles?page=1&pageSize=20")
     check("5 roles seeded", roles["data"]["total"] == 5 and any(x["role_key"] == "translator" for x in roles["data"]["items"]), roles["data"]["total"])

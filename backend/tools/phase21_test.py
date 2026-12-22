@@ -115,7 +115,7 @@ st, r = call("/api/v1/system/menus?lang=en", token=admin)
 menus = r.get("data") or []
 pages = [m for m in menus if m.get("menu_type") == "C"]
 btns = [m for m in menus if m.get("menu_type") == "F"]
-check("menus 442 localized (109 pages + 327 buttons)", len(menus) == 442 and len(pages) == 109 and len(btns) == 327, (len(menus), len(pages), len(btns)))
+check("menus 458 localized (112 pages + 340 buttons)", len(menus) == 458 and len(pages) == 112 and len(btns) == 340, (len(menus), len(pages), len(btns)))
 check("new Day16 menus localized in en (Warehouses / Arrival Notices / Inventory Reports)",
       any(m.get("menu_id") == 840 and m.get("title") == "Warehouses" for m in menus)
       and any(m.get("menu_id") == 843 and m.get("title") == "Arrival Notices" for m in menus)
@@ -123,16 +123,16 @@ check("new Day16 menus localized in en (Warehouses / Arrival Notices / Inventory
 st, r = call("/api/v1/system/i18n/coverage", token=admin)
 cov = r.get("data") or {}
 ns = {n.get("namespace"): n for n in (cov.get("namespaces") or [])}
-check("i18n coverage 1012 keys / 6072 entries x 6 zero missing",
-      st == 200 and cov.get("keyCount") == 1012 and cov.get("entriesTotal") == 6072 and all(v == 0 for v in (cov.get("missing") or {}).values()),
+check("i18n coverage 1015 keys / 6090 entries x 6 zero missing",
+      st == 200 and cov.get("keyCount") == 1015 and cov.get("entriesTotal") == 6090 and all(v == 0 for v in (cov.get("missing") or {}).values()),
       (cov.get("keyCount"), cov.get("entriesTotal"), cov.get("missing")))
-check("menu namespace keys 381", (ns.get("menu") or {}).get("keys") == 381, {k: v.get("keys") for k, v in ns.items()})
+check("menu namespace keys 384", (ns.get("menu") or {}).get("keys") == 384, {k: v.get("keys") for k, v in ns.items()})
 
 st, r = call("/getRouters?lang=zh", token=admin)
 az = router_paths(r.get("data") or [])
-check("admin routers include 9 new wm pages (109 leaf)", all(p in az for p in [
+check("admin routers include 9 new wm pages (112 leaf)", all(p in az for p in [
     "/wm/warehouse", "/wm/storage-area", "/wm/storage-location", "/wm/arrival-notice", "/wm/putaway-rule",
-    "/wm/picking-rule", "/wm/barcode", "/wm/sn-archive", "/wm/report"]) and len(az) == 109, (len(az), sorted(az.keys())[-12:]))
+    "/wm/picking-rule", "/wm/barcode", "/wm/sn-archive", "/wm/report"]) and len(az) == 112, (len(az), sorted(az.keys())[-12:]))
 check("admin zh titles localized", az.get("/wm/warehouse") == "仓库设置" and az.get("/wm/arrival-notice") == "到货通知" and az.get("/wm/report") == "库存报表", {k: az.get(k) for k in ["/wm/warehouse", "/wm/arrival-notice", "/wm/report"]})
 st, r = call("/getRouters?lang=en", token=admin)
 ae = router_paths(r.get("data") or [])

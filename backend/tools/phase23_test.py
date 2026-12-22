@@ -173,20 +173,20 @@ st, r = call("/api/v1/system/menus?lang=en", token=admin)
 menus = r.get("data") or []
 pages = [m for m in menus if m.get("menu_type") == "C"]
 btns = [m for m in menus if m.get("menu_type") == "F"]
-check("menus 442 localized (109 pages + 327 buttons + 6 dirs)", len(menus) == 442 and len(pages) == 109 and len(btns) == 327, (len(menus), len(pages), len(btns)))
+check("menus 458 localized (112 pages + 340 buttons + 6 dirs)", len(menus) == 458 and len(pages) == 112 and len(btns) == 340, (len(menus), len(pages), len(btns)))
 check("Day18 menus localized in en (Material Receiving / PDA Workbench)",
       any(m.get("menu_id") == 888 and m.get("title") == "Material Receiving" for m in menus)
       and any(m.get("menu_id") == 889 and m.get("title") == "PDA Workbench" for m in menus), "")
 st, r = call("/api/v1/system/i18n/coverage", token=admin)
 cov = r.get("data") or {}
 ns = {n.get("namespace"): n for n in (cov.get("namespaces") or [])}
-check("i18n coverage 1012 keys / 6072 entries x 6 zero missing",
-      st == 200 and cov.get("keyCount") == 1012 and cov.get("entriesTotal") == 6072 and all(v == 0 for v in (cov.get("missing") or {}).values()),
+check("i18n coverage 1015 keys / 6090 entries x 6 zero missing",
+      st == 200 and cov.get("keyCount") == 1015 and cov.get("entriesTotal") == 6090 and all(v == 0 for v in (cov.get("missing") or {}).values()),
       (cov.get("keyCount"), cov.get("entriesTotal")))
-check("menu namespace keys 381", (ns.get("menu") or {}).get("keys") == 381, (ns.get("menu") or {}).get("keys"))
+check("menu namespace keys 384", (ns.get("menu") or {}).get("keys") == 384, (ns.get("menu") or {}).get("keys"))
 st, r = call("/getRouters?lang=zh", token=admin)
 az = router_paths(r.get("data") or [])
-check("admin routers include 2 new wm pages (109 leaf)", "/wm/receive" in az and "/wm/pda" in az and len(az) == 109, (len(az), az.get("/wm/receive"), az.get("/wm/pda")))
+check("admin routers include 2 new wm pages (112 leaf)", "/wm/receive" in az and "/wm/pda" in az and len(az) == 112, (len(az), az.get("/wm/receive"), az.get("/wm/pda")))
 check("admin zh titles localized", az.get("/wm/receive") == "收货入库" and az.get("/wm/pda") == "PDA 作业台", (az.get("/wm/receive"), az.get("/wm/pda")))
 st, r = call("/getRouters?lang=en", token=admin)
 ae = router_paths(r.get("data") or [])

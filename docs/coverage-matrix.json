@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 22:44:29",
+  "generated_at": "2026-12-22 22:51:31",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 1235,
+    "current_routes": 1316,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 692,
-    "controller_matched_endpoints": 1080,
-    "controllers_matched": 139,
+    "exact_matched_endpoints": 773,
+    "controller_matched_endpoints": 1098,
+    "controllers_matched": 144,
     "matched_tables": 639,
     "excluded_families": [
       "campus",
@@ -33,14 +33,14 @@
     "lightweight_endpoints": 515,
     "must_replicate_endpoints": 2001,
     "active_endpoints": 2516,
-    "functional_matched_endpoints": 379,
+    "functional_matched_endpoints": 345,
     "tier_endpoints": {
       "T1": 872,
       "T2": 1129,
       "T3": 674
     },
     "tier_exact_matched": {
-      "T1": 687,
+      "T1": 768,
       "T2": 5,
       "T3": 0
     }
@@ -60,8 +60,8 @@
         "erp/wm"
       ],
       "endpoints": 872,
-      "matched": 687,
-      "functional_matched": 76,
+      "matched": 768,
+      "functional_matched": 42,
       "crud_total": {
         "detail": 127,
         "business": 407,
@@ -71,23 +71,23 @@
         "write": 120
       },
       "crud_matched": {
-        "detail": 109,
-        "business": 296,
-        "delete": 59,
-        "query": 60,
-        "io": 55,
+        "detail": 116,
+        "business": 349,
+        "delete": 66,
+        "query": 72,
+        "io": 57,
         "write": 108
       },
       "crud_functional": {
-        "business": 50,
-        "detail": 8,
-        "delete": 8,
-        "write": 10
+        "detail": 6,
+        "write": 10,
+        "delete": 5,
+        "business": 21
       },
       "business_total": 407,
-      "business_missing": 61,
+      "business_missing": 37,
       "crud_endpoints": 465,
-      "crud_covered": 417
+      "crud_covered": 440
     },
     "T2": {
       "tier": "T2",
@@ -1169,18 +1169,18 @@
     },
     "erp/fin": {
       "controllers": 17,
-      "controllers_matched": 7,
+      "controllers_matched": 12,
       "endpoints": 81,
-      "endpoints_in_matched_controllers": 47,
-      "exact_matched": 0,
-      "functional_matched": 34,
-      "missing": 81,
-      "cur_family_endpoints": 41,
-      "status": "部分实现（控制器对应）",
+      "endpoints_in_matched_controllers": 65,
+      "exact_matched": 81,
+      "functional_matched": 0,
+      "missing": 0,
+      "cur_family_endpoints": 122,
+      "status": "路径全部匹配",
       "tier": "T1",
       "disposition": "must",
       "excluded": false,
-      "score": 105.3,
+      "score": 0.0,
       "crud_total": {
         "business": 53,
         "query": 12,
@@ -1188,156 +1188,18 @@
         "detail": 7,
         "delete": 7
       },
-      "crud_matched": {},
-      "crud_functional": {
-        "business": 29,
-        "detail": 2,
-        "delete": 3
+      "crud_matched": {
+        "business": 53,
+        "query": 12,
+        "io": 2,
+        "detail": 7,
+        "delete": 7
       },
+      "crud_functional": {},
       "business_total": 53,
-      "business_missing": 24,
-      "missing_controllers": [
-        "ArapReportController",
-        "CostController",
-        "FaAssetCategoryController",
-        "FaAssetController",
-        "FaDepreciationController",
-        "FaDisposalController",
-        "FinClosingController",
-        "FinReceiptController",
-        "FinReportController",
-        "FinSettlementController",
-        "GlAccountController",
-        "GlCurrencyRateController",
-        "GlOfficialCurrencyRateController",
-        "GlPeriodController",
-        "GlReportController",
-        "GlVoucherController",
-        "PayMockController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/erp/fin/arap/report/openItems",
-          "controller": "ArapReportController",
-          "perms": [
-            "fin:arap:report:list"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/fin/arap/receipt/list",
-          "controller": "FinReceiptController",
-          "perms": [
-            "fin:arap:receipt:list"
-          ],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/fin/arap/receipt/partner-options",
-          "controller": "FinReceiptController",
-          "perms": [
-            "fin:arap:receipt:add",
-            "fin:arap:receipt:edit"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/erp/fin/arap/receipt/export",
-          "controller": "FinReceiptController",
-          "perms": [
-            "fin:arap:receipt:export"
-          ],
-          "crud": "io",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/fin/arap/receipt/{receiptId}",
-          "controller": "FinReceiptController",
-          "perms": [
-            "fin:arap:receipt:query"
-          ],
-          "crud": "detail",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/fin/arap/receipt",
-          "controller": "FinReceiptController",
-          "perms": [
-            "fin:arap:receipt:add"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/fin/arap/receipt",
-          "controller": "FinReceiptController",
-          "perms": [
-            "fin:arap:receipt:edit"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "DELETE",
-          "path": "/erp/fin/arap/receipt/{receiptIds}",
-          "controller": "FinReceiptController",
-          "perms": [
-            "fin:arap:receipt:remove"
-          ],
-          "crud": "delete",
-          "functional_equivalent": false
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/fin/arap/receipt/confirm/{receiptId}",
-          "controller": "FinReceiptController",
-          "perms": [
-            "fin:arap:receipt:confirm"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/fin/arap/receipt/cancel/{receiptId}",
-          "controller": "FinReceiptController",
-          "perms": [
-            "fin:arap:receipt:cancel"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "GET",
-          "path": "/erp/fin/arap/settlement/list",
-          "controller": "FinSettlementController",
-          "perms": [
-            "fin:arap:settlement:list"
-          ],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/fin/arap/settlement/settle",
-          "controller": "FinSettlementController",
-          "perms": [
-            "fin:arap:settlement:settle"
-          ],
-          "crud": "business",
-          "functional_equivalent": true
-        }
-      ]
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "erp/po": {
       "controllers": 1,
@@ -4155,6 +4017,411 @@
     {
       "method": "PUT",
       "path": "/api/v1/erp/bd/material",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/gl/account/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/gl/account/leaf",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/gl/account/{accountId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/fin/gl/account/{accountId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/gl/account",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/gl/account",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/gl/voucher/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/gl/voucher/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/gl/voucher/cancel/{voucherId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/gl/voucher/post/{voucherId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/gl/voucher/unpost/{voucherId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/gl/voucher/{voucherId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/fin/gl/voucher/{voucherId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/gl/voucher",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/gl/voucher",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/gl/period/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/gl/period/close/{periodId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/gl/period/lock/{periodId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/gl/period/reopen/{periodId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/gl/period/generateYear/{fiscalYear}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/gl/period/{periodId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/gl/currency/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/gl/currency/official/preview",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/gl/currency/official/apply",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/gl/currency/{rateId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/fin/gl/currency/{rateId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/gl/currency",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/gl/currency",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/gl/report/trialBalance",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/report/balance",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/report/cashFlow",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/report/income",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/report/itemConfig",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/report/itemConfig",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/fin/report/itemConfig/{itemIds}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/fa/category/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/fa/category/all",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/fa/category/{categoryId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/fin/fa/category/{categoryId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/fa/category",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/fa/category",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/fa/asset/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/fa/asset/activate/{assetId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/fa/asset/adjustValue",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/fa/asset/{assetId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/fin/fa/asset/{assetId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/fa/asset",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/fa/asset",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/fa/depreciation/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/fa/depreciation/plan",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/fa/depreciation/run",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/fa/disposal/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/fa/disposal",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/arap/receipt/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/arap/receipt/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/arap/receipt/partner-options",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/arap/receipt/cancel/{receiptId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/arap/receipt/confirm/{receiptId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/arap/receipt/{receiptId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/fin/arap/receipt/{receiptId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/arap/receipt",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/fin/arap/receipt",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/arap/settlement/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/arap/settlement/openItems",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/arap/settlement/red-offset-candidates",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/arap/settlement/red-offset/{redInvoiceId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/arap/settlement/red-offset/{redInvoiceId}/returns",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/arap/settlement/settle",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/arap/settlement/unsettle/{settlementId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/closing/carryPnl",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/closing/close",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/closing/logs",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/closing/revaluate",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/closing/steps",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/closing/trialCheck",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/closing/yearly",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/cost/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/cost/postTx/{txId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/cost/provision/{periodName}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/fin/arap/report/openItems",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/pay/mock/callback",
       "file": "erp/mod.rs"
     },
     {
@@ -9878,6 +10145,13 @@
     "system|security": 1,
     "system|config": 4,
     "erp/bd|material": 13,
+    "erp/fin|gl": 29,
+    "erp/fin|report": 6,
+    "erp/fin|fa": 18,
+    "erp/fin|arap": 17,
+    "erp/fin|closing": 7,
+    "erp/fin|cost": 3,
+    "erp/fin|pay": 1,
     "erp/pu|order": 40,
     "erp/pu|orderline": 2,
     "erp/pu|requisition": 33,

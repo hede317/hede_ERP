@@ -1,6 +1,7 @@
 pub mod bill;
 pub mod bd_master;
 pub mod dashboard;
+pub mod fin;
 pub mod po;
 pub mod pu;
 pub mod bd_engineering;
@@ -65,6 +66,88 @@ pub fn router() -> Router<AppState> {
             get(material::get).delete(material::remove),
         )
         .route("/bd/material", post(material::create).put(material::update))
+        // ==================== Day 29 / Batch F-1：erp/fin 财务全量原版路径 ====================
+        // GL 科目
+        .route("/fin/gl/account/list", get(fin::gl_account_list))
+        .route("/fin/gl/account/leaf", get(fin::gl_account_leaf))
+        .route("/fin/gl/account/{accountId}", get(fin::gl_account_get).delete(fin::gl_account_remove))
+        .route("/fin/gl/account", post(fin::gl_account_create).put(fin::gl_account_update))
+        // GL 凭证
+        .route("/fin/gl/voucher/list", get(fin::gl_voucher_list))
+        .route("/fin/gl/voucher/export", post(fin::gl_voucher_export))
+        .route("/fin/gl/voucher/cancel/{voucherId}", put(fin::gl_voucher_cancel))
+        .route("/fin/gl/voucher/post/{voucherId}", put(fin::gl_voucher_post))
+        .route("/fin/gl/voucher/unpost/{voucherId}", put(fin::gl_voucher_unpost))
+        .route("/fin/gl/voucher/{voucherId}", get(fin::gl_voucher_get).delete(fin::gl_voucher_remove))
+        .route("/fin/gl/voucher", post(fin::gl_voucher_create).put(fin::gl_voucher_update))
+        // GL 期间
+        .route("/fin/gl/period/list", get(fin::gl_period_list))
+        .route("/fin/gl/period/close/{periodId}", put(fin::gl_period_close))
+        .route("/fin/gl/period/lock/{periodId}", put(fin::gl_period_lock))
+        .route("/fin/gl/period/reopen/{periodId}", put(fin::gl_period_reopen))
+        .route("/fin/gl/period/generateYear/{fiscalYear}", post(fin::gl_period_generate_year))
+        .route("/fin/gl/period/{periodId}", get(fin::gl_period_get))
+        // GL 汇率
+        .route("/fin/gl/currency/list", get(fin::gl_rate_list))
+        .route("/fin/gl/currency/official/preview", post(fin::gl_official_preview))
+        .route("/fin/gl/currency/official/apply", post(fin::gl_official_apply))
+        .route("/fin/gl/currency/{rateId}", get(fin::gl_rate_get).delete(fin::gl_rate_remove))
+        .route("/fin/gl/currency", post(fin::gl_rate_create).put(fin::gl_rate_update))
+        // GL 报表
+        .route("/fin/gl/report/trialBalance", get(fin::gl_report_trial_balance))
+        // 财务报表
+        .route("/fin/report/balance", get(fin::fin_report_balance))
+        .route("/fin/report/cashFlow", get(fin::fin_report_cash_flow))
+        .route("/fin/report/income", get(fin::fin_report_income))
+        .route("/fin/report/itemConfig", get(fin::fin_report_item_config_get).post(fin::fin_report_item_config_save))
+        .route("/fin/report/itemConfig/{itemIds}", axum::routing::delete(fin::fin_report_item_config_delete))
+        // 固定资产分类
+        .route("/fin/fa/category/list", get(fin::fa_category_list))
+        .route("/fin/fa/category/all", get(fin::fa_category_all))
+        .route("/fin/fa/category/{categoryId}", get(fin::fa_category_get).delete(fin::fa_category_remove))
+        .route("/fin/fa/category", post(fin::fa_category_create).put(fin::fa_category_update))
+        // 固定资产卡片
+        .route("/fin/fa/asset/list", get(fin::fa_asset_list))
+        .route("/fin/fa/asset/activate/{assetId}", put(fin::fa_asset_activate))
+        .route("/fin/fa/asset/adjustValue", put(fin::fa_asset_adjust_value))
+        .route("/fin/fa/asset/{assetId}", get(fin::fa_asset_get).delete(fin::fa_asset_remove))
+        .route("/fin/fa/asset", post(fin::fa_asset_create).put(fin::fa_asset_update))
+        // 折旧 / 处置
+        .route("/fin/fa/depreciation/list", get(fin::fa_depreciation_list))
+        .route("/fin/fa/depreciation/plan", get(fin::fa_depreciation_plan))
+        .route("/fin/fa/depreciation/run", post(fin::fa_depreciation_run))
+        .route("/fin/fa/disposal/list", get(fin::fa_disposal_list))
+        .route("/fin/fa/disposal", post(fin::fa_disposal_create))
+        // 收款
+        .route("/fin/arap/receipt/list", get(fin::fin_receipt_list))
+        .route("/fin/arap/receipt/export", post(fin::fin_receipt_export))
+        .route("/fin/arap/receipt/partner-options", get(fin::fin_receipt_partner_options))
+        .route("/fin/arap/receipt/cancel/{receiptId}", put(fin::fin_receipt_cancel))
+        .route("/fin/arap/receipt/confirm/{receiptId}", put(fin::fin_receipt_confirm))
+        .route("/fin/arap/receipt/{receiptId}", get(fin::fin_receipt_get).delete(fin::fin_receipt_remove))
+        .route("/fin/arap/receipt", post(fin::fin_receipt_create).put(fin::fin_receipt_update))
+        // 结算
+        .route("/fin/arap/settlement/list", get(fin::fin_settlement_list))
+        .route("/fin/arap/settlement/openItems", get(fin::fin_settlement_open_items))
+        .route("/fin/arap/settlement/red-offset-candidates", get(fin::fin_settlement_red_candidates))
+        .route("/fin/arap/settlement/red-offset/{redInvoiceId}", post(fin::fin_settlement_red_offset))
+        .route("/fin/arap/settlement/red-offset/{redInvoiceId}/returns", get(fin::fin_settlement_red_returns))
+        .route("/fin/arap/settlement/settle", post(fin::fin_settlement_settle))
+        .route("/fin/arap/settlement/unsettle/{settlementId}", post(fin::fin_settlement_unsettle))
+        // 关账
+        .route("/fin/closing/carryPnl", post(fin::fin_closing_carry_pnl))
+        .route("/fin/closing/close", post(fin::fin_closing_close))
+        .route("/fin/closing/logs", get(fin::fin_closing_logs))
+        .route("/fin/closing/revaluate", post(fin::fin_closing_revaluate))
+        .route("/fin/closing/steps", get(fin::fin_closing_steps))
+        .route("/fin/closing/trialCheck", post(fin::fin_closing_trial_check))
+        .route("/fin/closing/yearly", post(fin::fin_closing_yearly))
+        // 成本 / ARAP / 支付回调
+        .route("/fin/cost/list", get(fin::cost_list))
+        .route("/fin/cost/postTx/{txId}", post(fin::cost_post_tx))
+        .route("/fin/cost/provision/{periodName}", post(fin::cost_provision))
+        .route("/fin/arap/report/openItems", get(fin::arap_open_items))
+        .route("/fin/pay/mock/callback", post(fin::pay_mock_callback))
         // ==================== Day 28 / Batch P-5：erp/pu 采购全量原版路径 ====================
         // 采购订单
         .route("/pu/order/list", get(pu::pu_order_list))

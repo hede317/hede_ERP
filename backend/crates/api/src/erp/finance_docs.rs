@@ -12,7 +12,7 @@ static RATE_FIELDS: &[Field] = &[
     Field { col: "rate", kind: Kind::Num, required: true },
     Field { col: "rate_type", kind: Kind::Text, required: false },
 ];
-static RATE: BillSpec = BillSpec {
+pub(crate) static RATE: BillSpec = BillSpec {
     table: "gl_currency_rate",
     pk: "rate_id",
     no_col: "",
@@ -46,7 +46,7 @@ static ASSET_FIELDS: &[Field] = &[
     Field { col: "net_book_value", kind: Kind::Num, required: true },
 ];
 static ASSET_ACTIONS: &[Action] = &[Action { name: "dispose", from: &["IN_USE"], to: "DISPOSED", effect: Effect::None, stamp_now: &[] }];
-static ASSET: BillSpec = BillSpec {
+pub(crate) static ASSET: BillSpec = BillSpec {
     table: "fa_asset",
     pk: "asset_id",
     no_col: "",

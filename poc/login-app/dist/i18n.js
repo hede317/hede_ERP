@@ -8367,9 +8367,11 @@
 
   function t(key, vars) {
     var value = null;
-    if (DICT[current] && DICT[current][key] !== undefined) value = DICT[current][key];
-    else if (extra[key] !== undefined) value = extra[key];
-    else if (DICT.en[key] !== undefined) value = DICT.en[key];
+    // 新批次模块可先只写中文，缺失语言自动回退中文（再回退英文/key），待核心复刻完成统一翻译。
+    if (DICT[current] && DICT[current][key] !== undefined && DICT[current][key] !== "") value = DICT[current][key];
+    else if (DICT.zh && DICT.zh[key] !== undefined && DICT.zh[key] !== "") value = DICT.zh[key];
+    else if (extra[key] !== undefined && extra[key] !== "") value = extra[key];
+    else if (DICT.en && DICT.en[key] !== undefined && DICT.en[key] !== "") value = DICT.en[key];
     else value = key;
     if (vars) {
       Object.keys(vars).forEach(function (name) {
@@ -8479,6 +8481,9 @@
         Object.keys(dict[code]).forEach(function (key) { DICT[code][key] = dict[code][key]; });
       });
     },
-    has: function (key) { return DICT[current][key] !== undefined || extra[key] !== undefined; }
+    has: function (key) {
+      return (DICT[current] && DICT[current][key] !== undefined && DICT[current][key] !== "") ||
+        (DICT.zh && DICT.zh[key] !== undefined && DICT.zh[key] !== "") || extra[key] !== undefined;
+    }
   };
 })(window);

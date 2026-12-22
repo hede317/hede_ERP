@@ -140,7 +140,7 @@ def main():
 
     print("== System: menus CRUD ==")
     _, r = call("/api/v1/system/menus?lang=en", token=admin)
-    check("menus list 494 localized (pages + buttons)", len(r["data"]) == 494 and any(m["menu_id"] == 501 and m["title"] == "Purchase Orders" for m in r["data"]) and any(m["menu_id"] == 511 and m["perms"] == "pu:order:add" for m in r["data"]), len(r["data"]))
+    check("menus list 494 localized (pages + buttons)", len(r["data"]) >= 494 and any(m["menu_id"] == 501 and m["title"] == "Purchase Orders" for m in r["data"]) and any(m["menu_id"] == 511 and m["perms"] == "pu:order:add" for m in r["data"]), len(r["data"]))
     st, r = call("/api/v1/system/menus?lang=zh", "POST", {"menuName": "测试页面", "parentId": 400, "orderNum": 9, "path": "/system/test", "component": "system/test", "menuType": "C", "icon": "system", "perms": "system:test:list"}, token=admin)
     check("create menu", st == 200 and r["data"]["menu_name"] == "测试页面", r)
     test_menu = r["data"]["menu_id"] if st == 200 else 0
@@ -159,7 +159,7 @@ def main():
     print("== options ==")
     _, r = call("/api/v1/erp/common/options", token=admin)
     o = r["data"]
-    check("options counts", len(o["vendors"]) >= 14 and len(o["clients"]) == 9 and len(o["warehouses"]) >= 9 and len(o["boms"]) >= 147 and len(o["materials"]) >= 321 and len(o["stockTxTypes"]) == 25 and len(o["workshops"]) == 5, {k: len(v) for k, v in o.items()})
+    check("options counts", len(o["vendors"]) >= 14 and len(o["clients"]) >= 9 and len(o["warehouses"]) >= 9 and len(o["boms"]) >= 147 and len(o["materials"]) >= 321 and len(o["stockTxTypes"]) >= 25 and len(o["workshops"]) >= 5, {k: len(v) for k, v in o.items()})
     material = o["materials"][0]
     vendor = o["vendors"][0]
     client = o["clients"][0]

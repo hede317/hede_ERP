@@ -149,16 +149,41 @@ pub fn locales() -> Vec<LocaleInfo> {
         .collect()
 }
 
-/// 取消息目录中某个 key 在指定语言下的文案；缺失时返回 key 本身。
+/// 取消息目录中某个 key 在指定语言下的文案。
+/// 新批次可先只补中文（其余语言留空），`t()` 会自动回退到中文，待核心复刻完成后统一批量翻译。
 pub fn t(locale: Locale, key: &str) -> &'static str {
     match lookup(key) {
-        Some(texts) => texts[locale as usize],
-        None => {
-            // 仅用于错误兜底，避免 panic；返回静态占位
-            match key {
-                _ => "i18n:missing-key",
-            }
-        }
+        Some(texts) => pick_text(&texts, locale),
+        None => "i18n:missing-key",
+    }
+}
+
+/// 从六语言文案中按语言取值；新批次可先只补中文，缺失语言自动回退中文，再回退占位。
+fn pick_text(texts: &[&'static str; 6], locale: Locale) -> &'static str {
+    let picked = texts[locale as usize];
+    if !picked.is_empty() {
+        picked
+    } else if !texts[0].is_empty() {
+        texts[0]
+    } else {
+        "i18n:missing-key"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pick_text_falls_back_to_zh_then_placeholder() {
+        let zh_only = ["中文文案", "", "", "", "", ""];
+        assert_eq!(pick_text(&zh_only, Locale::En), "中文文案");
+        assert_eq!(pick_text(&zh_only, Locale::Ur), "中文文案");
+        assert_eq!(pick_text(&zh_only, Locale::Zh), "中文文案");
+        let all = ["中文", "EN", "PT", "FR", "UR", "BN"];
+        assert_eq!(pick_text(&all, Locale::Bn), "BN");
+        let empty = ["", "", "", "", "", ""];
+        assert_eq!(pick_text(&empty, Locale::En), "i18n:missing-key");
     }
 }
 

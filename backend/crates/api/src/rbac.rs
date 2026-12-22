@@ -506,6 +506,12 @@ fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
         if path.ends_with("/recount") {
             return Some(&["wm:stocktaking:recount"]);
         }
+        if path.starts_with("/api/v1/app/pda/wm/sales-issue/") {
+            if path.ends_with("/location") {
+                return Some(&["erp:issue:edit"]);
+            }
+            return Some(&["erp:issue:complete"]);
+        }
         if path.starts_with("/api/v1/app/pda/wm/issue/") {
             return Some(&["wm:productionissue:edit"]);
         }

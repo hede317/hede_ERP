@@ -48,7 +48,17 @@
     wm5ReturnDetail: ["PDA 退料", "PDA return", "Devolução PDA", "Retour PDA", "PDA واپسی", "PDA ফেরত"],
     wm5HandoverDetail: ["PDA 交接", "PDA handover", "Remessa PDA", "Remise PDA", "PDA حوالگی", "PDA হস্তান্তর"],
     wm5TransferDetail: ["PDA 移库", "PDA transfer", "Transferência PDA", "Transfert PDA", "PDA ٹرانسفر", "PDA ট্রান্সফার"],
-    wm5Progress: ["进度", "Progress", "Progresso", "Progression", "پیش رفت", "অগ্রগতি"]
+    wm5Progress: ["进度", "Progress", "Progresso", "Progression", "پیش رفت", "অগ্রগতি"],
+    wm5TabSales: ["销售出库", "Sales Issue", "Saída de Venda", "Sortie de vente", "سیلز ایشو", "বিক্রয় ইস্যু"],
+    wm5SalesDetail: ["PDA 销售出库", "PDA sales issue", "Saída PDA", "Sortie PDA", "PDA سیلز ایشو", "PDA বিক্রয় ইস্যু"],
+    wm5Prepare: ["准备库位", "Prepare location", "Preparar local", "Préparer emplacement", "لوکیشن تیار کریں", "লোকেশন প্রস্তুত"],
+    wm5Scan: ["扫码核对", "Scan check", "Conferir", "Vérifier scan", "اسکین جانچ", "স্ক্যান যাচাই"],
+    wm5Complete: ["完成出库", "Complete issue", "Concluir saída", "Terminer sortie", "ایشو مکمل", "ইস্যু সম্পন্ন"],
+    wm5PrepareOk: ["库位准备完成", "Location prepared", "Local preparado", "Emplacement préparé", "لوکیشن تیار ہو گئی", "লোকেশন প্রস্তুত"],
+    wm5ScanOk: ["扫码核对成功", "Scan checked", "Conferência concluída", "Vérification effectuée", "اسکین جانچ مکمل", "স্ক্যান যাচাই সম্পন্ন"],
+    wm5CompleteOk: ["销售出库完成", "Sales issue completed", "Saída concluída", "Sortie terminée", "سیلز ایشو مکمل", "বিক্রয় ইস্যু সম্পন্ন"],
+    wm5CheckedQty: ["已核对量", "Checked qty", "Qtd. conferida", "Qté vérifiée", "جانچی مقدار", "যাচাইকৃত পরিমাণ"],
+    wm5RemainingQty: ["待核对量", "Remaining qty", "Qtd. restante", "Qté restante", "باقی مقدار", "অবশিষ্ট পরিমাণ"]
   };
   (function () {
     var codes = ["zh", "en", "pt", "fr", "ur", "bn"];
@@ -61,10 +71,11 @@
     { key: "issue", titleKey: "wm5TabIssue", endpoint: "/issue/todo", detailTitle: "wm5IssueDetail" },
     { key: "return", titleKey: "wm5TabReturn", endpoint: "/return/todo", detailTitle: "wm5ReturnDetail" },
     { key: "handover", titleKey: "wm5TabHandover", endpoint: "/handover/todo", detailTitle: "wm5HandoverDetail" },
-    { key: "transfer", titleKey: "wm5TabTransfer", endpoint: "/transfer/todo", detailTitle: "wm5TransferDetail" }
+    { key: "transfer", titleKey: "wm5TabTransfer", endpoint: "/transfer/todo", detailTitle: "wm5TransferDetail" },
+    { key: "sales", titleKey: "wm5TabSales", endpoint: "/sales-issue/todo", detailTitle: "wm5SalesDetail" }
   ];
   var activeTab = "issue";
-  var states = { issue: { page: 1, keyword: "" }, return: { page: 1, keyword: "" }, handover: { page: 1, keyword: "" }, transfer: { page: 1, keyword: "" } };
+  var states = { issue: { page: 1, keyword: "" }, return: { page: 1, keyword: "" }, handover: { page: 1, keyword: "" }, transfer: { page: 1, keyword: "" }, sales: { page: 1, keyword: "" } };
   var containerRef = null;
 
   function pageHead(title, desc) {
@@ -105,7 +116,13 @@
     var total = Number(data.total) || 0;
     var size = Number(data.page_size) || 10;
     var pages = Math.max(1, Math.ceil(total / size));
-    var rows = items.map(function (r) {
+    var rows = items.map(function (r0) {
+      var r = r0;
+      if (tab === "sales") {
+        var lines = r0.lines || [];
+        var done = lines.filter(function (l) { return Number(l.checkedQty || 0) >= Number(l.planQty || 0) && Number(l.planQty || 0) > 0; }).length;
+        r = { id: r0.issueId, code: r0.issueCode, name: r0.issueName || "—", warehouseName: r0.warehouseName, date: "", status: r0.status, lineCount: lines.length, doneLineCount: done };
+      }
       return "<tr>" +
         '<td class="mono">' + esc(r.code || "—") + "</td>" +
         "<td>" + esc(r.name || "—") + "</td>" +
@@ -160,6 +177,17 @@
     var el = h.body.querySelector("#px-msg");
     if (el) el.textContent = msg || "";
   }
+  async function salesFetch(method, path, body, extraHeaders) {
+    var url = root.apiBase + path;
+    if (!/[?&]lang=/.test(url)) url += (url.indexOf("?") >= 0 ? "&" : "?") + "lang=" + encodeURIComponent(i18n.current());
+    var headers = { "Content-Type": "application/json", "X-Locale": i18n.current(), Authorization: "Bearer " + root.state.token };
+    Object.keys(extraHeaders || {}).forEach(function (k) { headers[k] = extraHeaders[k]; });
+    var response = await fetch(url, { method: method, headers: headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+    var text = await response.text();
+    var data = text ? JSON.parse(text) : null;
+    if (!response.ok) throw new Error((data && (data.msg || data.error)) || ("HTTP " + response.status));
+    return data;
+  }
 
   function buildLinesHtml(tab, d) {
     var lines = d.lines || [];
@@ -187,6 +215,17 @@
             '<td>' + (remain > 0 ? '<button type="button" class="btn btn--sm px-confirm">' + esc(t("wm5Confirm")) + "</button>" : "—") + "</td></tr>";
         }).join("") + "</tbody></table></div>";
     }
+    if (tab === "sales") {
+      return '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colMaterial")) + "</th><th>" + esc(t("wm5PlanQty")) + "</th><th>" + esc(t("wm5CheckedQty")) + "</th><th>" + esc(t("wm5RemainingQty")) + "</th><th>" + esc(t("wm5LocationCode")) + "</th><th>" + esc(t("wm5Qty")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
+        lines.map(function (l) {
+          var remain = Number(l.remainingCheckQty || 0);
+          return '<tr class="px-line" data-line-id="' + esc(String(l.lineId)) + '" data-material="' + esc(l.materialCode || "") + '"><td>' + esc(l.materialCode || "") + " " + esc(l.materialName || "") + '</td>' +
+            '<td class="num">' + esc(fmtQty(l.planQty || 0)) + '</td><td class="num">' + esc(fmtQty(l.checkedQty || 0)) + '</td><td class="num">' + esc(fmtQty(remain)) + "</td>" +
+            '<td><input class="input px-loc" style="min-width:100px" value="' + esc(l.locationCode || "") + '" placeholder="' + esc(t("wm5LocationCode")) + '"></td>' +
+            '<td><input class="input input--num px-qty" style="width:90px" value="' + esc(remain > 0 ? fmtQty(remain) : "") + '"></td>' +
+            '<td><button type="button" class="btn btn--sm px-prepare">' + esc(t("wm5Prepare")) + '</button> ' + (remain > 0 ? '<button type="button" class="btn btn--sm px-scan">' + esc(t("wm5Scan")) + "</button>" : "—") + "</td></tr>";
+        }).join("") + "</tbody></table></div>";
+    }
     // transfer
     return '<div class="table-wrap"><table><thead><tr><th>' + esc(t("colMaterial")) + "</th><th>" + esc(t("wm5FromLoc")) + " → " + esc(t("wm5ToLoc")) + "</th><th>" + esc(t("wm5Qty")) + "</th><th>" + esc(t("wm5TakeoffQty")) + "</th><th>" + esc(t("wm5LocationCode")) + "</th><th>" + esc(t("actions")) + "</th></tr></thead><tbody>" +
       lines.map(function (l) {
@@ -201,7 +240,8 @@
   }
 
   async function openDetail(meta, id) {
-    var body = await api("GET", P + "/" + meta.key + "/" + encodeURIComponent(id));
+    var detailKey = meta.key === "sales" ? "sales-issue" : meta.key;
+    var body = await api("GET", P + "/" + detailKey + "/" + encodeURIComponent(id));
     var d = body.data || {};
     var footer = [];
     var extraHead = "";
@@ -220,6 +260,19 @@
       extraHead = detailItem(t("wm4WoId"), esc(d.woNo || "—")) + detailItem(t("colWarehouse"), esc(d.warehouseName || "—")) + detailItem(t("colStatus"), statusTag(d.status));
       if (d.status === "DRAFT") {
         footer.push({ label: t("wm5Sign"), kind: "primary", id: "px-finish", onClick: function (h, btn) { finishAction(h, btn, "POST", P + "/handover/" + d.handoverId + "/sign", {}, "wm5Sign", "wm5SignOk"); } });
+      }
+    } else if (meta.key === "sales") {
+      extraHead = detailItem(t("colCode"), esc(d.issueCode || "—")) + detailItem(t("colWarehouse"), esc(d.warehouseName || "—")) + detailItem(t("colStatus"), statusTag(d.status)) + detailItem(t("wm5PlanQty"), esc((d.lines || []).length + " line(s)"));
+      if (d.status === "CONFIRMED") {
+        footer.push({ label: t("wm5Complete"), kind: "primary", id: "px-finish", onClick: function (h, btn) {
+          showMsg(h, ""); btn.disabled = true;
+          var cid = ("C" + Date.now().toString(36) + Math.floor(Math.random() * 100000000).toString(36)).slice(0, 36);
+          salesFetch("POST", P + "/sales-issue/" + d.issueId + "/complete", { commandId: cid, protocolVersion: "1", planHash: d.planHash }, { "X-Idempotent-Key": cid }).then(function (res) {
+            var data = res.data || {};
+            if (!data.ok) { showMsg(h, data.message || data.rejectionCode || "error"); btn.disabled = false; return; }
+            root.toast(t("wm5CompleteOk"), "success"); h.close(); reload();
+          }).catch(function (error) { showMsg(h, error.message); btn.disabled = false; });
+        } });
       }
     } else {
       extraHead = detailItem(t("wm4WoId"), esc((d.fromWarehouseName || "—") + " → " + (d.toWarehouseName || "—"))) + detailItem(t("colStatus"), statusTag(d.status));
@@ -285,6 +338,24 @@
       });
       if (takeoffBtn) takeoffBtn.addEventListener("click", function () {
         run(takeoffBtn, "POST", P + "/transfer/" + d.transferId + "/line/takeoff", { lineId: lineId, locationCode: locEl ? locEl.value.trim() : "", qty: qtyEl ? qtyEl.value.trim() : d.lines.filter(function (x) { return String(x.lineId) === lineId; })[0].quantity }, "wm5TakeoffOk");
+      });
+      var prepareBtn = row.querySelector(".px-prepare");
+      var scanBtn = row.querySelector(".px-scan");
+      if (prepareBtn) prepareBtn.addEventListener("click", function () {
+        showMsg(modal, ""); prepareBtn.disabled = true;
+        salesFetch("PUT", P + "/sales-issue/" + d.issueId + "/lines/" + lineId + "/location", { locationCode: locEl ? locEl.value.trim() : "" }, {}).then(function () {
+          root.toast(t("wm5PrepareOk"), "success"); modal.close(); reload().then(function () { openDetail(meta, id); });
+        }).catch(function (error) { showMsg(modal, error.message); prepareBtn.disabled = false; });
+      });
+      if (scanBtn) scanBtn.addEventListener("click", function () {
+        showMsg(modal, ""); scanBtn.disabled = true;
+        var cid = ("S" + Date.now().toString(36) + Math.floor(Math.random() * 100000000).toString(36)).slice(0, 36);
+        var materialCode = row.getAttribute("data-material") || "";
+        salesFetch("POST", P + "/sales-issue/" + d.issueId + "/scan", { commandId: cid, protocolVersion: "1", lineId: lineId, rawMaterialCode: materialCode, locationCode: locEl ? locEl.value.trim() : "", qty: qtyEl ? qtyEl.value.trim() : "", planHash: d.planHash }, { "X-Idempotent-Key": cid }).then(function (res) {
+          var data = res.data || {};
+          if (!data.ok) { showMsg(modal, data.message || data.rejectionCode || "error"); scanBtn.disabled = false; return; }
+          root.toast(t("wm5ScanOk"), "success"); modal.close(); reload().then(function () { openDetail(meta, id); });
+        }).catch(function (error) { showMsg(modal, error.message); scanBtn.disabled = false; });
       });
     });
   }

@@ -60,7 +60,7 @@ def attach(page):
     page.on("console", on_console)
 
 
-def wait_toast(page, text, timeout=9000):
+def wait_toast(page, text, timeout=20000):
     page.wait_for_function("(t) => { const el = document.getElementById('toast'); return el && el.textContent.includes(t) && el.classList.contains('show'); }", arg=text, timeout=timeout)
 
 

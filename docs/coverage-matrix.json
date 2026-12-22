@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 11:23:40",
+  "generated_at": "2026-12-22 12:00:50",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,10 +7,10 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 768,
+    "current_routes": 773,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 225,
+    "exact_matched_endpoints": 230,
     "controller_matched_endpoints": 863,
     "controllers_matched": 108,
     "matched_tables": 639
@@ -23,7 +23,7 @@
       "endpoints_in_matched_controllers": 25,
       "exact_matched": 4,
       "missing": 36,
-      "cur_family_endpoints": 137,
+      "cur_family_endpoints": 142,
       "status": "部分实现（控制器对应）",
       "score": 36.0,
       "missing_controllers": [
@@ -1516,11 +1516,11 @@
       "controllers_matched": 43,
       "endpoints": 315,
       "endpoints_in_matched_controllers": 261,
-      "exact_matched": 206,
-      "missing": 109,
+      "exact_matched": 211,
+      "missing": 104,
       "cur_family_endpoints": 254,
       "status": "部分实现（控制器对应）",
-      "score": 141.7,
+      "score": 135.2,
       "missing_controllers": [
         "AppPdaBasedataController",
         "AppPdaIssueController",
@@ -6585,6 +6585,31 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/app/pda/wm/sales-issue/todo",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/wm/sales-issue/{issueId}",
+      "file": "pda.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/app/pda/wm/sales-issue/{issueId}/lines/{lineId}/location",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/sales-issue/{issueId}/scan",
+      "file": "pda.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/pda/wm/sales-issue/{issueId}/complete",
+      "file": "pda.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/integration/webhooks",
       "file": "integration.rs"
     },
@@ -6868,7 +6893,7 @@
     "erp/wm|productionissue": 10,
     "erp/wm|productionrecpt": 7,
     "erp/wm|productionrecptordinary": 1,
-    "admin|app": 32,
+    "admin|app": 37,
     "admin|integration": 13
   },
   "original_controllers": [

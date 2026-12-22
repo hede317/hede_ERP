@@ -1700,3 +1700,622 @@ pub async fn pda_transfer_execute(
         }
     }
 }
+
+// ==================== PDA 销售出库（AppPdaSalesIssueController 5） ====================
+
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn sha_text(text: &str) -> String {
+    hex_of(&crate::minio::sha256(text.as_bytes()))
+}
+
+fn canon_qty(v: Option<&Value>) -> String {
+    util::format_scaled(dec_micro(v).unwrap_or(0), 6)
+}
+
+fn header_text(headers: &HeaderMap, name: &str) -> String {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string()
+}
+
+async fn sales_checked_map(conn: &mut PgConnection, tenant: &str, issue_id: i64) -> Result<std::collections::HashMap<i64, i128>, ApiError> {
+    let rows = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT line_id, COALESCE(SUM(quantity), 0)::text AS checked FROM wm_pda_sales_issue_command WHERE tenant_id = $1 AND issue_id = CAST($2 AS bigint) AND action = 'SCAN' AND state = 'CHECKED' AND line_id IS NOT NULL GROUP BY line_id) t",
+        &[util::opt(tenant), util::opt(issue_id)],
+    )
+    .await?;
+    let mut map = std::collections::HashMap::new();
+    for r in rows {
+        if let Some(lid) = r.get("line_id").and_then(Value::as_i64) {
+            map.insert(lid, dec_micro(r.get("checked")).unwrap_or(0));
+        }
+    }
+    Ok(map)
+}
+
+async fn sales_load(
+    conn: &mut PgConnection,
+    tenant: &str,
+    issue_id: i64,
+    lock: bool,
+    loc: Locale,
+) -> Result<(Value, Vec<Value>, Value, String), ApiError> {
+    let suffix = if lock { " FOR UPDATE" } else { "" };
+    let line_suffix = if lock { " FOR UPDATE OF l" } else { "" };
+    let head = util::one(
+        conn,
+        &format!("SELECT row_to_json(t)::text FROM (SELECT issue_id, issue_code, issue_name, status, so_id, so_no, client_id, client_code, client_name, warehouse_id, warehouse_code, warehouse_name, issue_date::date::text AS issue_date, total_quantity::text AS total_quantity, total_amount::text AS total_amount, remark FROM wm_sales_issue WHERE issue_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'{suffix}) t"),
+        &[util::opt(issue_id), util::opt(tenant)],
+    )
+    .await?
+    .ok_or_else(|| util::not_found(loc, "bill.not_found"))?;
+    let lines = util::rows(
+        conn,
+        &format!("SELECT row_to_json(t)::text FROM (SELECT l.line_id, l.source_doc_line_id, l.material_id, l.material_code, l.material_name, l.material_spec, l.base_uom_id, l.base_uom_name, l.location_id, l.location_code, l.location_name, l.batch_id, l.batch_code, l.quantity_issue::text AS quantity_issue, COALESCE(l.unit_price, 0)::text AS unit_price, COALESCE(l.line_amount, 0)::text AS line_amount, COALESCE(l.oqc_required_at_posting, 0) AS oqc_required, m.material_id AS m_material_id, m.base_uom_id AS m_base_uom_id, COALESCE(m.is_batch_manage, 0) AS is_batch_manage, COALESCE(m.is_serial_manage, 0) AS is_serial_manage, m.allow_mixed_lot, m.tracking_version, m.status AS material_status, m.del_flag AS material_del_flag, m.material_code AS m_material_code, m.material_name AS m_material_name FROM wm_sales_issue_line l LEFT JOIN bd_material m ON m.material_id = l.material_id AND m.tenant_id = l.tenant_id WHERE l.issue_id = CAST($1 AS bigint) AND l.tenant_id = $2 AND l.del_flag = '0' ORDER BY l.line_id{line_suffix}) t"),
+        &[util::opt(issue_id), util::opt(tenant)],
+    )
+    .await?;
+    if lines.is_empty() {
+        return Err(util::bad(loc, "wm.pda_sales_not_confirmed"));
+    }
+    let mut canonical = vec![json!([
+        head.get("issue_id"), head.get("issue_code"), head.get("so_id"), head.get("client_id"),
+        head.get("warehouse_id"), canon_qty(head.get("total_quantity")), canon_qty(head.get("total_amount")),
+    ])];
+    for l in &lines {
+        canonical.push(json!([
+            l.get("line_id"), l.get("source_doc_line_id"), l.get("material_id"), l.get("material_code"), l.get("base_uom_id"),
+            l.get("location_id"), l.get("location_code"), l.get("batch_id"), l.get("batch_code"),
+            canon_qty(l.get("quantity_issue")), canon_qty(l.get("unit_price")), canon_qty(l.get("line_amount")),
+            l.get("m_material_id"), l.get("m_base_uom_id"), l.get("is_batch_manage"), l.get("is_serial_manage"), l.get("allow_mixed_lot"), l.get("tracking_version"),
+            l.get("material_status"), l.get("material_del_flag"), l.get("m_material_code"), l.get("m_material_name"),
+        ]));
+    }
+    let plan_hash = sha_text(&json!(canonical).to_string());
+    let checked = sales_checked_map(conn, tenant, issue_id).await?;
+    let line_items: Vec<Value> = lines
+        .iter()
+        .map(|l| {
+            let lid = l.get("line_id").and_then(Value::as_i64).unwrap_or(0);
+            let plan = dec_micro(l.get("quantity_issue")).unwrap_or(0);
+            let done = checked.get(&lid).copied().unwrap_or(0);
+            let remain = (plan - done).max(0);
+            json!({
+                "lineId": lid.to_string(),
+                "sourceDocLineId": l.get("source_doc_line_id").map(|v| v.to_string()),
+                "materialId": l.get("material_id").map(|v| v.to_string()),
+                "materialCode": l.get("material_code"),
+                "materialName": l.get("material_name"),
+                "materialSpec": l.get("material_spec"),
+                "baseUomId": l.get("base_uom_id").map(|v| v.to_string()),
+                "baseUomName": l.get("base_uom_name"),
+                "locationId": l.get("location_id").map(|v| v.to_string()),
+                "locationCode": l.get("location_code"),
+                "locationName": l.get("location_name"),
+                "batchId": l.get("batch_id").map(|v| v.to_string()),
+                "batchCode": l.get("batch_code"),
+                "planQty": qty_text(plan),
+                "shipmentOqcRequired": l.get("oqc_required").and_then(Value::as_i64).unwrap_or(0) != 0,
+                "checkedQty": qty_text(done),
+                "remainingCheckQty": qty_text(remain),
+            })
+        })
+        .collect();
+    let detail = json!({
+        "issueId": head.get("issue_id").map(|v| v.to_string()),
+        "issueCode": head.get("issue_code"),
+        "issueName": head.get("issue_name"),
+        "status": head.get("status"),
+        "soId": head.get("so_id").map(|v| v.to_string()),
+        "warehouseId": head.get("warehouse_id").map(|v| v.to_string()),
+        "warehouseCode": head.get("warehouse_code"),
+        "warehouseName": head.get("warehouse_name"),
+        "planHash": plan_hash,
+        "rejectionReason": Value::Null,
+        "quantitySupported": true,
+        "lines": line_items,
+    });
+    Ok((head, lines, detail, plan_hash))
+}
+
+fn sales_command_result(receipt_id: i64, action: &str, command_id: &str, issue_id: i64, line_id: Option<i64>, plan_hash: &str, checked_qty: &str, status: &str, next_action: &str) -> Value {
+    json!({
+        "ok": true,
+        "receiptId": receipt_id.to_string(),
+        "action": action,
+        "issueId": issue_id.to_string(),
+        "lineId": line_id.map(|v| v.to_string()),
+        "planHash": plan_hash,
+        "commandId": command_id,
+        "rejectionCode": Value::Null,
+        "message": Value::Null,
+        "checkedQty": checked_qty,
+        "documentStatus": status,
+        "nextAction": next_action,
+        "replayed": false,
+    })
+}
+
+fn sales_reject(issue_id: i64, action: &str, command_id: &str, line_id: Option<i64>, plan_hash: &str, code: &str, message: &str) -> Value {
+    json!({
+        "ok": false,
+        "receiptId": Value::Null,
+        "action": action,
+        "issueId": issue_id.to_string(),
+        "lineId": line_id.map(|v| v.to_string()),
+        "planHash": plan_hash,
+        "commandId": command_id,
+        "rejectionCode": code,
+        "message": message,
+        "checkedQty": Value::Null,
+        "documentStatus": Value::Null,
+        "nextAction": Value::Null,
+        "replayed": false,
+    })
+}
+
+fn material_is_ordinary(line: &Value) -> bool {
+    if line.get("m_material_id").map(Value::is_null).unwrap_or(true) {
+        return false;
+    }
+    let serial = line.get("is_serial_manage").and_then(Value::as_i64).unwrap_or(1);
+    let batch = line.get("is_batch_manage").and_then(Value::as_i64).unwrap_or(-1);
+    let mixed = line.get("allow_mixed_lot").and_then(Value::as_i64).unwrap_or(-1);
+    let tracking = line.get("tracking_version").and_then(Value::as_i64).unwrap_or(0);
+    let status = line.get("material_status").and_then(Value::as_i64).unwrap_or(0);
+    let del = line.get("material_del_flag").and_then(Value::as_str).unwrap_or("1");
+    serial == 0 && (batch == 0 || batch == 1) && (mixed == 0 || mixed == 1) && tracking > 0 && status == 1 && del == "0"
+}
+
+async fn sales_find_command(conn: &mut PgConnection, tenant: &str, actor_id: i64, command_id: &str, lock: bool) -> Result<Option<Value>, ApiError> {
+    let suffix = if lock { " FOR UPDATE" } else { "" };
+    let row = util::one(
+        conn,
+        &format!("SELECT row_to_json(t)::text FROM (SELECT receipt_id, tenant_id, actor_id, command_id, protocol_version, action, issue_id, line_id, plan_hash, request_json, intent_hash, quantity::text AS quantity, evidence_json, evidence_hash, result_json, result_hash, state, completion_marker FROM wm_pda_sales_issue_command WHERE tenant_id = $1 AND actor_id = CAST($2 AS bigint) AND command_id = $3{suffix}) t"),
+        &[util::opt(tenant), util::opt(actor_id), Some(command_id.to_string())],
+    )
+    .await?;
+    Ok(row)
+}
+
+async fn sales_insert_command(
+    conn: &mut PgConnection,
+    tenant: &str,
+    actor_id: i64,
+    command_id: &str,
+    action: &str,
+    issue_id: i64,
+    line_id: Option<i64>,
+    plan_hash: &str,
+    request_json: &str,
+    intent_hash: &str,
+    quantity: Option<&str>,
+    evidence: &Value,
+    result: &Value,
+    state: &str,
+    completion_marker: Option<i64>,
+) -> Result<i64, ApiError> {
+    let receipt_id = util::next_id(conn, "wm_pda_sales_issue_command", "receipt_id").await?;
+    let evidence_json = evidence.to_string();
+    let evidence_hash = sha_text(&evidence_json);
+    let result_json = result.to_string();
+    let result_hash = sha_text(&result_json);
+    util::exec(
+        conn,
+        "INSERT INTO wm_pda_sales_issue_command (receipt_id, tenant_id, actor_id, command_id, protocol_version, action, issue_id, line_id, plan_hash, request_json, intent_hash, quantity, evidence_json, evidence_hash, result_json, result_hash, state, completion_marker, created_at, finalized_at) VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, '1', $5, CAST($6 AS bigint), CAST($7 AS bigint), $8, $9, $10, CAST($11 AS numeric), $12, $13, $14, $15, $16, CAST($17 AS integer), now(), now())",
+        &[
+            util::opt(receipt_id), util::opt(tenant), util::opt(actor_id), Some(command_id.to_string()), Some(action.to_string()),
+            util::opt(issue_id), line_id.map(|v| v.to_string()), Some(plan_hash.to_string()), Some(request_json.to_string()), Some(intent_hash.to_string()),
+            quantity.map(str::to_string), Some(evidence_json), Some(evidence_hash), Some(result_json), Some(result_hash), Some(state.to_string()),
+            completion_marker.map(|v| v.to_string()),
+        ],
+    )
+    .await?;
+    Ok(receipt_id)
+}
+
+pub async fn pda_sales_issue_todo(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Query(q): Query<PdaQuery>,
+) -> ApiResult<Value> {
+    let loc = locale::resolve(&headers, q.lang.as_deref());
+    let (page, size) = q.paging();
+    let kw = clean(q.keyword.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let filter = "tenant_id = $1 AND del_flag = '0' AND status = 'CONFIRMED' AND (CAST($2 AS text) IS NULL OR issue_code ILIKE '%' || $2 || '%')";
+    let total = util::scalar(&mut conn, &format!("SELECT COUNT(*)::text FROM wm_sales_issue WHERE {filter}"), &[util::opt(&auth.tenant_id), kw.clone()])
+        .await?.unwrap_or_else(|| "0".to_string()).parse::<i64>().unwrap_or(0);
+    let heads = util::rows(
+        &mut conn,
+        &format!("SELECT row_to_json(t)::text FROM (SELECT issue_id FROM wm_sales_issue WHERE {filter} ORDER BY issue_id DESC LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t"),
+        &[util::opt(&auth.tenant_id), kw, util::opt(size), util::opt((page - 1) * size)],
+    ).await?;
+    let mut items = Vec::new();
+    for h in heads {
+        let iid = h.get("issue_id").and_then(Value::as_i64).unwrap_or(0);
+        if let Ok((_, _, detail, _)) = sales_load(&mut conn, &auth.tenant_id, iid, false, loc).await {
+            items.push(detail);
+        }
+    }
+    let mut out = page_json(items, total, page, size);
+    if let Some(o) = out.as_object_mut() {
+        o.insert("rows".to_string(), o.get("items").cloned().unwrap_or(Value::Null));
+    }
+    ok_response(out)
+}
+
+pub async fn pda_sales_issue_detail(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Query(q): Query<PdaQuery>,
+    Path(issue_id): Path<i64>,
+) -> ApiResult<Value> {
+    let loc = locale::resolve(&headers, q.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let (_, _, detail, _) = sales_load(&mut conn, &auth.tenant_id, issue_id, false, loc).await?;
+    ok_response(detail)
+}
+
+pub async fn pda_sales_issue_prepare_location(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Query(q): Query<PdaQuery>,
+    Path((issue_id, line_id)): Path<(i64, i64)>,
+    body: Bytes,
+) -> ApiResult<Value> {
+    let loc = locale::resolve(&headers, q.lang.as_deref());
+    let bo = parse_body(&body);
+    let keys: Vec<&String> = bo.as_object().map(|m| m.keys().collect()).unwrap_or_default();
+    let location_code = if keys.len() == 1 && keys[0] == "locationCode" { field_txt(&bo, "location_code") } else { None };
+    let Some(location_code) = location_code else {
+        return Err(util::bad(loc, "wm.pda_location_invalid"));
+    };
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let (head, lines, _, _) = sales_load(conn, &auth.tenant_id, issue_id, true, loc).await?;
+    if head.get("status").and_then(Value::as_str) != Some("CONFIRMED") {
+        return Err(util::bad(loc, "wm.pda_doc_locked"));
+    }
+    let Some(line) = lines.iter().find(|l| l.get("line_id").and_then(Value::as_i64) == Some(line_id)).cloned() else {
+        return Err(util::bad(loc, "wm.pda_line_not_found"));
+    };
+    if !material_is_ordinary(&line) {
+        return Err(util::bad(loc, "wm.pda_sales_material"));
+    }
+    let checked = sales_checked_map(conn, &auth.tenant_id, issue_id).await?;
+    if checked.get(&line_id).copied().unwrap_or(0) > 0 {
+        return Err(util::bad(loc, "wm.pda_sales_plan_changed"));
+    }
+    let wh_id = head.get("warehouse_id").and_then(Value::as_i64).unwrap_or(0);
+    let location = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT location_id, location_code, location_name, area_id FROM wm_storage_location WHERE location_code = $1 AND tenant_id = $2 AND warehouse_id = CAST($3 AS bigint) AND del_flag = '0' AND enable_flag = 1 AND COALESCE(frozen_flag, 0) = 0 AND area_id IS NOT NULL) t",
+        &[Some(location_code.clone()), util::opt(&auth.tenant_id), util::opt(wh_id)],
+    ).await?.ok_or_else(|| util::bad(loc, "wm.pda_location_invalid"))?;
+    let loc_id = location.get("location_id").and_then(Value::as_i64).unwrap_or(0);
+    let material_id = line.get("material_id").and_then(Value::as_i64).unwrap_or(0);
+    let plan_qty = dec_micro(line.get("quantity_issue")).unwrap_or(0);
+    let batch_id = line.get("batch_id").and_then(Value::as_i64);
+    let batch_code = clean(line.get("batch_code").and_then(Value::as_str));
+    let avail_text = util::scalar(
+        conn,
+        "SELECT COALESCE(SUM(GREATEST(s.stock_quantity - COALESCE(s.reserved_quantity, 0), 0)), 0)::text FROM wm_material_stock s WHERE s.tenant_id = $1 AND s.material_id = CAST($2 AS bigint) AND s.warehouse_id = CAST($3 AS bigint) AND s.location_id = CAST($4 AS bigint) AND s.del_flag = '0' AND COALESCE(s.frozen_flag, 0) = 0 AND s.sn_id IS NULL AND (s.expire_date IS NULL OR s.expire_date >= CURRENT_DATE) AND (CAST($5 AS bigint) IS NULL OR s.batch_id = CAST($5 AS bigint)) AND (CAST($6 AS text) IS NULL OR COALESCE(s.batch_code, '') = $6)",
+        &[util::opt(&auth.tenant_id), util::opt(material_id), util::opt(wh_id), util::opt(loc_id), batch_id.map(|v| v.to_string()), batch_code.clone()],
+    ).await?.unwrap_or_else(|| "0".to_string());
+    if util::parse_scaled(&avail_text, 6).unwrap_or(0) < plan_qty {
+        return Err(util::bad(loc, "wm.pda_stock_shortage"));
+    }
+    util::exec(
+        conn,
+        "UPDATE wm_sales_issue_line SET location_id = CAST($3 AS bigint), location_code = $4, location_name = $5, update_by = CAST($6 AS bigint), update_time = now() WHERE line_id = CAST($1 AS bigint) AND issue_id = CAST($2 AS bigint) AND tenant_id = $7 AND del_flag = '0'",
+        &[
+            util::opt(line_id), util::opt(issue_id), util::opt(loc_id),
+            location.get("location_code").and_then(Value::as_str).map(str::to_string),
+            location.get("location_name").and_then(Value::as_str).map(str::to_string),
+            util::opt(auth.user_id), util::opt(&auth.tenant_id),
+        ],
+    ).await?;
+    let (_, _, detail, _) = sales_load(conn, &auth.tenant_id, issue_id, false, loc).await?;
+    tx.commit().await?;
+    ok_response(detail)
+}
+
+pub async fn pda_sales_issue_scan(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Query(q): Query<PdaQuery>,
+    Path(issue_id): Path<i64>,
+    body: Bytes,
+) -> ApiResult<Value> {
+    let loc = locale::resolve(&headers, q.lang.as_deref());
+    let idem_key = header_text(&headers, "x-idempotent-key");
+    if idem_key.is_empty() {
+        return Err(util::bad(loc, "bill.required"));
+    }
+    let bo = parse_body(&body);
+    let command_id = field_txt(&bo, "command_id").unwrap_or_default();
+    let protocol = field_txt(&bo, "protocol_version").unwrap_or_default();
+    let plan_hash_in = field_txt(&bo, "plan_hash").unwrap_or_default();
+    let line_id = field_int(&bo, "line_id").unwrap_or(0);
+    let raw_code = field_txt(&bo, "raw_material_code").unwrap_or_default();
+    let location_code = field_txt(&bo, "location_code").unwrap_or_default();
+    let batch_code_in = field_txt(&bo, "batch_code");
+    let qty = match qty_valid(field_dec(&bo, "qty")) { Some(v) => v, None => return Err(util::bad(loc, "wm.pda_qty_invalid")) };
+    if command_id.is_empty() || command_id.len() > 36 || protocol != "1" || plan_hash_in.is_empty() || line_id <= 0 || raw_code.is_empty() || location_code.is_empty() {
+        return Err(util::bad(loc, "bill.required"));
+    }
+    let request_json = format!("SCAN|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", auth.tenant_id, auth.user_id, issue_id, command_id, protocol, plan_hash_in, line_id, raw_code, location_code, batch_code_in.clone().unwrap_or_default(), qty_text(qty));
+    let intent_hash = sha_text(&request_json);
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let (head, lines, _, current_hash) = sales_load(conn, &auth.tenant_id, issue_id, true, loc).await?;
+    if plan_hash_in != current_hash {
+        return Err(util::bad(loc, "wm.pda_sales_plan_changed"));
+    }
+    if let Some(existing) = sales_find_command(conn, &auth.tenant_id, auth.user_id, &command_id, true).await? {
+        let same_intent = existing.get("intent_hash").and_then(Value::as_str) == Some(intent_hash.as_str())
+            && existing.get("action").and_then(Value::as_str) == Some("SCAN")
+            && existing.get("issue_id").and_then(Value::as_i64) == Some(issue_id);
+        if !same_intent {
+            return Err(util::bad(loc, "wm.pda_sales_command_conflict"));
+        }
+        if existing.get("state").and_then(Value::as_str) != Some("CHECKED") {
+            return Err(util::bad(loc, "wm.pda_sales_command_conflict"));
+        }
+        let mut saved: Value = existing.get("result_json").and_then(Value::as_str).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+        if let Some(o) = saved.as_object_mut() {
+            o.insert("replayed".to_string(), json!(true));
+        }
+        tx.rollback().await?;
+        return ok_response(saved);
+    }
+    let status = head.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+    if status != "CONFIRMED" {
+        let res = sales_reject(issue_id, "SCAN", &command_id, Some(line_id), &plan_hash_in, "NOT_CONFIRMED", t(loc, "wm.pda_sales_not_confirmed"));
+        tx.rollback().await?;
+        return ok_response(res);
+    }
+    let Some(line) = lines.iter().find(|l| l.get("line_id").and_then(Value::as_i64) == Some(line_id)).cloned() else {
+        return Err(util::bad(loc, "wm.pda_line_not_found"));
+    };
+    if !material_is_ordinary(&line) {
+        let res = sales_reject(issue_id, "SCAN", &command_id, Some(line_id), &plan_hash_in, "ORDINARY_MATERIAL_REQUIRED", t(loc, "wm.pda_sales_material"));
+        tx.rollback().await?;
+        return ok_response(res);
+    }
+    let material_code = line.get("material_code").and_then(Value::as_str).unwrap_or("").to_string();
+    let line_batch = clean(line.get("batch_code").and_then(Value::as_str));
+    let batch_ok = if line_batch.is_some() {
+        batch_code_in.as_deref() == line_batch.as_deref()
+    } else {
+        batch_code_in.is_none()
+    };
+    let code_ok = raw_code == material_code || raw_code == location_code || line_batch.as_deref() == Some(raw_code.as_str());
+    let line_loc = clean(line.get("location_code").and_then(Value::as_str));
+    if !batch_ok || !code_ok || line_loc.as_deref() != Some(location_code.as_str()) {
+        let res = sales_reject(issue_id, "SCAN", &command_id, Some(line_id), &plan_hash_in, "PLAN_MISMATCH", t(loc, "wm.pda_issue_invalid"));
+        tx.rollback().await?;
+        return ok_response(res);
+    }
+    let checked = sales_checked_map(conn, &auth.tenant_id, issue_id).await?;
+    let before = checked.get(&line_id).copied().unwrap_or(0);
+    let plan_qty = dec_micro(line.get("quantity_issue")).unwrap_or(0);
+    let after = before + qty;
+    if after > plan_qty {
+        let res = sales_reject(issue_id, "SCAN", &command_id, Some(line_id), &plan_hash_in, "QTY_EXCEED", t(loc, "wm.pda_qty_exceed"));
+        tx.rollback().await?;
+        return ok_response(res);
+    }
+    let wh_id = head.get("warehouse_id").and_then(Value::as_i64).unwrap_or(0);
+    let loc_id = line.get("location_id").and_then(Value::as_i64).unwrap_or(0);
+    let material_id = line.get("material_id").and_then(Value::as_i64).unwrap_or(0);
+    let batch_id = line.get("batch_id").and_then(Value::as_i64);
+    let avail_text = util::scalar(
+        conn,
+        "SELECT COALESCE(SUM(GREATEST(s.stock_quantity - COALESCE(s.reserved_quantity, 0), 0)), 0)::text FROM wm_material_stock s WHERE s.tenant_id = $1 AND s.material_id = CAST($2 AS bigint) AND s.warehouse_id = CAST($3 AS bigint) AND s.location_id = CAST($4 AS bigint) AND s.del_flag = '0' AND COALESCE(s.frozen_flag, 0) = 0 AND s.sn_id IS NULL AND (s.expire_date IS NULL OR s.expire_date >= CURRENT_DATE) AND (CAST($5 AS bigint) IS NULL OR s.batch_id = CAST($5 AS bigint)) AND (CAST($6 AS text) IS NULL OR COALESCE(s.batch_code, '') = $6)",
+        &[util::opt(&auth.tenant_id), util::opt(material_id), util::opt(wh_id), util::opt(loc_id), batch_id.map(|v| v.to_string()), line_batch.clone()],
+    ).await?.unwrap_or_else(|| "0".to_string());
+    if util::parse_scaled(&avail_text, 6).unwrap_or(0) < after {
+        let res = sales_reject(issue_id, "SCAN", &command_id, Some(line_id), &plan_hash_in, "INSUFFICIENT_STOCK", t(loc, "wm.pda_stock_shortage"));
+        tx.rollback().await?;
+        return ok_response(res);
+    }
+    let evidence = json!({"lineId": line_id, "locationCode": location_code, "batchCode": batch_code_in, "qty": qty_text(qty)});
+    let placeholder_result = sales_command_result(0, "SCAN", &command_id, issue_id, Some(line_id), &plan_hash_in, &qty_text(after), &status, "SCAN_MATERIAL");
+    let receipt_id = sales_insert_command(
+        conn, &auth.tenant_id, auth.user_id, &command_id, "SCAN", issue_id, Some(line_id), &plan_hash_in,
+        &request_json, &intent_hash, Some(&qty_text(qty)), &evidence, &placeholder_result, "CHECKED", None,
+    ).await?;
+    let mut result = sales_command_result(receipt_id, "SCAN", &command_id, issue_id, Some(line_id), &plan_hash_in, &qty_text(after), &status, "SCAN_MATERIAL");
+    // 更新保存的结果回执号保持一致
+    util::exec(
+        conn,
+        "UPDATE wm_pda_sales_issue_command SET result_json = $3, result_hash = $4 WHERE receipt_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(receipt_id), util::opt(&auth.tenant_id), Some(result.to_string()), Some(sha_text(&result.to_string()))],
+    ).await?;
+    result["replayed"] = json!(false);
+    tx.commit().await?;
+    ok_response(result)
+}
+
+async fn sales_post_out(conn: &mut PgConnection, tenant: &str, user_id: i64, head: &Value, lines: &[Value], loc: Locale) -> Result<bool, ApiError> {
+    let issue_id = head.get("issue_id").and_then(Value::as_i64).unwrap_or(0);
+    let issue_code = head.get("issue_code").and_then(Value::as_str).unwrap_or("");
+    let existing = util::scalar(
+        conn,
+        "SELECT COUNT(*)::text FROM wm_material_stock_tx WHERE tenant_id = $1 AND source_doc_type = 'WM_SALES_ISSUE' AND source_doc_id = CAST($2 AS bigint) AND COALESCE(del_flag, '0') = '0'",
+        &[util::opt(tenant), util::opt(issue_id)],
+    ).await?.unwrap_or_else(|| "0".to_string());
+    if existing != "0" {
+        return Ok(false);
+    }
+    let wh_id = head.get("warehouse_id").and_then(Value::as_i64).unwrap_or(0);
+    for line in lines {
+        let line_id = line.get("line_id").and_then(Value::as_i64).unwrap_or(0);
+        let material_id = line.get("material_id").and_then(Value::as_i64).unwrap_or(0);
+        let loc_id = line.get("location_id").and_then(Value::as_i64).unwrap_or(0);
+        let batch_id = line.get("batch_id").and_then(Value::as_i64);
+        let batch_code = clean(line.get("batch_code").and_then(Value::as_str));
+        let need_qty = dec_micro(line.get("quantity_issue")).unwrap_or(0);
+        if need_qty <= 0 || loc_id <= 0 || wh_id <= 0 {
+            return Err(util::bad(loc, "wm.pda_sales_plan_changed"));
+        }
+        let stocks = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT s.stock_id, s.material_id, s.material_code, s.material_name, s.material_spec, s.base_uom_id, s.base_uom_name, s.batch_id, s.batch_code, s.warehouse_id, s.warehouse_code, s.warehouse_name, s.area_id, s.area_code, s.area_name, s.location_id, s.location_code, s.location_name, s.stock_quantity::text AS stock_quantity, COALESCE(s.reserved_quantity, 0)::text AS reserved_quantity, COALESCE(s.unit_cost, 0)::text AS unit_cost, COALESCE(s.total_cost, 0)::text AS total_cost, COALESCE(s.version, 0) AS version FROM wm_material_stock s WHERE s.tenant_id = $1 AND s.material_id = CAST($2 AS bigint) AND s.warehouse_id = CAST($3 AS bigint) AND s.location_id = CAST($4 AS bigint) AND s.del_flag = '0' AND COALESCE(s.frozen_flag, 0) = 0 AND s.sn_id IS NULL AND COALESCE(s.reserved_quantity, 0) >= 0 AND s.stock_quantity - COALESCE(s.reserved_quantity, 0) > 0 AND (s.expire_date IS NULL OR s.expire_date >= CURRENT_DATE) AND (CAST($5 AS bigint) IS NULL OR s.batch_id = CAST($5 AS bigint)) AND (CAST($6 AS text) IS NULL OR COALESCE(s.batch_code, '') = $6) ORDER BY s.expire_date IS NULL ASC, s.expire_date ASC, s.recpt_date ASC, s.stock_id ASC LIMIT 200 FOR UPDATE) t",
+            &[util::opt(tenant), util::opt(material_id), util::opt(wh_id), util::opt(loc_id), batch_id.map(|v| v.to_string()), batch_code.clone()],
+        ).await?;
+        let mut remaining = need_qty;
+        for stock in &stocks {
+            if remaining <= 0 {
+                break;
+            }
+            let stock_qty = dec_micro(stock.get("stock_quantity")).unwrap_or(0);
+            let reserved = dec_micro(stock.get("reserved_quantity")).unwrap_or(0);
+            let avail = (stock_qty - reserved).max(0);
+            if avail <= 0 {
+                continue;
+            }
+            let take = avail.min(remaining);
+            let before_total = dec_micro(stock.get("total_cost")).unwrap_or(0);
+            let amount = if stock_qty > 0 { (before_total * take + stock_qty / 2) / stock_qty } else { 0 };
+            let after_qty = stock_qty - take;
+            let after_total = (before_total - amount).max(0);
+            let new_unit = if after_qty > 0 { (after_total * 1_000_000 + after_qty / 2) / after_qty } else { 0 };
+            let stock_id = stock.get("stock_id").and_then(Value::as_i64).unwrap_or(0);
+            let version = stock.get("version").and_then(Value::as_i64).unwrap_or(0);
+            let updated = util::exec(
+                conn,
+                "UPDATE wm_material_stock SET stock_quantity = stock_quantity - CAST($2 AS numeric), total_cost = CAST($3 AS numeric), unit_cost = CAST($4 AS numeric), version = COALESCE(version, 0) + 1, update_time = now() WHERE stock_id = CAST($1 AS bigint) AND del_flag = '0' AND COALESCE(frozen_flag, 0) = 0 AND stock_quantity - COALESCE(reserved_quantity, 0) >= CAST($2 AS numeric) AND COALESCE(version, 0) = CAST($5 AS integer)",
+                &[util::opt(stock_id), Some(qty_text(take)), Some(qty_text(after_total)), Some(qty_text(new_unit)), util::opt(version)],
+            ).await?;
+            if updated != 1 {
+                return Err(util::bad(loc, "wm.pda_stock_shortage"));
+            }
+            let tx_id = util::next_id(conn, "wm_material_stock_tx", "tx_id").await?;
+            let tx_type = "SALES_OUT";
+            let unit_cost = if take > 0 { (amount * 1_000_000 + take / 2) / take } else { 0 };
+            let area_v = json!({"area_id": stock.get("area_id"), "area_code": stock.get("area_code"), "area_name": stock.get("area_name")});
+            let loc_v = json!({"location_id": stock.get("location_id"), "location_code": stock.get("location_code"), "location_name": stock.get("location_name")});
+            insert_move_tx(
+                conn, tenant, user_id, tx_id, tx_type, -1, "WM_SALES_ISSUE", issue_id, issue_code, line_id, stock_id,
+                stock, stock.get("batch_id").and_then(Value::as_i64), stock.get("batch_code").and_then(Value::as_str),
+                wh_id, stock.get("warehouse_code").and_then(Value::as_str), stock.get("warehouse_name").and_then(Value::as_str),
+                &area_v, &loc_v, &qty_text(take), &qty_text(stock_qty), &qty_text(after_qty),
+                &qty_text(unit_cost), &qty_text(amount), None, "PDA销售出库",
+            ).await?;
+            remaining -= take;
+        }
+        if remaining > 0 {
+            return Err(util::bad(loc, "wm.pda_stock_shortage"));
+        }
+    }
+    Ok(true)
+}
+
+pub async fn pda_sales_issue_complete(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Query(q): Query<PdaQuery>,
+    Path(issue_id): Path<i64>,
+    body: Bytes,
+) -> ApiResult<Value> {
+    let loc = locale::resolve(&headers, q.lang.as_deref());
+    let idem_key = header_text(&headers, "x-idempotent-key");
+    if idem_key.is_empty() {
+        return Err(util::bad(loc, "bill.required"));
+    }
+    let bo = parse_body(&body);
+    let command_id = field_txt(&bo, "command_id").unwrap_or_default();
+    let protocol = field_txt(&bo, "protocol_version").unwrap_or_default();
+    let plan_hash_in = field_txt(&bo, "plan_hash").unwrap_or_default();
+    if command_id.is_empty() || command_id.len() > 36 || protocol != "1" || plan_hash_in.is_empty() {
+        return Err(util::bad(loc, "bill.required"));
+    }
+    let request_json = format!("COMPLETE|{}|{}|{}|{}|{}|{}", auth.tenant_id, auth.user_id, issue_id, command_id, protocol, plan_hash_in);
+    let intent_hash = sha_text(&request_json);
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let (head, lines, _, current_hash) = sales_load(conn, &auth.tenant_id, issue_id, true, loc).await?;
+    if plan_hash_in != current_hash {
+        return Err(util::bad(loc, "wm.pda_sales_plan_changed"));
+    }
+    if let Some(existing) = sales_find_command(conn, &auth.tenant_id, auth.user_id, &command_id, true).await? {
+        let same = existing.get("intent_hash").and_then(Value::as_str) == Some(intent_hash.as_str())
+            && existing.get("action").and_then(Value::as_str) == Some("COMPLETE")
+            && existing.get("issue_id").and_then(Value::as_i64) == Some(issue_id);
+        if !same || existing.get("state").and_then(Value::as_str) != Some("COMPLETED") {
+            return Err(util::bad(loc, "wm.pda_sales_command_conflict"));
+        }
+        let mut saved: Value = existing.get("result_json").and_then(Value::as_str).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+        if let Some(o) = saved.as_object_mut() {
+            o.insert("replayed".to_string(), json!(true));
+        }
+        tx.rollback().await?;
+        return ok_response(saved);
+    }
+    let status = head.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+    if status == "COMPLETED" {
+        let res = sales_reject(issue_id, "COMPLETE", &command_id, None, &plan_hash_in, "ALREADY_COMPLETED", t(loc, "wm.pda_sales_already_completed"));
+        tx.rollback().await?;
+        return ok_response(res);
+    }
+    if status != "CONFIRMED" {
+        let res = sales_reject(issue_id, "COMPLETE", &command_id, None, &plan_hash_in, "NOT_CONFIRMED", t(loc, "wm.pda_sales_not_confirmed"));
+        tx.rollback().await?;
+        return ok_response(res);
+    }
+    let checked = sales_checked_map(conn, &auth.tenant_id, issue_id).await?;
+    let mut total = 0i128;
+    for l in &lines {
+        let lid = l.get("line_id").and_then(Value::as_i64).unwrap_or(0);
+        let plan_qty = dec_micro(l.get("quantity_issue")).unwrap_or(0);
+        let done = checked.get(&lid).copied().unwrap_or(0);
+        if done != plan_qty {
+            let res = sales_reject(issue_id, "COMPLETE", &command_id, None, &plan_hash_in, "CHECK_INCOMPLETE", t(loc, "wm.pda_sales_incomplete"));
+            tx.rollback().await?;
+            return ok_response(res);
+        }
+        total += plan_qty;
+    }
+    match sales_post_out(conn, &auth.tenant_id, auth.user_id, &head, &lines, loc).await {
+        Ok(_) => {}
+        Err(err) => {
+            tx.rollback().await?;
+            return ok_response(sales_reject(issue_id, "COMPLETE", &command_id, None, &plan_hash_in, "STOCK_SHORTAGE", &error_message(&err.0)));
+        }
+    }
+    util::exec(
+        conn,
+        "UPDATE wm_sales_issue SET status = 'COMPLETED', update_by = CAST($3 AS bigint), update_time = now() WHERE issue_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(issue_id), util::opt(&auth.tenant_id), util::opt(auth.user_id)],
+    ).await?;
+    let evidence = json!({"issueId": issue_id, "planHash": plan_hash_in, "checkedTotal": qty_text(total)});
+    let placeholder = sales_command_result(0, "COMPLETE", &command_id, issue_id, None, &plan_hash_in, &qty_text(total), "COMPLETED", "FINISHED");
+    let receipt_id = sales_insert_command(
+        conn, &auth.tenant_id, auth.user_id, &command_id, "COMPLETE", issue_id, None, &plan_hash_in,
+        &request_json, &intent_hash, None, &evidence, &placeholder, "COMPLETED", Some(1),
+    ).await?;
+    let mut result = sales_command_result(receipt_id, "COMPLETE", &command_id, issue_id, None, &plan_hash_in, &qty_text(total), "COMPLETED", "FINISHED");
+    util::exec(
+        conn,
+        "UPDATE wm_pda_sales_issue_command SET result_json = $3, result_hash = $4 WHERE receipt_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(receipt_id), util::opt(&auth.tenant_id), Some(result.to_string()), Some(sha_text(&result.to_string()))],
+    ).await?;
+    result["replayed"] = json!(false);
+    tx.commit().await?;
+    ok_response(result)
+}

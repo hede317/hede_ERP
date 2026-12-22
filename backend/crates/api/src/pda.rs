@@ -47,4 +47,10 @@ pub fn router() -> Router<AppState> {
         .route("/wm/transfer/{transferId}/shelf", put(wm_pda::pda_transfer_shelf))
         .route("/wm/transfer/{transferId}/takeoff/cancel", put(wm_pda::pda_transfer_cancel_takeoff))
         .route("/wm/transfer/{transferId}/execute", post(wm_pda::pda_transfer_execute))
+        // AppPdaSalesIssueController（5）：PDA 销售出库（待办/详情/拣货库位/扫码核对/完成）
+        .route("/wm/sales-issue/todo", get(wm_pda::pda_sales_issue_todo))
+        .route("/wm/sales-issue/{issueId}", get(wm_pda::pda_sales_issue_detail))
+        .route("/wm/sales-issue/{issueId}/lines/{lineId}/location", put(wm_pda::pda_sales_issue_prepare_location))
+        .route("/wm/sales-issue/{issueId}/scan", post(wm_pda::pda_sales_issue_scan))
+        .route("/wm/sales-issue/{issueId}/complete", post(wm_pda::pda_sales_issue_complete))
 }

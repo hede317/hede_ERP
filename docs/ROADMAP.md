@@ -7,7 +7,7 @@
 
 | 层 | 选型 | 现状 |
 | --- | --- | --- |
-| 后端 | Rust 2024 + Axum 0.8 + sqlx 0.9 + PostgreSQL 16 | `hede_ERP_common/domain/infra/api/server` 五个 crate，976 个接口方法 |
+| 后端 | Rust 2024 + Axum 0.8 + sqlx 0.9 + PostgreSQL 16 | `hede_ERP_common/domain/infra/api/server` 五个 crate，1,121 个接口方法 |
 | 数据库 | PostgreSQL（`hede_ERP` 库） | 671 张表结构 100%（636 自动转换 + 手写业务表 + 扩展表），26 张表已迁真实数据 |
 | 认证/RBAC | JWT(HS256) + `sys_user/role/menu/user_role/role_menu` + 权限点（perms） | 登录/getInfo/getRouters + 角色裁剪 + 系统管理 CRUD 已有；**全局接口级鉴权待补（Wave 0）** |
 | 前端 | 零依赖静态 HTML/CSS/JS，`window.hede_ERP` 命名空间 + hash 路由 + 页面注册器 | 7 组 / 113 页，1,048 键 × 6 语言，RTL |

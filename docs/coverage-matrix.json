@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 12:00:50",
+  "generated_at": "2026-12-22 12:43:24",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,10 +7,10 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 773,
+    "current_routes": 831,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 230,
+    "exact_matched_endpoints": 288,
     "controller_matched_endpoints": 863,
     "controllers_matched": 108,
     "matched_tables": 639
@@ -1516,11 +1516,11 @@
       "controllers_matched": 43,
       "endpoints": 315,
       "endpoints_in_matched_controllers": 261,
-      "exact_matched": 211,
-      "missing": 104,
-      "cur_family_endpoints": 254,
+      "exact_matched": 269,
+      "missing": 46,
+      "cur_family_endpoints": 312,
       "status": "部分实现（控制器对应）",
-      "score": 135.2,
+      "score": 59.8,
       "missing_controllers": [
         "AppPdaBasedataController",
         "AppPdaIssueController",
@@ -6425,6 +6425,296 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/erp/wm/stock/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stock/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/stock/availability",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/stock/categoryStocks/{category_ids}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/stock/{stock_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/stock/{stock_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stock",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/stock",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/stocktx/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stocktx/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/stocktx/{tx_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/stocktx/{tx_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/stocktx",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/stocktx",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/reservation/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/reservation/summary",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/reservation/reserve",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/reservation/unreserve",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/reservation/available/{material_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/warehouse/{id}/twin",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/warehouse/{id}/twin/items/{kind}/{item_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/miscissue/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/miscissue/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/miscissue/execute/{issue_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/miscissue/{issue_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/miscissue/{issue_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/miscissue",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/miscissue",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/miscrecpt/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/miscrecpt/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/miscrecpt/execute/{recpt_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/miscrecpt/{recpt_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/miscrecpt/{recpt_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/miscrecpt",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/miscrecpt",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/transfer/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/transfer/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/transfer/execute/{transfer_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/transfer/{transfer_id}/takeoff/cancel",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/transfer/{transfer_id}/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/transfer/{transfer_id}/proc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/transfer/{transfer_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/transfer/{transfer_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/transfer",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/transfer",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/salesIssue/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/salesIssue/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/salesIssue/confirm/{issue_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/salesIssue/complete/{issue_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/salesIssue/{issue_id}/oqc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/salesIssue/{issue_id}/oqc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/salesIssue/{issue_id}/picking",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/salesIssue/{issue_id}/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/salesIssue/{issue_id}/proc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/salesIssue/{issue_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/wm/salesIssue/{issue_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/salesIssue",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/wm/salesIssue",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/app/pda/wm/receive/todo",
       "file": "pda.rs"
     },
@@ -6833,7 +7123,7 @@
     "erp/fin|depreciation": 3,
     "erp/fin|costcarryover": 1,
     "erp/fin|settlement": 3,
-    "erp/wm|reservation": 6,
+    "erp/wm|reservation": 11,
     "erp/wm|snrule": 5,
     "erp/wm|sns": 7,
     "erp/prd|plan": 6,
@@ -6856,19 +7146,19 @@
     "erp/pu|invoice": 6,
     "erp/pu|return": 6,
     "erp/pu|evaluation": 5,
-    "erp/wm|miscrecpt": 6,
-    "erp/wm|miscissue": 6,
-    "erp/wm|transfer": 6,
+    "erp/wm|miscrecpt": 13,
+    "erp/wm|miscissue": 13,
+    "erp/wm|transfer": 16,
     "erp/wm|batch": 18,
     "erp/wm|count": 9,
     "erp/wm|alert": 6,
     "erp/pu|requisition": 10,
     "erp/pu|order": 9,
-    "erp/wm|stock": 2,
-    "erp/wm|stocktx": 1,
-    "erp/wm|salesissue": 8,
+    "erp/wm|stock": 10,
+    "erp/wm|stocktx": 7,
+    "erp/wm|salesissue": 21,
     "erp/prd|workorder": 10,
-    "erp/wm|warehouse": 12,
+    "erp/wm|warehouse": 14,
     "erp/wm|storagearea": 7,
     "erp/wm|storagelocation": 9,
     "erp/wm|arrivalnotice": 10,

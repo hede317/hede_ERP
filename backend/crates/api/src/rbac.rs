@@ -118,6 +118,88 @@ enum Requirement {
 fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
     let is_post = method == Method::POST;
     let is_del = method == Method::DELETE;
+    // Day 21 / Batch B-6：erp/wm 原版路径按钮级权限点（@SaCheckPermission 对齐）
+    if path == "/api/v1/erp/wm/stock" || path.starts_with("/api/v1/erp/wm/stock/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:stock:export", "erp:stock:list"]);
+        }
+        if path == "/api/v1/erp/wm/stock" && is_post {
+            return Some(&["wm:stock:add", "erp:stock:list"]);
+        }
+        if is_del {
+            return Some(&["wm:stock:remove", "erp:stock:list"]);
+        }
+        return Some(&["wm:stock:edit", "erp:stock:list"]);
+    }
+    if path == "/api/v1/erp/wm/stocktx" || path.starts_with("/api/v1/erp/wm/stocktx/") {
+        return Some(&["wm:stocktx:list", "erp:stock-tx:list", "erp:stock:list"]);
+    }
+    if path == "/api/v1/erp/wm/miscissue" || path.starts_with("/api/v1/erp/wm/miscissue/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:miscissue:export", "wm:issue:list", "wm:issue:export"]);
+        }
+        if path == "/api/v1/erp/wm/miscissue" && is_post {
+            return Some(&["wm:miscissue:add", "wm:issue:add"]);
+        }
+        if is_del {
+            return Some(&["wm:miscissue:remove", "wm:issue:delete"]);
+        }
+        return Some(&["wm:miscissue:edit", "wm:issue:edit"]);
+    }
+    if path == "/api/v1/erp/wm/miscrecpt" || path.starts_with("/api/v1/erp/wm/miscrecpt/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:miscrecpt:export", "wm:recpt:list", "wm:recpt:export"]);
+        }
+        if path == "/api/v1/erp/wm/miscrecpt" && is_post {
+            return Some(&["wm:miscrecpt:add", "wm:recpt:add"]);
+        }
+        if is_del {
+            return Some(&["wm:miscrecpt:remove", "wm:recpt:delete"]);
+        }
+        return Some(&["wm:miscrecpt:edit", "wm:recpt:edit"]);
+    }
+    if path == "/api/v1/erp/wm/transfer" || path.starts_with("/api/v1/erp/wm/transfer/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:transfer:export", "wm:transfer:list"]);
+        }
+        if path.ends_with("/takeoff/cancel") {
+            return Some(&["wm:transfer:cancelTakeoff"]);
+        }
+        if path == "/api/v1/erp/wm/transfer" && is_post {
+            return Some(&["wm:transfer:add"]);
+        }
+        if is_del {
+            return Some(&["wm:transfer:remove", "wm:transfer:delete"]);
+        }
+        return Some(&["wm:transfer:edit"]);
+    }
+    if path == "/api/v1/erp/wm/salesIssue" || path.starts_with("/api/v1/erp/wm/salesIssue/") {
+        if path.ends_with("/export") {
+            return Some(&["wm:salesIssue:export", "erp:issue:list"]);
+        }
+        if path.starts_with("/api/v1/erp/wm/salesIssue/confirm/") {
+            return Some(&["wm:salesIssue:confirm", "erp:issue:confirm"]);
+        }
+        if path.starts_with("/api/v1/erp/wm/salesIssue/complete/") {
+            return Some(&["wm:salesIssue:complete", "erp:issue:complete"]);
+        }
+        if path.ends_with("/oqc") && is_post {
+            return Some(&["wm:salesIssue:confirm", "erp:issue:confirm"]);
+        }
+        if path == "/api/v1/erp/wm/salesIssue" && is_post {
+            return Some(&["wm:salesIssue:add", "erp:issue:add"]);
+        }
+        if is_del {
+            return Some(&["wm:salesIssue:remove", "erp:issue:delete"]);
+        }
+        return Some(&["wm:salesIssue:edit", "erp:issue:edit"]);
+    }
+    if path == "/api/v1/erp/wm/reservation" || path.starts_with("/api/v1/erp/wm/reservation/") {
+        if path.ends_with("/reserve") && is_post {
+            return Some(&["wm:reservation:add"]);
+        }
+        return Some(&["wm:reservation:edit", "wm:reservation:release"]);
+    }
     // 字典 / 参数管理（读权限由 requirement 的 system:dict:/system:config: 前缀控制）
     if path.starts_with("/api/v1/system/dicts") {
         if is_post {

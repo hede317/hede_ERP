@@ -603,3 +603,14 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | `phase26_test.py` 38/38（planHash 变更/命令幂等重放/冲突/数量超限/物料码与库位不符拒绝/未核对完成拒绝/ERP 已过账不重复扣库/PDA 完成过账写 SALES_OUT/序列物料拒绝/buyer 403/keeper 准备库位/t2admin 隔离）；`e2e_phase23.py` 12/12（销售出库标签页准备库位→扫码核对→完成 + 英文/RTL）；后端 26 套 1,875 项、前端 23 套 549 项、`cargo test` 18 项通过 |
 | 覆盖变化 | 接口方法 768→773（+5）；精确匹配 225→230（+5）；控制器级命中 108（863 接口）；`erp/wm` 精确匹配 206→211、缺口 109→104、缺口积分 141.7→135.2 |
 | 已知边界 | 仅支持普通物料（非 SN/非严格追踪），原版严格 SN 适配器、OQC 放行 `shipmentOqcRequired` 流程、逐用户核对隔离（当前按单据汇总已核对量）与计划下载证据包/哈希链未实现；ERP 确认已过账的单据在 PDA 完成时不重复扣库（与当前 ERP confirm 语义对齐） |
+
+## Day 21 批次：erp/wm 台账/预留/可供量/单据原版路径闭环（2026-12-22）
+
+| 项 | 内容 |
+| --- | --- |
+| 范围 | Batch B-6 继续 `erp/wm`：9 个 Controller / 58 条原版路径接口 —— WmMaterialStockController 7（列表/导出/详情/分类库存 + 新增/修改/删除按原版拒绝）、WmMaterialStockTxController 6（列表/导出/详情 + 三直写拒绝）、WmStockReservationController 5（明细/汇总/FIFO 手工销售预留/释放/可用量）、WmStockAvailabilityController 1（`STOCK_ELIGIBILITY_V3` 可供解释）、WmWarehouseTwinController 2（孪生快照 + STOCK/SN 单项）、WmMiscIssueController 7 / WmMiscRecptController 7（CRUD + 导出 + 执行过账幂等/缺料回滚）、WmTransferController 10（CRUD + 导出 + 提交审批/proc + 执行过账 + 撤销下架）、WmSalesIssueController 13（CRUD + 导出 + 提交/确认/完成 + OQC 申请/查询/复检 + 拣货更正 + 严格 SN 出库 + 禁重复扣库） |
+| 权限与词条 | `rbac.rs` 原版按钮权限映射并兼容旧 `erp:stock:*`/`erp:issue:*`/`wm:issue:*`/`wm:recpt:*` 权限点；`common/src/i18n.rs` 新增 72 个 `wm.*` 六语言键（静态 294→366）；无新增菜单/迁移，静态库仍为 462 菜单（6+113+343）/ 6,096 词条 1,016 键 / 671 表 |
+| 前端 | 新增 `wm6.js`：库存台账行「可用量」弹窗（在库/预留/合格/冻结/过期与逐批原因）、仓库设置行「孪生」弹窗（库位统计/库区库位状态/库存明细）；`WM6_TEXTS` 21 键 × 6 语言；`build.mjs` 复制 17 个文件、`workspace.html` 引用 `wm6.js`；既有单据页保持旧 REST 路径不变 |
+| 验收 | `phase27_test.py` 123/123（58 接口正反路径、OQC 凭证状态机、拣货更正、严格 SN `wm_document_sn` 占用互斥、预留 FIFO/释放、租户隔离与 buyer 403）；`e2e_phase24.py` 18/18（zh/en/ur RTL + 2 弹窗 + 5 个既有单据页回归）；干净库后端 27 套 1,998 项 + `cargo test` 18 项全绿；前端 24 套 567 项中 23 套顺序通过，`e2e_phase22.py` 整套顺序运行时偶发 toast 等待超时（与 Day 20 相同，单独复验 15/15 通过） |
+| 覆盖变化 | 接口方法 773→831（+58）；精确匹配 230→288（+58）；控制器级命中 108（863 接口）；`erp/wm` 精确匹配 211→269/315（85.4%）、缺口 104→46、缺口积分 135.2→59.8；剩余 46 接口：认证收货与冲回 17、委外收发 19、SN 身份剩余/序列选择/追溯授权/收货金额更正 10 |
+| 已知边界 | 预留台账不处理 `RETURN_RESERVE` 正恢复（遇历史恢复流水失败关闭）；调拨撤销下架按原版归位凭据结构校验并清空 `takeoff_qty`，未重建 PDA 下架占用流水；OQC 检验结果原版经 MQTT 回写，本实现保留 `wm_sales_issue_oqc` 凭证表与 QUALIFIED 门禁，由外部/测试直接落库；严格 SN 仅支持整件（1 件 = 1 SN）；销售出库拣货更正的 `detail_version` 采用行内容确定性摘要并在详情行返回；成本字段脱敏与估值/金额更正权限联动尚未包含收货金额更正独立审计表关联 |

@@ -211,7 +211,7 @@ async fn insert_move_tx(
 }
 
 /// 将一个库位/批次的可用库存移到另一库位；FEFO 扣减并按账面成本结转，写双向流水。
-async fn move_stock(
+pub(crate) async fn move_stock(
     conn: &mut PgConnection,
     tenant: &str,
     user_id: i64,

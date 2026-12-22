@@ -928,6 +928,7 @@
           '<td class="num">' + esc(formatQty(s.reserved_quantity)) + "</td>" +
           '<td class="num">' + esc(formatQty(s.available_quantity)) + "</td>" +
           "<td>" + esc(s.base_uom_name || "—") + "</td>" +
+          '<td class="actions-cell"><button type="button" class="btn-link" data-avail-material="' + esc(String(s.material_id || "")) + '" data-avail-warehouse="' + esc(String(s.warehouse_id || "")) + '" data-avail-name="' + esc((s.material_code || "") + " " + (s.material_name || "")) + '">' + esc(t("wmAvailability")) + "</button></td>" +
           "</tr>"
         );
       })
@@ -954,9 +955,9 @@
       "</div>" +
       '<div class="table-wrap"><table><thead><tr>' +
       "<th>" + esc(t("colMaterialCode")) + "</th><th>" + esc(t("colMaterialName")) + "</th><th>" + esc(t("colSpec")) + "</th><th>" + esc(t("colWarehouse")) + "</th>" +
-      "<th>" + esc(t("colLocation")) + '</th><th class="num">' + esc(t("colStockQty")) + '</th><th class="num">' + esc(t("colReservedQty")) + '</th><th class="num">' + esc(t("colAvailableQty")) + "</th><th>" + esc(t("colUnit")) + "</th>" +
+      "<th>" + esc(t("colLocation")) + '</th><th class="num">' + esc(t("colStockQty")) + '</th><th class="num">' + esc(t("colReservedQty")) + '</th><th class="num">' + esc(t("colAvailableQty")) + "</th><th>" + esc(t("colUnit")) + "</th><th>" + esc(t("actions")) + "</th>" +
       "</tr></thead><tbody>" +
-      (rows || '<tr><td colspan="9" class="empty">' + esc(t("noData")) + "</td></tr>") +
+      (rows || '<tr><td colspan="10" class="empty">' + esc(t("noData")) + "</td></tr>") +
       "</tbody></table></div>" +
       pagerHtml("stock", stockState.page, pages, total) +
       "</section>";
@@ -979,6 +980,17 @@
       stockState.inStock = false;
       stockState.page = 1;
       reload();
+    });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-avail-material]"), function (button) {
+      button.addEventListener("click", function () {
+        if (root.wmOpenAvailability) {
+          root.wmOpenAvailability(
+            button.getAttribute("data-avail-material"),
+            button.getAttribute("data-avail-warehouse"),
+            button.getAttribute("data-avail-name")
+          );
+        }
+      });
     });
   }
 

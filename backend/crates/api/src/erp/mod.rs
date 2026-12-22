@@ -34,6 +34,9 @@ pub mod wm_ops;
 pub mod wm_pda;
 pub mod wm_prod;
 pub mod wm_recv;
+pub mod wm_stockx;
+pub mod wm_miscdocs;
+pub mod wm_salesdocs;
 
 use axum::routing::{get, post, put};
 use axum::Router;
@@ -596,6 +599,73 @@ pub fn router() -> Router<AppState> {
         .route("/wm/productionrecpt", post(wm_prod::recpt_create).put(wm_prod::recpt_update))
         .route("/wm/productionrecpt/{recptId}", get(wm_prod::recpt_get).delete(wm_prod::recpt_remove))
         .route("/wm/productionrecpt-ordinary/execute/{recptId}", put(wm_prod::recpt_ordinary_execute))
+        // ---- Day 21 / Batch B-6：erp/wm 台账/预留/可供量/孪生/单据原版路径闭环（58 接口） ----
+        .route("/wm/stock/list", get(wm_stockx::stock_list))
+        .route("/wm/stock/export", post(wm_stockx::stock_export))
+        .route("/wm/stock/availability", get(wm_stockx::stock_availability))
+        .route("/wm/stock/categoryStocks/{category_ids}", get(wm_stockx::stock_category_stocks))
+        .route(
+            "/wm/stock/{stock_id}",
+            get(wm_stockx::stock_get).delete(wm_stockx::stock_remove),
+        )
+        .route("/wm/stock", post(wm_stockx::stock_add).put(wm_stockx::stock_update))
+        .route("/wm/stocktx/list", get(wm_stockx::stocktx_list))
+        .route("/wm/stocktx/export", post(wm_stockx::stocktx_export))
+        .route(
+            "/wm/stocktx/{tx_id}",
+            get(wm_stockx::stocktx_get).delete(wm_stockx::stocktx_remove),
+        )
+        .route("/wm/stocktx", post(wm_stockx::stocktx_add).put(wm_stockx::stocktx_update))
+        .route("/wm/reservation/list", get(wm_stockx::reservation_list))
+        .route("/wm/reservation/summary", get(wm_stockx::reservation_summary))
+        .route("/wm/reservation/reserve", post(wm_stockx::reservation_reserve))
+        .route("/wm/reservation/unreserve", post(wm_stockx::reservation_unreserve))
+        .route("/wm/reservation/available/{material_id}", get(wm_stockx::reservation_available))
+        .route("/wm/warehouse/{id}/twin", get(wm_stockx::warehouse_twin))
+        .route("/wm/warehouse/{id}/twin/items/{kind}/{item_id}", get(wm_stockx::warehouse_twin_item))
+        .route("/wm/miscissue/list", get(wm_miscdocs::misc_issue_list))
+        .route("/wm/miscissue/export", post(wm_miscdocs::misc_issue_export))
+        .route("/wm/miscissue/execute/{issue_id}", put(wm_miscdocs::misc_issue_execute))
+        .route(
+            "/wm/miscissue/{issue_id}",
+            get(wm_miscdocs::misc_issue_get).delete(wm_miscdocs::misc_issue_remove),
+        )
+        .route("/wm/miscissue", post(wm_miscdocs::misc_issue_create).put(wm_miscdocs::misc_issue_update))
+        .route("/wm/miscrecpt/list", get(wm_miscdocs::misc_recpt_list))
+        .route("/wm/miscrecpt/export", post(wm_miscdocs::misc_recpt_export))
+        .route("/wm/miscrecpt/execute/{recpt_id}", put(wm_miscdocs::misc_recpt_execute))
+        .route(
+            "/wm/miscrecpt/{recpt_id}",
+            get(wm_miscdocs::misc_recpt_get).delete(wm_miscdocs::misc_recpt_remove),
+        )
+        .route("/wm/miscrecpt", post(wm_miscdocs::misc_recpt_create).put(wm_miscdocs::misc_recpt_update))
+        .route("/wm/transfer/list", get(wm_miscdocs::transfer_list))
+        .route("/wm/transfer/export", post(wm_miscdocs::transfer_export))
+        .route("/wm/transfer/execute/{transfer_id}", put(wm_miscdocs::transfer_execute))
+        .route("/wm/transfer/{transfer_id}/takeoff/cancel", put(wm_miscdocs::transfer_cancel_takeoff))
+        .route("/wm/transfer/{transfer_id}/submit", post(wm_miscdocs::transfer_submit))
+        .route("/wm/transfer/{transfer_id}/proc", get(wm_miscdocs::transfer_proc))
+        .route(
+            "/wm/transfer/{transfer_id}",
+            get(wm_miscdocs::transfer_get).delete(wm_miscdocs::transfer_remove),
+        )
+        .route("/wm/transfer", post(wm_miscdocs::transfer_create).put(wm_miscdocs::transfer_update))
+        .route("/wm/salesIssue/list", get(wm_salesdocs::sales_issue_list))
+        .route("/wm/salesIssue/export", post(wm_salesdocs::sales_issue_export))
+        .route("/wm/salesIssue/confirm/{issue_id}", put(wm_salesdocs::sales_issue_confirm))
+        .route("/wm/salesIssue/complete/{issue_id}", put(wm_salesdocs::sales_issue_complete))
+        .route(
+            "/wm/salesIssue/{issue_id}/oqc",
+            get(wm_salesdocs::sales_issue_oqc_receipts).post(wm_salesdocs::sales_issue_oqc_prepare),
+        )
+        .route("/wm/salesIssue/{issue_id}/picking", put(wm_salesdocs::sales_issue_picking))
+        .route("/wm/salesIssue/{issue_id}/submit", post(wm_salesdocs::sales_issue_submit))
+        .route("/wm/salesIssue/{issue_id}/proc", get(wm_salesdocs::sales_issue_proc))
+        .route(
+            "/wm/salesIssue/{issue_id}",
+            get(wm_salesdocs::sales_issue_get).delete(wm_salesdocs::sales_issue_remove),
+        )
+        .route("/wm/salesIssue", post(wm_salesdocs::sales_issue_create).put(wm_salesdocs::sales_issue_update))
 }
 
 pub(crate) fn page_params(page: Option<i64>, page_size: Option<i64>) -> (i64, i64) {

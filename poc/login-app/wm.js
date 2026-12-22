@@ -307,6 +307,7 @@
     var reload = function () { return renderWarehouses(container); };
     var rows = items.map(function (r) {
       var actions = "";
+      if (can("wm:warehouse:query") || can("wm:warehouse:list")) actions += '<button type="button" class="btn-link" data-act="twin" data-id="' + esc(String(r.warehouse_id)) + '">' + esc(t("wmTwin")) + "</button>";
       if (can("wm:warehouse:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(String(r.warehouse_id)) + '">' + esc(t("edit")) + "</button>";
       if (can("wm:warehouse:remove")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(String(r.warehouse_id)) + '">' + esc(t("delete")) + "</button>";
       return (
@@ -354,6 +355,7 @@
         var act = button.getAttribute("data-act");
         var row = byId[id];
         try {
+          if (act === "twin" && root.wmOpenTwin) { root.wmOpenTwin(id, row ? row.warehouse_name : ""); return; }
           if (act === "edit") { openWarehouseEditor(row, reload); return; }
           if (!(await root.confirm(t("confirmDeleteMsg"), t("delete"), true))) return;
           await api("DELETE", "/api/v1/erp/wm/warehouse/" + encodeURIComponent(id));

@@ -1,4 +1,7 @@
 pub mod bill;
+pub mod bd_master;
+pub mod bd_engineering;
+pub mod bd_report;
 pub mod bpmn;
 pub mod mes_ext;
 pub mod more_ext;
@@ -59,6 +62,139 @@ pub fn router() -> Router<AppState> {
             get(material::get).delete(material::remove),
         )
         .route("/bd/material", post(material::create).put(material::update))
+        // ==================== Day 27 / Batch B-10：erp/bd 基础资料 1:1 复刻 ====================
+        // 物料补充：导出 / 单位选项 / 编码重生成
+        .route("/bd/material/export", post(bd_master::material_export))
+        .route("/bd/material/unit-options", get(bd_master::material_unit_options))
+        .route("/bd/material/{material_id}/regenerate-code", put(bd_master::material_regenerate_code))
+        // 供应商
+        .route("/bd/vendor/list", get(bd_master::vendor_list))
+        .route("/bd/vendor/export", post(bd_master::vendor_export))
+        .route("/bd/vendor/assignment/departments", get(bd_master::vendor_departments))
+        .route("/bd/vendor/assignment/people", get(bd_master::vendor_people))
+        .route("/bd/vendor/{id}/edit", get(bd_master::vendor_edit))
+        .route("/bd/vendor/{id}", get(bd_master::vendor_get).delete(bd_master::vendor_remove))
+        .route("/bd/vendor", post(bd_master::vendor_create).put(bd_master::vendor_update))
+        // 客户
+        .route("/bd/client/list", get(bd_master::client_list))
+        .route("/bd/client/export", post(bd_master::client_export))
+        .route("/bd/client/assignment/departments", get(bd_master::client_departments))
+        .route("/bd/client/assignment/people", get(bd_master::client_people))
+        .route("/bd/client/{id}/edit", get(bd_master::client_edit))
+        .route("/bd/client/{id}", get(bd_master::client_get).delete(bd_master::client_remove))
+        .route("/bd/client", post(bd_master::client_create).put(bd_master::client_update))
+        // 物料分类
+        .route("/bd/category/list", get(bd_master::category_list))
+        .route("/bd/category/export", post(bd_master::category_export))
+        .route("/bd/category/allChildrenIds/{ids}", get(bd_master::category_all_children))
+        .route("/bd/category/list/exclude/{category_id}", get(bd_master::category_list_exclude))
+        .route("/bd/category/{id}/move", put(bd_master::category_move))
+        .route("/bd/category/{id}/status", put(bd_master::category_status))
+        .route("/bd/category/{id}", get(bd_master::category_get).delete(bd_master::category_remove))
+        .route("/bd/category", post(bd_master::category_create).put(bd_master::category_update))
+        // 计量单位
+        .route("/bd/measure/list", get(bd_master::uom_list))
+        .route("/bd/measure/export", post(bd_master::uom_export))
+        .route("/bd/measure/all", get(bd_master::uom_all))
+        .route("/bd/measure/byPrimary/{primary_id}", get(bd_master::uom_by_primary))
+        .route("/bd/measure/categories", get(bd_master::uom_categories))
+        .route("/bd/measure/quantity-context", get(bd_master::measure_quantity_context))
+        .route("/bd/measure/{id}/confirm-quantity", post(bd_master::uom_confirm_quantity))
+        .route("/bd/measure/{id}", get(bd_master::uom_get).delete(bd_master::uom_remove))
+        .route("/bd/measure", post(bd_master::uom_create).put(bd_master::uom_update))
+        // 车间
+        .route("/bd/workshop/list", get(bd_master::workshop_list))
+        .route("/bd/workshop/export", post(bd_master::workshop_export))
+        .route("/bd/workshop/assignment/departments", get(bd_master::workshop_departments))
+        .route("/bd/workshop/assignment/managers", get(bd_master::workshop_managers))
+        .route("/bd/workshop/{id}/edit", get(bd_master::workshop_edit))
+        .route("/bd/workshop/{id}", get(bd_master::workshop_get).delete(bd_master::workshop_remove))
+        .route("/bd/workshop", post(bd_master::workshop_create).put(bd_master::workshop_update))
+        // 工位
+        .route("/bd/workstation/list", get(bd_master::workstation_list))
+        .route("/bd/workstation/export", post(bd_master::workstation_export))
+        .route("/bd/workstation/workshop-options", get(bd_master::workstation_workshop_options))
+        .route("/bd/workstation/{id}/edit", get(bd_master::workstation_edit))
+        .route("/bd/workstation/{id}", get(bd_master::workstation_get).delete(bd_master::workstation_remove))
+        .route("/bd/workstation", post(bd_master::workstation_create).put(bd_master::workstation_update))
+        // 工序
+        .route("/bd/process/list", get(bd_master::process_list))
+        .route("/bd/process/export", post(bd_master::process_export))
+        .route("/bd/process/{id}", get(bd_master::process_get).delete(bd_master::process_remove))
+        .route("/bd/process", post(bd_master::process_create).put(bd_master::process_update))
+        // 序列号规则
+        .route("/bd/serial-number-rule/list", get(bd_master::serial_rule_list))
+        .route("/bd/serial-number-rule/export", post(bd_master::serial_rule_export))
+        .route("/bd/serial-number-rule/options", get(bd_master::serial_rule_options))
+        .route("/bd/serial-number-rule/preview", post(bd_master::serial_rule_preview))
+        .route("/bd/serial-number-rule/{id}/default", put(bd_master::serial_rule_default))
+        .route("/bd/serial-number-rule/{id}", get(bd_master::serial_rule_get).delete(bd_master::serial_rule_remove))
+        .route("/bd/serial-number-rule", post(bd_master::serial_rule_create).put(bd_master::serial_rule_update))
+        // 分类属性
+        .route("/bd/category-attr/list", get(bd_master::category_attr_list))
+        .route("/bd/category-attr/{id}", get(bd_master::category_attr_get).delete(bd_master::category_attr_remove))
+        .route("/bd/category-attr", post(bd_master::category_attr_create).put(bd_master::category_attr_update))
+        // 物料供应商
+        .route("/bd/materialVendor/list", get(bd_master::material_vendor_list))
+        .route("/bd/materialVendor/export", post(bd_master::material_vendor_export))
+        .route("/bd/materialVendor/options/materials", get(bd_master::material_vendor_options_materials))
+        .route("/bd/materialVendor/options/vendors", get(bd_master::material_vendor_options_vendors))
+        .route("/bd/materialVendor/{id}/confirm-terms", post(bd_master::material_vendor_confirm_terms))
+        .route("/bd/materialVendor/{id}/terms-unit", get(bd_master::material_vendor_terms_unit))
+        .route("/bd/materialVendor/{id}", get(bd_master::material_vendor_get).delete(bd_master::material_vendor_remove))
+        .route("/bd/materialVendor", post(bd_master::material_vendor_create).put(bd_master::material_vendor_update))
+        // 物料属性值
+        .route(
+            "/bd/material-attr-value/{material_id}",
+            get(bd_master::material_attr_value_list)
+                .post(bd_master::material_attr_value_save)
+                .delete(bd_master::material_attr_value_remove),
+        )
+        // 物料供应商价格报表
+        .route("/bd/materialVendor/report/priceComparison", get(bd_report::price_comparison))
+        .route("/bd/materialVendor/report/priceRanking", get(bd_report::price_ranking))
+        .route("/bd/materialVendor/report/priceTrend", get(bd_report::price_trend))
+        .route("/bd/materialVendor/report/vendorMaterials", get(bd_report::vendor_materials))
+        .route("/bd/materialVendor/report/export", post(bd_report::report_export))
+        // BOM 主表
+        .route("/bd/bom/list", get(bd_engineering::bom_list))
+        .route("/bd/bom/export", post(bd_engineering::bom_export))
+        .route("/bd/bom/compare", get(bd_engineering::bom_compare))
+        .route("/bd/bom/children/{bom_id}", get(bd_engineering::bom_children))
+        .route("/bd/bom/copy/{source_bom_id}", post(bd_engineering::bom_copy))
+        .route("/bd/bom/costRollup/{bom_id}", get(bd_engineering::bom_cost_rollup))
+        .route("/bd/bom/explode/{bom_id}", get(bd_engineering::bom_explode))
+        .route("/bd/bom/indented/{bom_id}", get(bd_engineering::bom_indented))
+        .route("/bd/bom/tree/{bom_id}", get(bd_engineering::bom_tree))
+        .route("/bd/bom/verify/{bom_id}", get(bd_engineering::bom_verify))
+        .route("/bd/bom/whereUsed/{material_id}", get(bd_engineering::bom_where_used))
+        .route("/bd/bom/activateVersion/{bom_id}", put(bd_engineering::bom_activate_version))
+        .route("/bd/bom/{id}", get(bd_engineering::bom_get).delete(bd_engineering::bom_remove))
+        .route("/bd/bom", post(bd_engineering::bom_create).put(bd_engineering::bom_update))
+        // BOM 明细
+        .route("/bd/bom/detail/list", get(bd_engineering::bom_detail_list))
+        .route("/bd/bom/detail/export", post(bd_engineering::bom_detail_export))
+        .route("/bd/bom/detail/batch", post(bd_engineering::bom_detail_batch))
+        .route("/bd/bom/detail/bom/{bom_id}", get(bd_engineering::bom_detail_by_bom))
+        .route("/bd/bom/detail/{id}", get(bd_engineering::bom_detail_get).delete(bd_engineering::bom_detail_remove))
+        .route("/bd/bom/detail", post(bd_engineering::bom_detail_create).put(bd_engineering::bom_detail_update))
+        // BOM 替代料
+        .route("/bd/bom/alternative/list/{detail_id}", get(bd_engineering::bom_alt_list_by_detail))
+        .route("/bd/bom/alternative/bom/{bom_id}", get(bd_engineering::bom_alt_by_bom))
+        .route("/bd/bom/alternative/available/{detail_id}", get(bd_engineering::bom_alt_available))
+        .route("/bd/bom/alternative/batch", post(bd_engineering::bom_alt_batch))
+        .route("/bd/bom/alternative/{ids}", axum::routing::delete(bd_engineering::bom_alt_remove))
+        // 工艺路线
+        .route("/bd/routing/list", get(bd_engineering::routing_list))
+        .route("/bd/routing/export", post(bd_engineering::routing_export))
+        .route("/bd/routing/checkCodeVersion", get(bd_engineering::routing_check_code_version))
+        .route("/bd/routing/stepOptions", get(bd_engineering::routing_step_options))
+        .route("/bd/routing/current/{material_id}", get(bd_engineering::routing_current))
+        .route("/bd/routing/steps/{routing_id}", get(bd_engineering::routing_steps_by_routing))
+        .route("/bd/routing/verify/{routing_id}", get(bd_engineering::routing_verify))
+        .route("/bd/routing/activateVersion/{routing_id}", put(bd_engineering::routing_activate_version))
+        .route("/bd/routing/{id}", get(bd_engineering::routing_get).delete(bd_engineering::routing_remove))
+        .route("/bd/routing", post(bd_engineering::routing_create).put(bd_engineering::routing_update))
         .route("/so/orderheader/list", get(sales_order::list))
         .route(
             "/so/orderheader/listLine/{so_no}",

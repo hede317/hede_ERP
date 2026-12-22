@@ -168,7 +168,7 @@ pub fn camel(col: &str) -> String {
     out
 }
 
-fn cast(kind: Kind) -> &'static str {
+pub(crate) fn cast(kind: Kind) -> &'static str {
     match kind {
         Kind::Text => "text",
         Kind::Date | Kind::OptDate => "timestamptz",
@@ -177,7 +177,7 @@ fn cast(kind: Kind) -> &'static str {
     }
 }
 
-fn body_text(body: &Value, key: &str) -> Option<String> {
+pub(crate) fn body_text(body: &Value, key: &str) -> Option<String> {
     let camel_key = camel(key);
     let raw = body.get(&camel_key).or_else(|| body.get(key));
     match raw {
@@ -196,7 +196,7 @@ fn body_text(body: &Value, key: &str) -> Option<String> {
     }
 }
 
-fn field_value(locale: Locale, body: &Value, field: &Field) -> Result<Option<String>, ApiError> {
+pub(crate) fn field_value(locale: Locale, body: &Value, field: &Field) -> Result<Option<String>, ApiError> {
     let raw = body_text(body, field.col);
     match field.kind {
         Kind::Text => {
@@ -308,7 +308,7 @@ async fn header_values(
     Ok(cols)
 }
 
-fn push_param(
+pub(crate) fn push_param(
     cols: &mut Vec<String>,
     vals: &mut Vec<String>,
     params: &mut Vec<Option<String>>,
@@ -350,12 +350,19 @@ async fn insert_header(
         params.push(Some(no));
         vals.push(format!("${}", params.len()));
     }
-    if !spec.status_col.is_empty() {
+    let status_in_fields = spec
+        .fields
+        .iter()
+        .any(|field| !spec.status_col.is_empty() && field.col == spec.status_col);
+    if !spec.status_col.is_empty() && !status_in_fields {
         cols.push(spec.status_col.to_string());
         vals.push(format!("'{}'", spec.initial_status));
     }
     let values = header_values(conn, locale, spec, body).await?;
-    for (col, value) in values {
+    for (col, mut value) in values {
+        if !spec.status_col.is_empty() && col == spec.status_col && value.is_none() {
+            value = Some(spec.initial_status.to_string());
+        }
         let cast_sql = spec
             .fields
             .iter()
@@ -949,7 +956,7 @@ pub async fn list(
     if !spec.status_col.is_empty() {
         let idx = count_params.len() + 1;
         where_sql.push_str(&format!(
-            " AND (CAST(${idx} AS text) IS NULL OR {}.{} = ${idx})",
+            " AND (CAST(${idx} AS text) IS NULL OR CAST({}.{} AS text) = ${idx})",
             spec.table, spec.status_col
         ));
         count_params.push(status.clone());
@@ -1038,6 +1045,24 @@ pub async fn update(
     Ok(Json(ApiEnvelope::ok(row)))
 }
 
+/// 原版主数据 PUT 习惯：主键放在请求体而不是路径（如 `PUT /erp/bd/vendor`）。
+pub async fn update_root(
+    state: State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    body: Value,
+    spec: &'static BillSpec,
+    tenant: &str,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let id = body
+        .get(&camel(spec.pk))
+        .or_else(|| body.get(spec.pk))
+        .and_then(util::value_as_i64)
+        .ok_or_else(|| util::bad(locale, "bill.required"))?;
+    update(state, headers, query, id, body, spec, tenant).await
+}
+
 pub async fn remove(
     state: State<AppState>,
     headers: HeaderMap,
@@ -1068,6 +1093,51 @@ pub async fn remove(
     }
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(json!({ "deleted": 1 }))))
+}
+
+/// 原版批量删除：路径参数为逗号分隔主键（如 `DELETE /erp/bd/vendor/1,2,3`）。
+pub async fn remove_many(
+    state: State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    ids: String,
+    spec: &'static BillSpec,
+    tenant: &str,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let parsed: Result<Vec<i64>, _> = ids
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::parse::<i64>)
+        .collect();
+    let parsed = parsed.map_err(|_| util::bad(locale, "bill.required"))?;
+    if parsed.is_empty() {
+        return Err(util::bad(locale, "bill.required"));
+    }
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let mut deleted = 0i64;
+    for id in parsed {
+        let sql = format!(
+            "UPDATE {} SET del_flag = '1', update_time = now() WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{}",
+            spec.table,
+            spec.pk,
+            tenant_and(spec.table, tenant)
+        );
+        deleted += util::exec(conn, &sql, &[util::opt(id)]).await? as i64;
+        if let Some(lines) = &spec.lines {
+            let line_sql = format!(
+                "UPDATE {} SET del_flag = '1', update_time = now() WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{}",
+                lines.table,
+                lines.fk,
+                tenant_and(lines.table, tenant)
+            );
+            util::exec(conn, &line_sql, &[util::opt(id)]).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({ "deleted": deleted }))))
 }
 
 pub async fn action(

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 21:30:34",
+  "generated_at": "2026-12-22 22:21:59",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,18 +7,169 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 976,
+    "current_routes": 1114,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 433,
-    "controller_matched_endpoints": 958,
-    "controllers_matched": 122,
+    "exact_matched_endpoints": 571,
+    "controller_matched_endpoints": 1059,
+    "controllers_matched": 135,
     "matched_tables": 639,
     "excluded_families": [
-      "demo"
+      "campus",
+      "common",
+      "demo",
+      "erp/cv",
+      "generator",
+      "online"
     ],
-    "excluded_endpoints": 75,
-    "active_endpoints": 2600
+    "excluded_endpoints": 159,
+    "lightweight_families": [
+      "ai",
+      "erp/ai",
+      "im",
+      "iot",
+      "pay"
+    ],
+    "lightweight_endpoints": 515,
+    "must_replicate_endpoints": 2001,
+    "active_endpoints": 2516,
+    "functional_matched_endpoints": 438,
+    "tier_endpoints": {
+      "T1": 872,
+      "T2": 1129,
+      "T3": 674
+    },
+    "tier_exact_matched": {
+      "T1": 566,
+      "T2": 5,
+      "T3": 0
+    }
+  },
+  "tiers": {
+    "T1": {
+      "tier": "T1",
+      "label": "ERP 核心主链",
+      "families": [
+        "erp/bd",
+        "erp/dashboard",
+        "erp/fin",
+        "erp/po",
+        "erp/prd",
+        "erp/pu",
+        "erp/so",
+        "erp/wm"
+      ],
+      "endpoints": 872,
+      "matched": 566,
+      "functional_matched": 135,
+      "crud_total": {
+        "detail": 127,
+        "business": 407,
+        "delete": 74,
+        "query": 80,
+        "io": 64,
+        "write": 120
+      },
+      "crud_matched": {
+        "detail": 96,
+        "business": 224,
+        "delete": 52,
+        "query": 53,
+        "io": 47,
+        "write": 94
+      },
+      "crud_functional": {
+        "business": 84,
+        "detail": 18,
+        "delete": 13,
+        "write": 20
+      },
+      "business_total": 407,
+      "business_missing": 99,
+      "crud_endpoints": 465,
+      "crud_covered": 393
+    },
+    "T2": {
+      "tier": "T2",
+      "label": "制造 / 中台 / 系统",
+      "families": [
+        "admin",
+        "erp/sch",
+        "flow",
+        "mes",
+        "report",
+        "station",
+        "system",
+        "workflow"
+      ],
+      "endpoints": 1129,
+      "matched": 5,
+      "functional_matched": 226,
+      "crud_total": {
+        "business": 626,
+        "query": 109,
+        "write": 78,
+        "detail": 176,
+        "delete": 87,
+        "io": 53
+      },
+      "crud_matched": {
+        "write": 2,
+        "query": 1,
+        "business": 2
+      },
+      "crud_functional": {
+        "business": 175,
+        "query": 1,
+        "write": 19,
+        "delete": 12,
+        "detail": 18,
+        "io": 1
+      },
+      "business_total": 626,
+      "business_missing": 449,
+      "crud_endpoints": 503,
+      "crud_covered": 54
+    },
+    "T3": {
+      "tier": "T3",
+      "label": "外围 / 可裁剪",
+      "families": [
+        "ai",
+        "campus",
+        "common",
+        "demo",
+        "erp/ai",
+        "erp/cv",
+        "generator",
+        "im",
+        "iot",
+        "online",
+        "pay"
+      ],
+      "endpoints": 674,
+      "matched": 0,
+      "functional_matched": 77,
+      "crud_total": {
+        "query": 53,
+        "business": 449,
+        "detail": 79,
+        "delete": 46,
+        "write": 35,
+        "io": 12
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "detail": 17,
+        "business": 43,
+        "write": 9,
+        "delete": 8
+      },
+      "business_total": 449,
+      "business_missing": 406,
+      "crud_endpoints": 225,
+      "crud_covered": 34
+    }
   },
   "families": {
     "admin": {
@@ -27,11 +178,33 @@
       "endpoints": 40,
       "endpoints_in_matched_controllers": 25,
       "exact_matched": 4,
+      "functional_matched": 20,
       "missing": 36,
       "cur_family_endpoints": 142,
       "status": "部分实现（控制器对应）",
+      "tier": "T2",
+      "disposition": "must",
       "excluded": false,
       "score": 36.0,
+      "crud_total": {
+        "business": 26,
+        "query": 3,
+        "write": 3,
+        "detail": 6,
+        "delete": 2
+      },
+      "crud_matched": {
+        "write": 2,
+        "query": 1,
+        "business": 1
+      },
+      "crud_functional": {
+        "business": 18,
+        "query": 1,
+        "write": 1
+      },
+      "business_total": 26,
+      "business_missing": 7,
       "missing_controllers": [
         "AppAuthController",
         "AppDashboardController",
@@ -49,73 +222,97 @@
           "method": "GET",
           "path": "/app/auth/smsCode",
           "controller": "AppAuthController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/app/auth/login",
           "controller": "AppAuthController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/app/auth/smsLogin",
           "controller": "AppAuthController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/app/auth/socialLogin",
           "controller": "AppAuthController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/app/auth/xcxLogin",
           "controller": "AppAuthController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/app/auth/getInfo",
           "controller": "AppAuthController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/app/auth/bindPhone",
           "controller": "AppAuthController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/app/auth/logout",
           "controller": "AppAuthController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/app/auth/tenant/list",
           "controller": "AppAuthController",
-          "perms": []
+          "perms": [],
+          "crud": "query",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/app/dashboard/overview",
           "controller": "AppDashboardController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/app/dashboard/my-workbench",
           "controller": "AppDashboardController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/app/workbench/reminders",
           "controller": "AppDashboardController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         }
       ]
     },
@@ -125,11 +322,24 @@
       "endpoints": 25,
       "endpoints_in_matched_controllers": 0,
       "exact_matched": 0,
+      "functional_matched": 0,
       "missing": 25,
       "cur_family_endpoints": 1,
-      "status": "同模块已起步（资源未对上）",
-      "excluded": false,
-      "score": 12.5,
+      "status": "排除不复刻（电子签章等通用组件，保持轻量）",
+      "tier": "T3",
+      "disposition": "excluded",
+      "excluded": true,
+      "score": 0.0,
+      "crud_total": {
+        "query": 4,
+        "business": 16,
+        "detail": 3,
+        "delete": 2
+      },
+      "crud_matched": {},
+      "crud_functional": {},
+      "business_total": 16,
+      "business_missing": 16,
       "missing_controllers": [
         "EsSealController",
         "EsSealGrantController",
@@ -144,7 +354,9 @@
           "controller": "EsSealController",
           "perms": [
             "system:sign:seal:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -152,7 +364,9 @@
           "controller": "EsSealController",
           "perms": [
             "system:sign:seal:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -160,7 +374,9 @@
           "controller": "EsSealController",
           "perms": [
             "system:sign:seal:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -168,7 +384,9 @@
           "controller": "EsSealController",
           "perms": [
             "system:sign:seal:add"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -176,7 +394,9 @@
           "controller": "EsSealController",
           "perms": [
             "system:sign:seal:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "DELETE",
@@ -184,7 +404,9 @@
           "controller": "EsSealController",
           "perms": [
             "system:sign:seal:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -192,7 +414,9 @@
           "controller": "EsSealController",
           "perms": [
             "system:sign:seal:status"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -200,7 +424,9 @@
           "controller": "EsSealController",
           "perms": [
             "system:sign:seal:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -208,7 +434,9 @@
           "controller": "EsSealGrantController",
           "perms": [
             "system:sign:grant:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -216,7 +444,9 @@
           "controller": "EsSealGrantController",
           "perms": [
             "system:sign:grant:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -224,7 +454,9 @@
           "controller": "EsSealGrantController",
           "perms": [
             "system:sign:grant:add"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -232,7 +464,9 @@
           "controller": "EsSealGrantController",
           "perms": [
             "system:sign:grant:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
@@ -242,11 +476,26 @@
       "endpoints": 246,
       "endpoints_in_matched_controllers": 0,
       "exact_matched": 0,
+      "functional_matched": 0,
       "missing": 246,
       "cur_family_endpoints": 15,
-      "status": "同模块已起步（资源未对上）",
+      "status": "保持轻量（不计入 1:1 缺口）",
+      "tier": "T3",
+      "disposition": "lightweight",
       "excluded": false,
-      "score": 246.0,
+      "score": 0.0,
+      "crud_total": {
+        "business": 157,
+        "detail": 35,
+        "query": 18,
+        "write": 13,
+        "delete": 19,
+        "io": 4
+      },
+      "crud_matched": {},
+      "crud_functional": {},
+      "business_total": 157,
+      "business_missing": 157,
       "missing_controllers": [
         "AiAbRunController",
         "AiAbTestController",
@@ -292,7 +541,9 @@
           "controller": "AiAbRunController",
           "perms": [
             "ai:abtest:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -300,7 +551,9 @@
           "controller": "AiAbRunController",
           "perms": [
             "ai:abtest:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -308,7 +561,9 @@
           "controller": "AiAbRunController",
           "perms": [
             "ai:abtest:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -316,7 +571,9 @@
           "controller": "AiAbRunController",
           "perms": [
             "ai:abtest:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -324,7 +581,9 @@
           "controller": "AiAbRunController",
           "perms": [
             "ai:abtest:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -332,7 +591,9 @@
           "controller": "AiAbRunController",
           "perms": [
             "ai:abtest:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -340,7 +601,9 @@
           "controller": "AiAbRunController",
           "perms": [
             "ai:abtest:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -348,7 +611,9 @@
           "controller": "AiAbRunController",
           "perms": [
             "ai:abtest:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -356,7 +621,9 @@
           "controller": "AiAbRunController",
           "perms": [
             "ai:abtest:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -364,7 +631,9 @@
           "controller": "AiAbTestController",
           "perms": [
             "ai:abtest:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -372,7 +641,9 @@
           "controller": "AiAbTestController",
           "perms": [
             "ai:abtest:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -380,7 +651,9 @@
           "controller": "AiAbTestController",
           "perms": [
             "ai:abtest:add"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         }
       ]
     },
@@ -390,11 +663,22 @@
       "endpoints": 6,
       "endpoints_in_matched_controllers": 0,
       "exact_matched": 0,
+      "functional_matched": 0,
       "missing": 6,
       "cur_family_endpoints": 6,
-      "status": "同模块已起步（资源未对上）",
-      "excluded": false,
-      "score": 4.2,
+      "status": "排除不复刻（园区演示数据）",
+      "tier": "T3",
+      "disposition": "excluded",
+      "excluded": true,
+      "score": 0.0,
+      "crud_total": {
+        "business": 5,
+        "detail": 1
+      },
+      "crud_matched": {},
+      "crud_functional": {},
+      "business_total": 5,
+      "business_missing": 5,
       "missing_controllers": [
         "CampusController"
       ],
@@ -403,7 +687,9 @@
           "method": "GET",
           "path": "/system/campus/scenes",
           "controller": "CampusController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -411,7 +697,9 @@
           "controller": "CampusController",
           "perms": [
             "system:campus:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -419,7 +707,9 @@
           "controller": "CampusController",
           "perms": [
             "system:campus:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -427,7 +717,9 @@
           "controller": "CampusController",
           "perms": [
             "system:campus:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -435,7 +727,9 @@
           "controller": "CampusController",
           "perms": [
             "system:campus:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -443,7 +737,9 @@
           "controller": "CampusController",
           "perms": [
             "system:campus:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
@@ -453,11 +749,26 @@
       "endpoints": 75,
       "endpoints_in_matched_controllers": 0,
       "exact_matched": 0,
+      "functional_matched": 0,
       "missing": 75,
       "cur_family_endpoints": 0,
-      "status": "排除不复刻（示例/压测）",
+      "status": "排除不复刻（示例 / 压测控制器）",
+      "tier": "T3",
+      "disposition": "excluded",
       "excluded": true,
       "score": 0.0,
+      "crud_total": {
+        "business": 68,
+        "query": 2,
+        "io": 1,
+        "detail": 1,
+        "write": 2,
+        "delete": 1
+      },
+      "crud_matched": {},
+      "crud_functional": {},
+      "business_total": 68,
+      "business_missing": 68,
       "missing_controllers": [
         "BoundedQueueController",
         "DelayedQueueController",
@@ -484,73 +795,97 @@
           "method": "GET",
           "path": "/demo/mail/sendSimpleMessage",
           "controller": "MailSendController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/mail/sendMessageWithAttachment",
           "controller": "MailSendController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/mail/sendMessageWithAttachments",
           "controller": "MailSendController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/cache/test1",
           "controller": "RedisCacheController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/cache/test2",
           "controller": "RedisCacheController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/cache/test3",
           "controller": "RedisCacheController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/cache/test6",
           "controller": "RedisCacheController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/redisLock/testLock4j",
           "controller": "RedisLockController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/redisLock/testLock4jLockTemplate",
           "controller": "RedisLockController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/redis/pubsub/pub",
           "controller": "RedisPubSubController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/redis/pubsub/sub",
           "controller": "RedisPubSubController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/demo/rateLimiter/test",
           "controller": "RedisRateLimiterController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
@@ -560,11 +895,21 @@
       "endpoints": 4,
       "endpoints_in_matched_controllers": 0,
       "exact_matched": 0,
+      "functional_matched": 0,
       "missing": 4,
       "cur_family_endpoints": 0,
-      "status": "未实现",
+      "status": "保持轻量（不计入 1:1 缺口）",
+      "tier": "T3",
+      "disposition": "lightweight",
       "excluded": false,
-      "score": 3.6,
+      "score": 0.0,
+      "crud_total": {
+        "business": 4
+      },
+      "crud_matched": {},
+      "crud_functional": {},
+      "business_total": 4,
+      "business_missing": 4,
       "missing_controllers": [
         "ErpCertifiedSourceController"
       ],
@@ -573,7 +918,9 @@
           "method": "POST",
           "path": "/erp/ai/certified-source/materials",
           "controller": "ErpCertifiedSourceController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -581,7 +928,9 @@
           "controller": "ErpCertifiedSourceController",
           "perms": [
             "bd:material:add"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -589,7 +938,9 @@
           "controller": "ErpCertifiedSourceController",
           "perms": [
             "bd:material:baseline"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -597,139 +948,47 @@
           "controller": "ErpCertifiedSourceController",
           "perms": [
             "bd:material:baseline"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
     "erp/bd": {
       "controllers": 18,
-      "controllers_matched": 3,
+      "controllers_matched": 16,
       "endpoints": 143,
-      "endpoints_in_matched_controllers": 29,
-      "exact_matched": 5,
-      "missing": 138,
-      "cur_family_endpoints": 162,
-      "status": "部分实现（控制器对应）",
+      "endpoints_in_matched_controllers": 130,
+      "exact_matched": 143,
+      "functional_matched": 0,
+      "missing": 0,
+      "cur_family_endpoints": 300,
+      "status": "路径全部匹配",
+      "tier": "T1",
+      "disposition": "must",
       "excluded": false,
-      "score": 179.4,
-      "missing_controllers": [
-        "BdBomAlternativeController",
-        "BdBomController",
-        "BdBomDetailController",
-        "BdCategoryAttributeController",
-        "BdClientController",
-        "BdMaterialAttributeValueController",
-        "BdMaterialCategoryController",
-        "BdMaterialController",
-        "BdMaterialVendorController",
-        "BdMaterialVendorReportController",
-        "BdProcessController",
-        "BdQuantityConfirmationContextController",
-        "BdRoutingController",
-        "BdSerialNumberRuleController",
-        "BdUnitOfMeasureController",
-        "BdVendorController",
-        "BdWorkshopController",
-        "BdWorkstationController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/erp/bd/bom/alternative/list/{detailId}",
-          "controller": "BdBomAlternativeController",
-          "perms": [
-            "bd:bom:query"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/bd/bom/alternative/bom/{bomId}",
-          "controller": "BdBomAlternativeController",
-          "perms": [
-            "bd:bom:query"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/bd/bom/alternative/batch",
-          "controller": "BdBomAlternativeController",
-          "perms": [
-            "bd:bom:edit"
-          ]
-        },
-        {
-          "method": "DELETE",
-          "path": "/erp/bd/bom/alternative/{ids}",
-          "controller": "BdBomAlternativeController",
-          "perms": [
-            "bd:bom:edit"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/bd/bom/alternative/available/{detailId}",
-          "controller": "BdBomAlternativeController",
-          "perms": [
-            "bd:bom:query"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/bd/bom/list",
-          "controller": "BdBomController",
-          "perms": [
-            "bd:bom:list"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/bd/bom/export",
-          "controller": "BdBomController",
-          "perms": [
-            "bd:bom:export"
-          ]
-        },
-        {
-          "method": "GET",
-          "path": "/erp/bd/bom/{id}",
-          "controller": "BdBomController",
-          "perms": [
-            "bd:bom:query"
-          ]
-        },
-        {
-          "method": "POST",
-          "path": "/erp/bd/bom",
-          "controller": "BdBomController",
-          "perms": [
-            "bd:bom:add"
-          ]
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/bd/bom",
-          "controller": "BdBomController",
-          "perms": [
-            "bd:bom:edit"
-          ]
-        },
-        {
-          "method": "DELETE",
-          "path": "/erp/bd/bom/{ids}",
-          "controller": "BdBomController",
-          "perms": [
-            "bd:bom:remove"
-          ]
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/bd/bom/activateVersion/{bomId}",
-          "controller": "BdBomController",
-          "perms": [
-            "bd:bom:edit"
-          ]
-        }
-      ]
+      "score": 0.0,
+      "crud_total": {
+        "detail": 21,
+        "business": 50,
+        "delete": 16,
+        "query": 16,
+        "io": 14,
+        "write": 26
+      },
+      "crud_matched": {
+        "detail": 21,
+        "business": 50,
+        "delete": 16,
+        "query": 16,
+        "io": 14,
+        "write": 26
+      },
+      "crud_functional": {},
+      "business_total": 50,
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "erp/cv": {
       "controllers": 2,
@@ -737,11 +996,24 @@
       "endpoints": 14,
       "endpoints_in_matched_controllers": 0,
       "exact_matched": 0,
+      "functional_matched": 0,
       "missing": 14,
       "cur_family_endpoints": 0,
-      "status": "未实现",
-      "excluded": false,
-      "score": 9.8,
+      "status": "排除不复刻（人脸 / 视觉演示）",
+      "tier": "T3",
+      "disposition": "excluded",
+      "excluded": true,
+      "score": 0.0,
+      "crud_total": {
+        "business": 11,
+        "query": 1,
+        "detail": 1,
+        "delete": 1
+      },
+      "crud_matched": {},
+      "crud_functional": {},
+      "business_total": 11,
+      "business_missing": 11,
       "missing_controllers": [
         "CvDetectController",
         "CvFaceController"
@@ -753,7 +1025,9 @@
           "controller": "CvDetectController",
           "perms": [
             "cv:detect:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -761,7 +1035,9 @@
           "controller": "CvDetectController",
           "perms": [
             "cv:detect:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -769,7 +1045,9 @@
           "controller": "CvDetectController",
           "perms": [
             "cv:detect:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -777,7 +1055,9 @@
           "controller": "CvDetectController",
           "perms": [
             "cv:ops:identify"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -785,7 +1065,9 @@
           "controller": "CvFaceController",
           "perms": [
             "cv:face:register"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -793,7 +1075,9 @@
           "controller": "CvFaceController",
           "perms": [
             "cv:face:register"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -801,7 +1085,9 @@
           "controller": "CvFaceController",
           "perms": [
             "cv:face:register"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -809,7 +1095,9 @@
           "controller": "CvFaceController",
           "perms": [
             "cv:face:verify"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -817,7 +1105,9 @@
           "controller": "CvFaceController",
           "perms": [
             "cv:face:recognize"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -825,7 +1115,9 @@
           "controller": "CvFaceController",
           "perms": [
             "cv:face:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -833,7 +1125,9 @@
           "controller": "CvFaceController",
           "perms": [
             "cv:face:list"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "DELETE",
@@ -841,7 +1135,9 @@
           "controller": "CvFaceController",
           "perms": [
             "cv:face:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": false
         }
       ]
     },
@@ -851,11 +1147,21 @@
       "endpoints": 1,
       "endpoints_in_matched_controllers": 0,
       "exact_matched": 0,
+      "functional_matched": 0,
       "missing": 1,
       "cur_family_endpoints": 0,
       "status": "未实现",
+      "tier": "T1",
+      "disposition": "must",
       "excluded": false,
       "score": 0.6,
+      "crud_total": {
+        "business": 1
+      },
+      "crud_matched": {},
+      "crud_functional": {},
+      "business_total": 1,
+      "business_missing": 1,
       "missing_controllers": [
         "ErpDashboardController"
       ],
@@ -866,7 +1172,9 @@
           "controller": "ErpDashboardController",
           "perms": [
             "erp:dashboard:stats"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
@@ -876,11 +1184,29 @@
       "endpoints": 81,
       "endpoints_in_matched_controllers": 47,
       "exact_matched": 0,
+      "functional_matched": 34,
       "missing": 81,
       "cur_family_endpoints": 41,
       "status": "部分实现（控制器对应）",
+      "tier": "T1",
+      "disposition": "must",
       "excluded": false,
       "score": 105.3,
+      "crud_total": {
+        "business": 53,
+        "query": 12,
+        "io": 2,
+        "detail": 7,
+        "delete": 7
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "business": 29,
+        "detail": 2,
+        "delete": 3
+      },
+      "business_total": 53,
+      "business_missing": 24,
       "missing_controllers": [
         "ArapReportController",
         "CostController",
@@ -907,7 +1233,9 @@
           "controller": "ArapReportController",
           "perms": [
             "fin:arap:report:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -915,7 +1243,9 @@
           "controller": "FinReceiptController",
           "perms": [
             "fin:arap:receipt:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -924,7 +1254,9 @@
           "perms": [
             "fin:arap:receipt:add",
             "fin:arap:receipt:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -932,7 +1264,9 @@
           "controller": "FinReceiptController",
           "perms": [
             "fin:arap:receipt:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -940,7 +1274,9 @@
           "controller": "FinReceiptController",
           "perms": [
             "fin:arap:receipt:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -948,7 +1284,9 @@
           "controller": "FinReceiptController",
           "perms": [
             "fin:arap:receipt:add"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "PUT",
@@ -956,7 +1294,9 @@
           "controller": "FinReceiptController",
           "perms": [
             "fin:arap:receipt:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "DELETE",
@@ -964,7 +1304,9 @@
           "controller": "FinReceiptController",
           "perms": [
             "fin:arap:receipt:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -972,7 +1314,9 @@
           "controller": "FinReceiptController",
           "perms": [
             "fin:arap:receipt:confirm"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "PUT",
@@ -980,7 +1324,9 @@
           "controller": "FinReceiptController",
           "perms": [
             "fin:arap:receipt:cancel"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -988,7 +1334,9 @@
           "controller": "FinSettlementController",
           "perms": [
             "fin:arap:settlement:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -996,7 +1344,9 @@
           "controller": "FinSettlementController",
           "perms": [
             "fin:arap:settlement:settle"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         }
       ]
     },
@@ -1006,11 +1356,25 @@
       "endpoints": 6,
       "endpoints_in_matched_controllers": 0,
       "exact_matched": 0,
+      "functional_matched": 0,
       "missing": 6,
       "cur_family_endpoints": 0,
       "status": "未实现",
+      "tier": "T1",
+      "disposition": "must",
       "excluded": false,
       "score": 6.0,
+      "crud_total": {
+        "query": 1,
+        "io": 1,
+        "detail": 1,
+        "write": 2,
+        "delete": 1
+      },
+      "crud_matched": {},
+      "crud_functional": {},
+      "business_total": 0,
+      "business_missing": 0,
       "missing_controllers": [
         "PoRequisitionController"
       ],
@@ -1021,7 +1385,9 @@
           "controller": "PoRequisitionController",
           "perms": [
             "po:requisition:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1029,7 +1395,9 @@
           "controller": "PoRequisitionController",
           "perms": [
             "po:requisition:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1037,7 +1405,9 @@
           "controller": "PoRequisitionController",
           "perms": [
             "po:requisition:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1045,7 +1415,9 @@
           "controller": "PoRequisitionController",
           "perms": [
             "po:requisition:add"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -1053,7 +1425,9 @@
           "controller": "PoRequisitionController",
           "perms": [
             "po:requisition:edit"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         },
         {
           "method": "DELETE",
@@ -1061,7 +1435,9 @@
           "controller": "PoRequisitionController",
           "perms": [
             "po:requisition:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": false
         }
       ]
     },
@@ -1071,11 +1447,33 @@
       "endpoints": 140,
       "endpoints_in_matched_controllers": 101,
       "exact_matched": 99,
+      "functional_matched": 0,
       "missing": 41,
-      "cur_family_endpoints": 162,
+      "cur_family_endpoints": 300,
       "status": "部分实现（控制器对应）",
+      "tier": "T1",
+      "disposition": "must",
       "excluded": false,
       "score": 53.3,
+      "crud_total": {
+        "query": 10,
+        "io": 8,
+        "detail": 22,
+        "write": 16,
+        "delete": 11,
+        "business": 73
+      },
+      "crud_matched": {
+        "query": 8,
+        "io": 8,
+        "detail": 18,
+        "write": 16,
+        "delete": 10,
+        "business": 39
+      },
+      "crud_functional": {},
+      "business_total": 73,
+      "business_missing": 34,
       "missing_controllers": [
         "PrdProductionReportController",
         "PrdScheduleController",
@@ -1092,7 +1490,9 @@
           "controller": "PrdScheduleController",
           "perms": [
             "prd:schedule:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1100,7 +1500,9 @@
           "controller": "PrdScheduleController",
           "perms": [
             "prd:schedule:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1108,7 +1510,9 @@
           "controller": "PrdScheduleController",
           "perms": [
             "prd:schedule:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1116,7 +1520,9 @@
           "controller": "PrdScheduleController",
           "perms": [
             "prd:schedule:run"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -1124,7 +1530,9 @@
           "controller": "PrdScheduleController",
           "perms": [
             "prd:schedule:publish"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "DELETE",
@@ -1132,7 +1540,9 @@
           "controller": "PrdScheduleController",
           "perms": [
             "prd:schedule:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1140,7 +1550,9 @@
           "controller": "PrdScheduleV2Controller",
           "perms": [
             "prd:schedule:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1148,7 +1560,9 @@
           "controller": "PrdScheduleV2Controller",
           "perms": [
             "prd:schedule:run"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1156,7 +1570,9 @@
           "controller": "PrdScheduleV2Controller",
           "perms": [
             "prd:schedule:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1164,7 +1580,9 @@
           "controller": "PrdScheduleV2Controller",
           "perms": [
             "prd:schedule:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1172,7 +1590,9 @@
           "controller": "PrdScheduleV2Controller",
           "perms": [
             "prd:schedule:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1180,7 +1600,9 @@
           "controller": "PrdScheduleV2Controller",
           "perms": [
             "prd:schedule:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
@@ -1190,11 +1612,31 @@
       "endpoints": 114,
       "endpoints_in_matched_controllers": 69,
       "exact_matched": 0,
+      "functional_matched": 59,
       "missing": 114,
       "cur_family_endpoints": 42,
       "status": "部分实现（控制器对应）",
+      "tier": "T1",
+      "disposition": "must",
       "excluded": false,
       "score": 148.2,
+      "crud_total": {
+        "business": 71,
+        "query": 6,
+        "io": 7,
+        "detail": 12,
+        "write": 12,
+        "delete": 6
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "detail": 10,
+        "write": 10,
+        "delete": 5,
+        "business": 34
+      },
+      "business_total": 71,
+      "business_missing": 37,
       "missing_controllers": [
         "PuCertifiedPurchaseController",
         "PuCertifiedPurchaseOrderReadController",
@@ -1217,7 +1659,9 @@
           "method": "GET",
           "path": "/erp/pu/requisition/certified/context",
           "controller": "PuCertifiedPurchaseController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1225,7 +1669,9 @@
           "controller": "PuCertifiedPurchaseController",
           "perms": [
             "pu:requisition:add"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1233,7 +1679,9 @@
           "controller": "PuCertifiedPurchaseController",
           "perms": [
             "pu:requisition:add"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1241,7 +1689,9 @@
           "controller": "PuCertifiedPurchaseController",
           "perms": [
             "pu:requisition:add"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1249,7 +1699,9 @@
           "controller": "PuCertifiedPurchaseOrderReadController",
           "perms": [
             "pu:order:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1257,7 +1709,9 @@
           "controller": "PuCertifiedPurchaseOrderReadController",
           "perms": [
             "pu:order:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1265,7 +1719,9 @@
           "controller": "PuCertifiedPurchaseOrderWorkflowController",
           "perms": [
             "pu:order:terms:add"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1274,7 +1730,9 @@
           "perms": [
             "pu:order:terms:add",
             "pu:order:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1282,7 +1740,9 @@
           "controller": "PuCertifiedPurchaseOrderWorkflowController",
           "perms": [
             "pu:order:terms:confirm"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1291,7 +1751,9 @@
           "perms": [
             "pu:order:approve",
             "pu:order:price"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1299,7 +1761,9 @@
           "controller": "PuCertifiedPurchaseOrderWorkflowController",
           "perms": [
             "pu:order:close"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1307,7 +1771,9 @@
           "controller": "PuCertifiedPurchaseOrderWorkflowController",
           "perms": [
             "pu:order:cancel"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
@@ -1317,11 +1783,26 @@
       "endpoints": 109,
       "endpoints_in_matched_controllers": 0,
       "exact_matched": 0,
+      "functional_matched": 0,
       "missing": 109,
       "cur_family_endpoints": 0,
       "status": "未实现",
+      "tier": "T2",
+      "disposition": "must",
       "excluded": false,
       "score": 119.9,
+      "crud_total": {
+        "query": 15,
+        "business": 42,
+        "io": 10,
+        "detail": 12,
+        "write": 20,
+        "delete": 10
+      },
+      "crud_matched": {},
+      "crud_functional": {},
+      "business_total": 42,
+      "business_missing": 42,
       "missing_controllers": [
         "AppSchAttendanceController",
         "SchApplicationController",
@@ -1342,31 +1823,41 @@
           "method": "GET",
           "path": "/erp/sch/apply/list",
           "controller": "SchApplicationController",
-          "perms": []
+          "perms": [],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
           "path": "/erp/sch/apply/supplement",
           "controller": "SchApplicationController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
           "path": "/erp/sch/apply/leave",
           "controller": "SchApplicationController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
           "path": "/erp/sch/apply/outdoor",
           "controller": "SchApplicationController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
           "path": "/erp/sch/apply/{type}/{id}/retry",
           "controller": "SchApplicationController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1374,7 +1865,9 @@
           "controller": "SchAttendanceController",
           "perms": [
             "sch:attendance:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1382,7 +1875,9 @@
           "controller": "SchAttendanceController",
           "perms": [
             "sch:attendance:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1390,7 +1885,9 @@
           "controller": "SchAttendanceController",
           "perms": [
             "sch:attendance:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1398,7 +1895,9 @@
           "controller": "SchAttendanceController",
           "perms": [
             "sch:attendance:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1406,7 +1905,9 @@
           "controller": "SchAttendanceController",
           "perms": [
             "sch:attendance:add"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -1414,7 +1915,9 @@
           "controller": "SchAttendanceController",
           "perms": [
             "sch:attendance:edit"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         },
         {
           "method": "DELETE",
@@ -1422,7 +1925,9 @@
           "controller": "SchAttendanceController",
           "perms": [
             "sch:attendance:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": false
         }
       ]
     },
@@ -1432,11 +1937,36 @@
       "endpoints": 72,
       "endpoints_in_matched_controllers": 63,
       "exact_matched": 9,
+      "functional_matched": 42,
       "missing": 63,
       "cur_family_endpoints": 59,
       "status": "部分实现（控制器对应）",
+      "tier": "T1",
+      "disposition": "must",
       "excluded": false,
       "score": 81.9,
+      "crud_total": {
+        "query": 7,
+        "io": 7,
+        "detail": 10,
+        "write": 14,
+        "delete": 7,
+        "business": 27
+      },
+      "crud_matched": {
+        "query": 1,
+        "detail": 3,
+        "write": 2,
+        "business": 3
+      },
+      "crud_functional": {
+        "detail": 6,
+        "write": 10,
+        "delete": 5,
+        "business": 21
+      },
+      "business_total": 27,
+      "business_missing": 3,
       "missing_controllers": [
         "SoContractController",
         "SoCustomerOrderController",
@@ -1455,7 +1985,9 @@
           "controller": "SoContractController",
           "perms": [
             "so:contract:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1463,7 +1995,9 @@
           "controller": "SoContractController",
           "perms": [
             "so:contract:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1471,7 +2005,9 @@
           "controller": "SoContractController",
           "perms": [
             "so:contract:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1479,7 +2015,9 @@
           "controller": "SoContractController",
           "perms": [
             "so:contract:add"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": true
         },
         {
           "method": "PUT",
@@ -1487,7 +2025,9 @@
           "controller": "SoContractController",
           "perms": [
             "so:contract:edit"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": true
         },
         {
           "method": "DELETE",
@@ -1495,7 +2035,9 @@
           "controller": "SoContractController",
           "perms": [
             "so:contract:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1503,7 +2045,9 @@
           "controller": "SoContractController",
           "perms": [
             "so:contract:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -1511,7 +2055,9 @@
           "controller": "SoContractController",
           "perms": [
             "so:contract:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1519,7 +2065,9 @@
           "controller": "SoContractController",
           "perms": [
             "so:contract:terminate"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -1527,7 +2075,9 @@
           "controller": "SoCustomerOrderController",
           "perms": [
             "so:customerOrder:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1535,7 +2085,9 @@
           "controller": "SoCustomerOrderController",
           "perms": [
             "so:customerOrder:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1543,7 +2095,9 @@
           "controller": "SoCustomerOrderController",
           "perms": [
             "so:customerOrder:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         }
       ]
     },
@@ -1553,11 +2107,33 @@
       "endpoints": 315,
       "endpoints_in_matched_controllers": 287,
       "exact_matched": 315,
+      "functional_matched": 0,
       "missing": 0,
       "cur_family_endpoints": 358,
       "status": "路径全部匹配",
+      "tier": "T1",
+      "disposition": "must",
       "excluded": false,
       "score": 0.0,
+      "crud_total": {
+        "business": 132,
+        "detail": 54,
+        "query": 28,
+        "io": 25,
+        "write": 50,
+        "delete": 26
+      },
+      "crud_matched": {
+        "business": 132,
+        "detail": 54,
+        "query": 28,
+        "io": 25,
+        "write": 50,
+        "delete": 26
+      },
+      "crud_functional": {},
+      "business_total": 132,
+      "business_missing": 0,
       "missing_controllers": [],
       "sample_missing": []
     },
@@ -1567,11 +2143,29 @@
       "endpoints": 22,
       "endpoints_in_matched_controllers": 18,
       "exact_matched": 0,
+      "functional_matched": 15,
       "missing": 22,
       "cur_family_endpoints": 33,
       "status": "部分实现（控制器对应）",
+      "tier": "T2",
+      "disposition": "must",
       "excluded": false,
       "score": 22.0,
+      "crud_total": {
+        "query": 2,
+        "detail": 3,
+        "business": 14,
+        "write": 2,
+        "delete": 1
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "business": 12,
+        "write": 2,
+        "delete": 1
+      },
+      "business_total": 14,
+      "business_missing": 2,
       "missing_controllers": [
         "FlowController",
         "FlowInstanceController"
@@ -1583,7 +2177,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1591,7 +2187,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1599,7 +2197,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1607,7 +2207,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:add"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": true
         },
         {
           "method": "PUT",
@@ -1615,7 +2217,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:edit"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1623,7 +2227,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:publish"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1631,7 +2237,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "DELETE",
@@ -1639,7 +2247,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1647,7 +2257,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:run"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1655,7 +2267,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:run"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1663,7 +2277,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:run"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1671,7 +2287,9 @@
           "controller": "FlowController",
           "perms": [
             "ai:flow:run"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         }
       ]
     },
@@ -1681,11 +2299,28 @@
       "endpoints": 143,
       "endpoints_in_matched_controllers": 23,
       "exact_matched": 0,
+      "functional_matched": 21,
       "missing": 143,
       "cur_family_endpoints": 18,
       "status": "部分实现（控制器对应）",
+      "tier": "T2",
+      "disposition": "must",
       "excluded": false,
       "score": 157.3,
+      "crud_total": {
+        "query": 14,
+        "business": 60,
+        "io": 12,
+        "detail": 19,
+        "write": 24,
+        "delete": 14
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "business": 21
+      },
+      "business_total": 60,
+      "business_missing": 39,
       "missing_controllers": [
         "WfCategoryController",
         "WfCustomFormController",
@@ -1712,7 +2347,9 @@
           "controller": "WfCategoryController",
           "perms": [
             "workflow:category:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1720,7 +2357,9 @@
           "controller": "WfCategoryController",
           "perms": [
             "workflow:category:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1728,7 +2367,9 @@
           "controller": "WfCategoryController",
           "perms": [
             "workflow:category:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1736,7 +2377,9 @@
           "controller": "WfCategoryController",
           "perms": [
             "workflow:category:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1744,7 +2387,9 @@
           "controller": "WfCategoryController",
           "perms": [
             "workflow:category:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1752,7 +2397,9 @@
           "controller": "WfCategoryController",
           "perms": [
             "workflow:category:add"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -1760,7 +2407,9 @@
           "controller": "WfCategoryController",
           "perms": [
             "workflow:category:edit"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         },
         {
           "method": "DELETE",
@@ -1768,7 +2417,9 @@
           "controller": "WfCategoryController",
           "perms": [
             "workflow:category:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1776,7 +2427,9 @@
           "controller": "WfCustomFormController",
           "perms": [
             "workflow:customForm:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1784,7 +2437,9 @@
           "controller": "WfCustomFormController",
           "perms": [
             "workflow:customForm:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -1792,7 +2447,9 @@
           "controller": "WfCustomFormController",
           "perms": [
             "workflow:customForm:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -1800,7 +2457,9 @@
           "controller": "WfCustomFormController",
           "perms": [
             "workflow:customForm:add"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         }
       ]
     },
@@ -1810,11 +2469,30 @@
       "endpoints": 32,
       "endpoints_in_matched_controllers": 32,
       "exact_matched": 0,
+      "functional_matched": 29,
       "missing": 32,
       "cur_family_endpoints": 7,
-      "status": "部分实现（控制器对应）",
-      "excluded": false,
-      "score": 16.0,
+      "status": "排除不复刻（Java 代码生成器，Rust 无对应场景）",
+      "tier": "T3",
+      "disposition": "excluded",
+      "excluded": true,
+      "score": 0.0,
+      "crud_total": {
+        "query": 3,
+        "detail": 13,
+        "business": 12,
+        "write": 1,
+        "delete": 3
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "detail": 13,
+        "business": 12,
+        "write": 1,
+        "delete": 3
+      },
+      "business_total": 12,
+      "business_missing": 0,
       "missing_controllers": [
         "UnifiedGenController"
       ],
@@ -1823,73 +2501,97 @@
           "method": "GET",
           "path": "/tool/gen/list",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/tool/gen/db/list",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/tool/gen/column/{tableId}",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "detail",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/tool/gen/importTable",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "PUT",
           "path": "/tool/gen",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "write",
+          "functional_equivalent": true
         },
         {
           "method": "DELETE",
           "path": "/tool/gen/{tableIds}",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "delete",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/tool/gen/preview/{tableId}",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/tool/gen/download/{tableId}",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "detail",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/tool/gen/batchDownload",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/tool/gen/genCode/{tableId}",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "detail",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/tool/gen/synchDb/{tableId}",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "detail",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/tool/gen/batchGenCode",
           "controller": "UnifiedGenController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         }
       ]
     },
@@ -1899,11 +2601,26 @@
       "endpoints": 68,
       "endpoints_in_matched_controllers": 15,
       "exact_matched": 0,
+      "functional_matched": 14,
       "missing": 68,
       "cur_family_endpoints": 13,
-      "status": "部分实现（控制器对应）",
+      "status": "保持轻量（不计入 1:1 缺口）",
+      "tier": "T3",
+      "disposition": "lightweight",
       "excluded": false,
-      "score": 54.4,
+      "score": 0.0,
+      "crud_total": {
+        "business": 55,
+        "query": 8,
+        "detail": 1,
+        "delete": 4
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "business": 14
+      },
+      "business_total": 55,
+      "business_missing": 41,
       "missing_controllers": [
         "AppImController",
         "AppLocationController",
@@ -1915,73 +2632,97 @@
           "method": "POST",
           "path": "/im/app/login",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
           "path": "/im/app/logout",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
           "path": "/im/app/heartbeat",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/im/app/user/info",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/im/app/user/list",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/im/app/user/{userId}",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/im/app/contact/list",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/im/app/friend/list",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
           "path": "/im/app/friend/remark",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
           "path": "/im/app/friend/request/send",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/im/app/friend/request/received",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/im/app/friend/request/sent",
           "controller": "AppImController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
@@ -1991,11 +2732,31 @@
       "endpoints": 180,
       "endpoints_in_matched_controllers": 33,
       "exact_matched": 0,
+      "functional_matched": 29,
       "missing": 180,
       "cur_family_endpoints": 32,
-      "status": "部分实现（控制器对应）",
+      "status": "保持轻量（不计入 1:1 缺口）",
+      "tier": "T3",
+      "disposition": "lightweight",
       "excluded": false,
-      "score": 180.0,
+      "score": 0.0,
+      "crud_total": {
+        "business": 114,
+        "query": 14,
+        "io": 5,
+        "detail": 20,
+        "write": 15,
+        "delete": 12
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "business": 17,
+        "detail": 3,
+        "write": 6,
+        "delete": 3
+      },
+      "business_total": 114,
+      "business_missing": 97,
       "missing_controllers": [
         "GatewayController",
         "IotAlertController",
@@ -2035,7 +2796,9 @@
           "perms": [
             "iot:industrial:query",
             "iot:acceptance:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2043,7 +2806,9 @@
           "controller": "IotProtocolAcceptanceController",
           "perms": [
             "iot:industrial:acceptance"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2051,7 +2816,9 @@
           "controller": "IotAlertController",
           "perms": [
             "iot:alert:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2059,7 +2826,9 @@
           "controller": "IotAlertController",
           "perms": [
             "iot:alert:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2067,7 +2836,9 @@
           "controller": "IotAlertController",
           "perms": [
             "iot:alert:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2075,7 +2846,9 @@
           "controller": "IotAlertController",
           "perms": [
             "iot:alert:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2083,7 +2856,9 @@
           "controller": "IotAlertController",
           "perms": [
             "iot:alert:ack"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2091,7 +2866,9 @@
           "controller": "IotAlertController",
           "perms": [
             "iot:alert:recover"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2099,7 +2876,9 @@
           "controller": "IotAlertRuleController",
           "perms": [
             "iot:alertRule:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2107,7 +2886,9 @@
           "controller": "IotAlertRuleController",
           "perms": [
             "iot:alertRule:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -2115,7 +2896,9 @@
           "controller": "IotAlertRuleController",
           "perms": [
             "iot:alertRule:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -2123,7 +2906,9 @@
           "controller": "IotAlertRuleController",
           "perms": [
             "iot:alertRule:add"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": true
         }
       ]
     },
@@ -2133,11 +2918,29 @@
       "endpoints": 506,
       "endpoints_in_matched_controllers": 86,
       "exact_matched": 0,
+      "functional_matched": 78,
       "missing": 506,
       "cur_family_endpoints": 52,
       "status": "部分实现（控制器对应）",
+      "tier": "T2",
+      "disposition": "must",
       "excluded": false,
       "score": 607.2,
+      "crud_total": {
+        "business": 309,
+        "detail": 89,
+        "query": 52,
+        "delete": 38,
+        "io": 18
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "business": 63,
+        "detail": 14,
+        "delete": 1
+      },
+      "business_total": 309,
+      "business_missing": 246,
       "missing_controllers": [
         "AppPdaEqController",
         "AppPdaEqMaintController",
@@ -2220,7 +3023,9 @@
           "method": "GET",
           "path": "/mes/eq/equipment/{equipmentId}/bindings",
           "controller": "EquipmentBindingController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -2228,7 +3033,9 @@
           "controller": "EquipmentBindingController",
           "perms": [
             "mes:eq:equipment:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -2236,13 +3043,17 @@
           "controller": "EquipmentBindingController",
           "perms": [
             "mes:eq:equipment:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/mes/eq/equipment/{equipmentId}/incidents",
           "controller": "EquipmentRecoveryController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2250,7 +3061,9 @@
           "controller": "EquipmentRecoveryController",
           "perms": [
             "mes:eq:equipment:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2258,7 +3071,9 @@
           "controller": "EquipmentRecoveryController",
           "perms": [
             "mes:eq:equipment:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2266,7 +3081,9 @@
           "controller": "EquipmentRecoveryController",
           "perms": [
             "mes:eq:equipment:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2274,7 +3091,9 @@
           "controller": "EquipmentRecoveryController",
           "perms": [
             "mes:eq:repair:complete"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2282,7 +3101,9 @@
           "controller": "DcCollectionPointController",
           "perms": [
             "mes:dc:point:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2290,7 +3111,9 @@
           "controller": "DcCollectionPointController",
           "perms": [
             "mes:dc:point:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2298,7 +3121,9 @@
           "controller": "DcCollectionPointController",
           "perms": [
             "mes:dc:point:add"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -2306,7 +3131,9 @@
           "controller": "DcCollectionPointController",
           "perms": [
             "mes:dc:point:edit"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
@@ -2316,11 +3143,24 @@
       "endpoints": 7,
       "endpoints_in_matched_controllers": 0,
       "exact_matched": 0,
+      "functional_matched": 0,
       "missing": 7,
       "cur_family_endpoints": 0,
-      "status": "未实现",
-      "excluded": false,
-      "score": 4.9,
+      "status": "排除不复刻（在线建表演示）",
+      "tier": "T3",
+      "disposition": "excluded",
+      "excluded": true,
+      "score": 0.0,
+      "crud_total": {
+        "business": 4,
+        "query": 1,
+        "detail": 1,
+        "delete": 1
+      },
+      "crud_matched": {},
+      "crud_functional": {},
+      "business_total": 4,
+      "business_missing": 4,
       "missing_controllers": [
         "TableDesignController"
       ],
@@ -2329,31 +3169,41 @@
           "method": "POST",
           "path": "/online/db/design/save",
           "controller": "TableDesignController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/online/db/design/list",
           "controller": "TableDesignController",
-          "perms": []
+          "perms": [],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/online/db/design/{id}",
           "controller": "TableDesignController",
-          "perms": []
+          "perms": [],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "DELETE",
           "path": "/online/db/design/{id}",
           "controller": "TableDesignController",
-          "perms": []
+          "perms": [],
+          "crud": "delete",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
           "path": "/online/db/design/generate-sql",
           "controller": "TableDesignController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2361,7 +3211,9 @@
           "controller": "TableDesignController",
           "perms": [
             "online:design:create"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2369,7 +3221,9 @@
           "controller": "TableDesignController",
           "perms": [
             "online:design:create"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
@@ -2379,11 +3233,30 @@
       "endpoints": 17,
       "endpoints_in_matched_controllers": 7,
       "exact_matched": 0,
+      "functional_matched": 5,
       "missing": 17,
       "cur_family_endpoints": 13,
-      "status": "部分实现（控制器对应）",
+      "status": "保持轻量（不计入 1:1 缺口）",
+      "tier": "T3",
+      "disposition": "lightweight",
       "excluded": false,
-      "score": 15.3,
+      "score": 0.0,
+      "crud_total": {
+        "detail": 3,
+        "business": 3,
+        "query": 2,
+        "io": 2,
+        "write": 4,
+        "delete": 3
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "detail": 1,
+        "write": 2,
+        "delete": 2
+      },
+      "business_total": 3,
+      "business_missing": 3,
       "missing_controllers": [
         "PayController",
         "PayInvoiceController",
@@ -2396,13 +3269,17 @@
           "controller": "PayController",
           "perms": [
             "pay:order:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "ANY",
           "path": "/pay/{channel}/notify",
           "controller": "PayController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2410,7 +3287,9 @@
           "controller": "PayController",
           "perms": [
             "pay:order:query"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2418,7 +3297,9 @@
           "controller": "PayController",
           "perms": [
             "pay:order:refund"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2426,7 +3307,9 @@
           "controller": "PayInvoiceController",
           "perms": [
             "pay:invoice:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2434,7 +3317,9 @@
           "controller": "PayInvoiceController",
           "perms": [
             "pay:invoice:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2442,7 +3327,9 @@
           "controller": "PayInvoiceController",
           "perms": [
             "pay:invoice:query"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2450,7 +3337,9 @@
           "controller": "PayInvoiceController",
           "perms": [
             "pay:invoice:add"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         },
         {
           "method": "PUT",
@@ -2458,7 +3347,9 @@
           "controller": "PayInvoiceController",
           "perms": [
             "pay:invoice:edit"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         },
         {
           "method": "DELETE",
@@ -2466,7 +3357,9 @@
           "controller": "PayInvoiceController",
           "perms": [
             "pay:invoice:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2474,7 +3367,9 @@
           "controller": "PayOrderController",
           "perms": [
             "pay:order:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2482,7 +3377,9 @@
           "controller": "PayOrderController",
           "perms": [
             "pay:order:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         }
       ]
     },
@@ -2492,11 +3389,27 @@
       "endpoints": 92,
       "endpoints_in_matched_controllers": 3,
       "exact_matched": 0,
+      "functional_matched": 2,
       "missing": 92,
       "cur_family_endpoints": 15,
       "status": "部分实现（控制器对应）",
+      "tier": "T2",
+      "disposition": "must",
       "excluded": false,
       "score": 92.0,
+      "crud_total": {
+        "business": 69,
+        "write": 9,
+        "detail": 12,
+        "query": 1,
+        "io": 1
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "business": 2
+      },
+      "business_total": 69,
+      "business_missing": 67,
       "missing_controllers": [
         "ReportAssetController",
         "ReportBatchController",
@@ -2517,7 +3430,9 @@
           "controller": "ReportAssetController",
           "perms": [
             "report:asset:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2525,7 +3440,9 @@
           "controller": "ReportAssetController",
           "perms": [
             "report:asset:manage"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2533,7 +3450,9 @@
           "controller": "ReportAssetController",
           "perms": [
             "report:runtime:preview"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2541,7 +3460,9 @@
           "controller": "ReportAssetController",
           "perms": [
             "report:runtime:preview"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2549,7 +3470,9 @@
           "controller": "ReportAssetController",
           "perms": [
             "report:asset:manage"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2557,7 +3480,9 @@
           "controller": "ReportBatchController",
           "perms": [
             "report:batch:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2565,7 +3490,9 @@
           "controller": "ReportBatchController",
           "perms": [
             "report:batch:manage"
-          ]
+          ],
+          "crud": "write",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2573,7 +3500,9 @@
           "controller": "ReportBatchController",
           "perms": [
             "report:batch:manage"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2581,7 +3510,9 @@
           "controller": "ReportBatchController",
           "perms": [
             "report:batch:manage"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2589,7 +3520,9 @@
           "controller": "ReportBatchController",
           "perms": [
             "report:batch:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2599,7 +3532,9 @@
             "report:batch:list",
             "report:runtime:preview",
             "report:runtime:export"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2607,7 +3542,9 @@
           "controller": "ReportDashboardController",
           "perms": [
             "report:dashboard:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         }
       ]
     },
@@ -2617,11 +3554,25 @@
       "endpoints": 41,
       "endpoints_in_matched_controllers": 15,
       "exact_matched": 0,
+      "functional_matched": 14,
       "missing": 41,
       "cur_family_endpoints": 6,
       "status": "部分实现（控制器对应）",
+      "tier": "T2",
+      "disposition": "must",
       "excluded": false,
       "score": 32.8,
+      "crud_total": {
+        "business": 36,
+        "detail": 4,
+        "query": 1
+      },
+      "crud_matched": {},
+      "crud_functional": {
+        "business": 14
+      },
+      "business_total": 36,
+      "business_missing": 22,
       "missing_controllers": [
         "StationCodeController",
         "StationDeviceAdminController",
@@ -2640,19 +3591,25 @@
           "method": "POST",
           "path": "/mes/station/code/resolve",
           "controller": "StationCodeController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/mes/station/trace",
           "controller": "StationCodeController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
           "path": "/mes/station/trace/{snCode}",
           "controller": "StationCodeController",
-          "perms": []
+          "perms": [],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2660,7 +3617,9 @@
           "controller": "StationDeviceAdminController",
           "perms": [
             "mes:station:device:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2668,7 +3627,9 @@
           "controller": "StationDeviceAdminController",
           "perms": [
             "mes:station:device:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2676,7 +3637,9 @@
           "controller": "StationDeviceAdminController",
           "perms": [
             "mes:station:device:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2684,37 +3647,49 @@
           "controller": "StationDeviceAdminController",
           "perms": [
             "mes:station:device:list"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/mes/station/operator",
           "controller": "StationDeviceController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/mes/station/pass/validate",
           "controller": "StationDeviceController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/mes/station/pass/report",
           "controller": "StationDeviceController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/mes/station/pass/report-batch",
           "controller": "StationDeviceController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "POST",
           "path": "/mes/station/sn/bind",
           "controller": "StationDeviceController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         }
       ]
     },
@@ -2724,11 +3699,34 @@
       "endpoints": 176,
       "endpoints_in_matched_controllers": 105,
       "exact_matched": 1,
+      "functional_matched": 76,
       "missing": 175,
       "cur_family_endpoints": 75,
       "status": "部分实现（控制器对应）",
+      "tier": "T2",
+      "disposition": "must",
       "excluded": false,
       "score": 210.0,
+      "crud_total": {
+        "business": 70,
+        "query": 21,
+        "io": 12,
+        "delete": 22,
+        "detail": 31,
+        "write": 20
+      },
+      "crud_matched": {
+        "business": 1
+      },
+      "crud_functional": {
+        "business": 45,
+        "io": 1,
+        "write": 16,
+        "delete": 10,
+        "detail": 4
+      },
+      "business_total": 70,
+      "business_missing": 24,
       "missing_controllers": [
         "AppAgreementController",
         "AppNoticeController",
@@ -2763,19 +3761,25 @@
           "method": "POST",
           "path": "/app/agreement/agree",
           "controller": "AppAgreementController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/app/agreement/agreed",
           "controller": "AppAgreementController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
           "path": "/app/notice/latest",
           "controller": "AppNoticeController",
-          "perms": []
+          "perms": [],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -2783,7 +3787,9 @@
           "controller": "CacheController",
           "perms": [
             "monitor:cache:list"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -2791,7 +3797,9 @@
           "controller": "SysLogininforController",
           "perms": [
             "monitor:logininfor:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2799,7 +3807,9 @@
           "controller": "SysLogininforController",
           "perms": [
             "monitor:logininfor:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": false
         },
         {
           "method": "DELETE",
@@ -2807,7 +3817,9 @@
           "controller": "SysLogininforController",
           "perms": [
             "monitor:logininfor:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": false
         },
         {
           "method": "DELETE",
@@ -2815,7 +3827,9 @@
           "controller": "SysLogininforController",
           "perms": [
             "monitor:logininfor:remove"
-          ]
+          ],
+          "crud": "business",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2823,7 +3837,9 @@
           "controller": "SysLogininforController",
           "perms": [
             "monitor:logininfor:unlock"
-          ]
+          ],
+          "crud": "detail",
+          "functional_equivalent": false
         },
         {
           "method": "GET",
@@ -2831,7 +3847,9 @@
           "controller": "SysOperlogController",
           "perms": [
             "monitor:operlog:list"
-          ]
+          ],
+          "crud": "query",
+          "functional_equivalent": false
         },
         {
           "method": "POST",
@@ -2839,7 +3857,9 @@
           "controller": "SysOperlogController",
           "perms": [
             "monitor:operlog:export"
-          ]
+          ],
+          "crud": "io",
+          "functional_equivalent": true
         },
         {
           "method": "DELETE",
@@ -2847,7 +3867,9 @@
           "controller": "SysOperlogController",
           "perms": [
             "monitor:operlog:remove"
-          ]
+          ],
+          "crud": "delete",
+          "functional_equivalent": false
         }
       ]
     }
@@ -3336,6 +4358,696 @@
     {
       "method": "PUT",
       "path": "/api/v1/erp/bd/material",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/material/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/material/unit-options",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/material/{material_id}/regenerate-code",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/vendor/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/vendor/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/vendor/assignment/departments",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/vendor/assignment/people",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/vendor/{id}/edit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/vendor/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/vendor/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/vendor",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/vendor",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/client/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/client/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/client/assignment/departments",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/client/assignment/people",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/client/{id}/edit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/client/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/client/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/client",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/client",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/category/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/category/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/category/allChildrenIds/{ids}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/category/list/exclude/{category_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/category/{id}/move",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/category/{id}/status",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/category/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/category/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/category",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/category",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/measure/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/measure/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/measure/all",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/measure/byPrimary/{primary_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/measure/categories",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/measure/quantity-context",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/measure/{id}/confirm-quantity",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/measure/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/measure/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/measure",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/measure",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/workshop/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/workshop/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/workshop/assignment/departments",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/workshop/assignment/managers",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/workshop/{id}/edit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/workshop/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/workshop/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/workshop",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/workshop",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/workstation/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/workstation/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/workstation/workshop-options",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/workstation/{id}/edit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/workstation/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/workstation/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/workstation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/workstation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/process/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/process/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/process/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/process/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/process",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/process",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/serial-number-rule/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/serial-number-rule/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/serial-number-rule/options",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/serial-number-rule/preview",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/serial-number-rule/{id}/default",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/serial-number-rule/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/serial-number-rule/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/serial-number-rule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/serial-number-rule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/category-attr/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/category-attr/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/category-attr/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/category-attr",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/category-attr",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/materialVendor/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/materialVendor/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/materialVendor/options/materials",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/materialVendor/options/vendors",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/materialVendor/{id}/confirm-terms",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/materialVendor/{id}/terms-unit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/materialVendor/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/materialVendor/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/materialVendor",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/materialVendor",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/material-attr-value/{material_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/material-attr-value/{material_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/material-attr-value/{material_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/materialVendor/report/priceComparison",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/materialVendor/report/priceRanking",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/materialVendor/report/priceTrend",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/materialVendor/report/vendorMaterials",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/materialVendor/report/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/bom/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/compare",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/children/{bom_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/bom/copy/{source_bom_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/costRollup/{bom_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/explode/{bom_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/indented/{bom_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/tree/{bom_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/verify/{bom_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/whereUsed/{material_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/bom/activateVersion/{bom_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/bom/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/bom",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/bom",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/detail/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/bom/detail/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/bom/detail/batch",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/detail/bom/{bom_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/detail/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/bom/detail/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/bom/detail",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/bom/detail",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/alternative/list/{detail_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/alternative/bom/{bom_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/bom/alternative/available/{detail_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/bom/alternative/batch",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/bom/alternative/{ids}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/routing/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/routing/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/routing/checkCodeVersion",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/routing/stepOptions",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/routing/current/{material_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/routing/steps/{routing_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/routing/verify/{routing_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/routing/activateVersion/{routing_id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/bd/routing/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/bd/routing/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/bd/routing",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/bd/routing",
       "file": "erp/mod.rs"
     },
     {
@@ -7763,7 +9475,20 @@
     "system|cache": 2,
     "system|security": 1,
     "system|config": 4,
-    "erp/bd|material": 10,
+    "erp/bd|material": 13,
+    "erp/bd|vendor": 9,
+    "erp/bd|client": 9,
+    "erp/bd|category": 10,
+    "erp/bd|measure": 11,
+    "erp/bd|workshop": 9,
+    "erp/bd|workstation": 8,
+    "erp/bd|process": 6,
+    "erp/bd|serialnumberrule": 9,
+    "erp/bd|categoryattr": 5,
+    "erp/bd|materialvendor": 15,
+    "erp/bd|materialattrvalue": 3,
+    "erp/bd|bom": 29,
+    "erp/bd|routing": 12,
     "erp/so|orderheader": 19,
     "erp/fin|account": 4,
     "erp/fin|period": 2,

@@ -638,3 +638,14 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 验收 | `phase29_test.py` 100/100；`e2e_phase26.py` 11/11（zh/en/ur RTL）；干净库后端 29 套 2,177 项 + `cargo test` 18 项全绿；前端 26 套 590 项：25 套顺序通过（575 项），`e2e_phase22` 顺序运行已知 flake 单独复验 15/15 通过 |
 | 覆盖变化 | 接口方法 841→860（+19）；精确匹配 298→317（+19）；控制器级命中 113（889 接口）；`erp/wm` 精确匹配 279→298/315（94.6%）、缺口 36→17、缺口积分 46.8→22.1；剩余 17 接口仅认证收货四件套与冲回（WmCertifiedArrivalNotice 3 / Draft 3 / Posting 2 / Recovery 1 / WarehouseRead 8） |
 | 已知边界 | IQC 由 ERP 侧直接落 `qc_iqc` + `qc_subcontract_iqc`（PENDING），不经过 MES 工序/抽样模板明细生成；处置数量按基本单位 4 位小数校验；委外补货发号复用 `reserve_identities` 规则窗口（需物料 `sn_rule_id` 或默认 PRODUCT_SN 规则），无 MES 消费者所以 `wm_trace_outbox` 发号事件仅 PENDING；CANCELLED 订单不可见入库单删除按原版仅 DRAFT 规则；`/sc-issue/post` 严格单件发料路径按冻结 `wm_document_sn` 逐件扣库，但原版串行并发 MQ 锁以数据库行锁近似 |
+
+
+## Day 27 批次：erp/bd 基础资料全量 1:1 复刻（B-10，2026-12-22）
+
+| 项 | 内容 |
+| --- | --- |
+| 范围 | 原版 `erp/bd` 18 个 Controller / 143 接口全部落地：供应商、客户、物料分类、计量单位、车间、工位、工序、序列号规则、分类属性、物料供应商、物料属性值（97 接口）+ BOM 主表/明细/替代料（29 接口）+ 工艺路线（12 接口）+ 物料供应商价格报表（5 接口） |
+| 后端 | 新增 `bd_master.rs`（通用主数据引擎 BillSpec 配置 + 13 类主数据/扩展接口）、`bd_engineering.rs`（BOM 递归展开/成本卷算/树/反查/版本激活/复制、工艺路线）、`bd_report.rs`（价格对比/排名/趋势/供应商物料/导出）；`bill.rs` 增加 `update_root`、`remove_many` 并修复状态列重复插入 |
+| 验收 | `phase36_test.py` 91/91；`cargo test -p hede_ERP_api` 22/22；`phase29_test.py` 100/100、`phase35_test.py` 138/138、`smoke_test.py` 50/50 全绿 |
+| 覆盖 | `current_routes` 976→1,114（+138）；精确匹配 433→571（+138）；`erp/bd` 5→143/143（100%，缺口 138→0，缺口积分 179.4→0）；控制器级命中 122→135（1,059 接口） |
+| 口径 | `coverage_matrix.py` 新增 T1/T2/T3 分层、模板化 CRUD 识别、异路径功能等价与排除/轻量清单：必须 1:1 2,001 / 保持轻量 515 / 明确不复刻 159；T1 核心精确匹配 566/872（64.9%） |

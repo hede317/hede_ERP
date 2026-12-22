@@ -83,6 +83,87 @@ def weight_of(family: str) -> float:
 
 
 # ---------------------------------------------------------------------------
+# 复刻分层与处置口径（Day 27 起）：把 2,600+ 接口拆成“必须 1:1 / 保持轻量 / 不复刻”
+# ---------------------------------------------------------------------------
+TIER_LABELS = {
+    "T1": "ERP 核心主链",
+    "T2": "制造 / 中台 / 系统",
+    "T3": "外围 / 可裁剪",
+}
+TIER_CORE = {
+    "erp/bd", "erp/wm", "erp/prd", "erp/pu", "erp/fin", "erp/so", "erp/po", "erp/dashboard",
+}
+TIER_PLATFORM = {
+    "mes", "system", "workflow", "flow", "erp/sch", "report", "station", "admin",
+}
+# 处置：must = 必须 1:1；lightweight = 保留轻量版，不计入 1:1 缺口；excluded = 明确不复刻
+DISPOSITIONS = {
+    "demo": ("excluded", "示例 / 压测控制器"),
+    "generator": ("excluded", "Java 代码生成器，Rust 无对应场景"),
+    "erp/cv": ("excluded", "人脸 / 视觉演示"),
+    "online": ("excluded", "在线建表演示"),
+    "campus": ("excluded", "园区演示数据"),
+    "common": ("excluded", "电子签章等通用组件，保持轻量"),
+    "ai": ("lightweight", "AI 能力保留轻量 RAG / Agent"),
+    "iot": ("lightweight", "IoT 保留 MQTT / 规则 / 台账"),
+    "im": ("lightweight", "IM 保留消息轻量版"),
+    "pay": ("lightweight", "支付保留订单 / 对账轻量版"),
+    "erp/ai": ("lightweight", "ERP AI 助手保留轻量版"),
+}
+
+
+def tier_of(family: str) -> str:
+    if family in TIER_CORE:
+        return "T1"
+    if family in TIER_PLATFORM:
+        return "T2"
+    return "T3"
+
+
+def disposition_of(family: str) -> str:
+    return DISPOSITIONS.get(family, ("must", ""))[0]
+
+
+# 模板化 CRUD / 导出的路径识别。复杂业务动作（状态机、BOM 展开、报表分析等）不在此列。
+CRUD_LABELS = {
+    "query": "列表 / 选项查询",
+    "detail": "详情",
+    "write": "新增 / 编辑",
+    "delete": "删除",
+    "io": "导入导出 / 模板",
+    "business": "复杂业务动作",
+}
+BUSINESS_MARKERS = {
+    "tree", "explode", "whereused", "costrollup", "indented", "verify", "compare",
+    "children", "steps", "current", "pricecomparison", "priceranking", "pricetrend",
+    "vendormaterials", "allchildrenids", "move", "status", "default", "preview",
+    "confirm-terms", "terms-unit", "regenerate-code", "unit-options", "workshop-options",
+    "quantity-context", "assignment", "activateversion", "checkcodeversion", "copy",
+}
+
+
+def crud_kind(method: str, path: str) -> str:
+    segs = [s for s in path.strip("/").split("/") if s]
+    if segs and segs[0] == "erp":
+        segs = segs[1:]
+    lower = [s.lower() for s in segs]
+    if any(marker in lower for marker in BUSINESS_MARKERS):
+        return "business"
+    last = lower[-1] if lower else ""
+    if last in ("export", "import", "template"):
+        return "io"
+    if last in ("list", "page", "options", "all", "choices"):
+        return "query"
+    if method == "GET" and (last.startswith("{") or last.isdigit()):
+        return "detail"
+    if method == "DELETE" and (last.startswith("{") or last.isdigit()):
+        return "delete"
+    if method in ("POST", "PUT", "PATCH") and len(segs) <= 2:
+        return "write"
+    return "business"
+
+
+# ---------------------------------------------------------------------------
 # 原版扫描
 # ---------------------------------------------------------------------------
 
@@ -560,6 +641,8 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
     cur_alias_keys = set()
     cur_resource_counter = collections.Counter()
     cur_scope_counter = collections.Counter()
+    # 异路径功能等价键：(scope, 资源名, 动作类别)；路径不同但资源与动作一致时视为“功能等价”。
+    cur_function_keys = set()
     for route in cur_routes:
         norm = normalize_path(route["path"])
         cur_keys.add((route["method"], norm))
@@ -568,14 +651,17 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
         scope, resource = current_scope_resource(route["path"])
         cur_resource_counter[(scope, resource)] += 1
         cur_scope_counter[scope] += 1
+        cur_function_keys.add((scope, resource, crud_kind(route["method"], norm)))
 
     # 控制器级匹配（按 scope+资源名）
     ctrl_matched = {}
+    ctrl_resource = {}
     for ctrl in orig["controllers"]:
         scopes = accepted_scopes(ctrl["scope"])
         ctrl_matched[ctrl["controller"] + "|" + ctrl["file"]] = any(
             (scope, ctrl["resource"]) in cur_resource_counter for scope in scopes
         )
+        ctrl_resource[ctrl["controller"] + "|" + ctrl["file"]] = ctrl["resource"]
 
     # 示例/压测控制器（demo）原版仅用于演示，不纳入复刻缺口分母。
     excluded_families = {"demo"}
@@ -591,7 +677,11 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
                 "endpoints": 0,
                 "endpoints_in_matched_controllers": 0,
                 "matched": 0,
+                "functional_matched": 0,
                 "cur_family_endpoints": 0,
+                "crud_total": collections.Counter(),
+                "crud_matched": collections.Counter(),
+                "crud_functional": collections.Counter(),
                 "sample_matched": [],
                 "sample_missing": [],
                 "missing_controllers": set(),
@@ -608,6 +698,8 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
         stat.setdefault("controller_totals", collections.Counter())[ep["controller"]] += 1
         norm = normalize_path(ep["path"])
         method = ep["method"]
+        crud = crud_kind(method, norm)
+        stat["crud_total"][crud] += 1
         matched = False
         if method == "ANY":
             for m in ("GET", "POST", "PUT", "DELETE", "PATCH"):
@@ -623,13 +715,31 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
                 matched = True
         if matched:
             stat["matched"] += 1
+            stat["crud_matched"][crud] += 1
             stat.setdefault("controller_matched_counts", collections.Counter())[ep["controller"]] += 1
             if len(stat["sample_matched"]) < 5:
                 stat["sample_matched"].append(f"{method} {ep['path']}")
-        elif len(stat["sample_missing"]) < 12:
-            stat["sample_missing"].append(
-                {"method": method, "path": ep["path"], "controller": ep["controller"], "perms": ep["perms"]}
+        else:
+            # 异路径功能等价：同 scope、同资源名、同动作类别（如 `/bd/vendor/list` ↔ 通用 CRUD）。
+            resource = ctrl_resource.get(controller_key, "root")
+            functional = any(
+                (scope, resource, crud) in cur_function_keys
+                for scope in accepted_scopes(original_scope(ep["family"]))
             )
+            if functional:
+                stat["functional_matched"] += 1
+                stat["crud_functional"][crud] += 1
+            if len(stat["sample_missing"]) < 12:
+                stat["sample_missing"].append(
+                    {
+                        "method": method,
+                        "path": ep["path"],
+                        "controller": ep["controller"],
+                        "perms": ep["perms"],
+                        "crud": crud,
+                        "functional_equivalent": functional,
+                    }
+                )
     for fam, stat in fam_stats.items():
         scopes = accepted_scopes(original_scope(fam))
         stat["cur_family_endpoints"] = sum(cur_scope_counter.get(s, 0) for s in scopes)
@@ -646,9 +756,12 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
             c for c in stat["missing_controllers"]
             if matched_by_ctrl.get(c, 0) < totals_by_ctrl.get(c, 0)
         )
-        excluded = fam in excluded_families
+        disposition = disposition_of(fam)
+        excluded = disposition == "excluded"
         if excluded:
-            status = "排除不复刻（示例/压测）"
+            status = "排除不复刻（" + DISPOSITIONS[fam][1] + "）"
+        elif disposition == "lightweight":
+            status = "保持轻量（不计入 1:1 缺口）"
         elif total and stat["matched"] == total:
             status = "路径全部匹配"
         elif stat["controllers_matched"] > 0:
@@ -659,9 +772,66 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
             status = "未实现"
         stat["status"] = status
         stat["excluded"] = excluded
+        stat["tier"] = tier_of(fam)
+        stat["disposition"] = disposition
         stat["missing"] = total - stat["matched"]
         stat["weight"] = weight_of(fam)
-        stat["score"] = 0.0 if excluded else round(stat["missing"] * stat["weight"], 1)
+        stat["score"] = 0.0 if disposition != "must" else round(stat["missing"] * stat["weight"], 1)
+        crud_total = dict(stat["crud_total"])
+        crud_matched = dict(stat["crud_matched"])
+        crud_functional = dict(stat["crud_functional"])
+        business_total = crud_total.get("business", 0)
+        business_covered = crud_matched.get("business", 0) + crud_functional.get("business", 0)
+        stat["crud_total"] = crud_total
+        stat["crud_matched"] = crud_matched
+        stat["crud_functional"] = crud_functional
+        stat["business_total"] = business_total
+        stat["business_missing"] = max(business_total - business_covered, 0)
+
+    # 分层汇总：T1 必须 1:1，T2 按需，T3 保持轻量或明确不复刻。
+    tier_stats = {
+        tier: {
+            "tier": tier,
+            "label": label,
+            "families": [],
+            "endpoints": 0,
+            "matched": 0,
+            "functional_matched": 0,
+            "crud_total": collections.Counter(),
+            "crud_matched": collections.Counter(),
+            "crud_functional": collections.Counter(),
+            "business_total": 0,
+            "business_missing": 0,
+        }
+        for tier, label in TIER_LABELS.items()
+    }
+    for fam, stat in fam_stats.items():
+        bucket = tier_stats[stat["tier"]]
+        bucket["families"].append(fam)
+        bucket["endpoints"] += stat["endpoints"]
+        bucket["matched"] += stat["matched"]
+        bucket["functional_matched"] += stat["functional_matched"]
+        bucket["business_total"] += stat["business_total"]
+        bucket["business_missing"] += stat["business_missing"]
+        for kind, count in stat["crud_total"].items():
+            bucket["crud_total"][kind] += count
+        for kind, count in stat["crud_matched"].items():
+            bucket["crud_matched"][kind] += count
+        for kind, count in stat["crud_functional"].items():
+            bucket["crud_functional"][kind] += count
+    for bucket in tier_stats.values():
+        bucket["families"] = sorted(bucket["families"])
+        bucket["crud_total"] = dict(bucket["crud_total"])
+        bucket["crud_matched"] = dict(bucket["crud_matched"])
+        bucket["crud_functional"] = dict(bucket["crud_functional"])
+        bucket["crud_endpoints"] = sum(
+            count for kind, count in bucket["crud_total"].items() if kind != "business"
+        )
+        bucket["crud_covered"] = sum(
+            bucket["crud_matched"].get(kind, 0) + bucket["crud_functional"].get(kind, 0)
+            for kind in bucket["crud_total"]
+            if kind != "business"
+        )
 
     # 表覆盖
     orig_tables = orig["tables"]
@@ -688,6 +858,7 @@ def compute_matrix(repo_dir: pathlib.Path, original_dir: pathlib.Path, db_url: s
         "cur_scope_counter": dict(cur_scope_counter),
         "cur_resource_counter": {f"{k[0]}|{k[1]}": v for k, v in cur_resource_counter.items()},
         "fam_stats": fam_stats,
+        "tier_stats": tier_stats,
         "db": db,
         "migration_tables": sorted(migration_tables),
         "tables": {
@@ -751,19 +922,58 @@ def build_markdown(matrix) -> str:
     add("> 口径说明：原版接口数按源码注解逐个解析（去注释；一个方法注解若声明多个 HTTP method 分别计数）；当前接口数按 `.route(...)` 注册的 HTTP 方法解析。两边的数字都可以用本脚本复跑核对。")
     add("")
 
-    add("## 2. 模块覆盖矩阵（按缺口积分排序）")
+    tier_stats = matrix["tier_stats"]
+    add("## 2. 分层视图（T1 核心 / T2 中台 / T3 外围）")
     add("")
-    add("缺口积分 = 未覆盖接口数 × 业务权重（ERP 核心主链 1.3、MES/系统 1.2、工作流 1.1 等）。")
+    add("> 分层目的：避免用全库 2,600+ 接口制造焦虑。T1 必须 1:1；T2 按业务需要推进；T3 保持轻量或明确不复刻。")
     add("")
-    add("| 优先级 | 模块族 | 原版接口 | 精确匹配 | 控制器对应 | 当前同模块接口 | 状态 | 缺口积分 |")
-    add("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    add("| 层级 | 覆盖范围 | 原版接口 | 精确匹配 | 精确覆盖率 | 功能等价（异路径） | 模板化 CRUD | 复杂业务缺口 | 处置 |")
+    add("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    tier_disposition = {"T1": "必须 1:1", "T2": "按需推进", "T3": "轻量 / 不复刻"}
+    for tier in ("T1", "T2", "T3"):
+        s = tier_stats[tier]
+        add(
+            f"| {tier} | {s['label']} | {s['endpoints']} | {s['matched']} | "
+            f"{s['matched'] / max(s['endpoints'], 1) * 100:.1f}% | {s['functional_matched']} | "
+            f"{s['crud_endpoints']} | {s['business_missing']} | {tier_disposition[tier]} |"
+        )
+    add("")
+    must_total = sum(s["endpoints"] for s in fams if s["disposition"] == "must")
+    light_total = sum(s["endpoints"] for s in fams if s["disposition"] == "lightweight")
+    excluded_total = sum(s["endpoints"] for s in fams if s["disposition"] == "excluded")
+    add(
+        f"- 口径收敛：**必须 1:1 复刻 {must_total} 个**；保持轻量 **{light_total} 个**；明确不复刻 **{excluded_total} 个**"
+        f"（原版方法级接口合计 {total_endpoints} 个）。"
+    )
+    add("")
+    add("### 2.1 排除 / 轻量清单")
+    add("")
+    add("| 模块 | 原版接口 | 层级 | 处置 | 依据 |")
+    add("| --- | --- | --- | --- | --- |")
+    for fam in sorted(
+        (s for s in fams if s["disposition"] != "must"),
+        key=lambda s: (-s["endpoints"], s["family"]),
+    ):
+        action = "不复刻" if fam["disposition"] == "excluded" else "保持轻量"
+        reason = DISPOSITIONS.get(fam["family"], ("", ""))[1] or "—"
+        add(f"| `{fam['family']}` | {fam['endpoints']} | {fam['tier']} | {action} | {reason} |")
+    add("")
+
+    add("## 3. 模块覆盖矩阵（按缺口积分排序）")
+    add("")
+    add("缺口积分 = 未覆盖接口数 × 业务权重（ERP 核心主链 1.3、MES/系统 1.2、工作流 1.1 等）；排除/轻量模块记 0。")
+    add("")
+    add("| 优先级 | 层级 | 模块族 | 原版接口 | 精确匹配 | 功能等价 | 控制器对应 | 当前同模块接口 | 状态 | 缺口积分 |")
+    add("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for idx, stat in enumerate(fams, 1):
         add(
-            f"| {idx} | `{stat['family']}` | {stat['endpoints']} | {stat['matched']} | {stat['controllers_matched']}/{stat['controllers']} | {stat['cur_family_endpoints']} | {stat['status']} | {stat['score']} |"
+            f"| {idx} | {stat['tier']} | `{stat['family']}` | {stat['endpoints']} | {stat['matched']} | "
+            f"{stat['functional_matched']} | {stat['controllers_matched']}/{stat['controllers']} | "
+            f"{stat['cur_family_endpoints']} | {stat['status']} | {stat['score']} |"
         )
     add("")
 
-    add("## 3. 缺口最大的模块与未覆盖接口样本")
+    add("## 4. 缺口最大的模块与未覆盖接口样本")
     add("")
     add("| 模块族 | 未覆盖接口 | 控制器命中 | 未对应 Controller（前 8） | 未覆盖接口样本（method path） |")
     add("| --- | --- | --- | --- | --- |")
@@ -776,7 +986,7 @@ def build_markdown(matrix) -> str:
         add(f"| `{stat['family']}` | {stat['missing']} | {stat['controllers_matched']}/{stat['controllers']} | {ctrls} | {sample_text} |")
     add("")
 
-    add("## 4. 数据表覆盖")
+    add("## 5. 数据表覆盖")
     add("")
     add(f"- 原版表：**{tables['original']}**；当前表：**{tables['current']}**；原版表已建：**{tables['matched']}**；缺失：**{len(tables['missing'])}**；扩展表：**{len(tables['extra'])}**。")
     add("- 扩展表清单：" + "、".join(f"`{name}`" for name in tables["extra"]))
@@ -785,7 +995,7 @@ def build_markdown(matrix) -> str:
     add("- 说明：原版 639 张业务表结构已全部覆盖（641 中含 2 个非表噪音已剔除）；所有表均可通过 `/api/v1/generic/{table}` 访问，其中有专用业务逻辑的为部分表。")
     add("")
 
-    add("## 5. 前端页面覆盖（启发式）")
+    add("## 6. 前端页面覆盖（启发式）")
     add("")
     add(f"- 原版 `plus-ui/src` 共 **{orig['vue_total']}** 个 `.vue`（`views/` {orig['vue_views']} 个，其余为 components/layout/plugins 等）：")
     add("")
@@ -800,7 +1010,7 @@ def build_markdown(matrix) -> str:
     )
     add("")
 
-    add("## 6. 下一批执行建议（由矩阵自动排序）")
+    add("## 7. 下一批执行建议（由矩阵自动排序）")
     add("")
     add("| 批次 | 范围 | 依据 |")
     add("| --- | --- | --- |")
@@ -817,7 +1027,7 @@ def build_markdown(matrix) -> str:
         + "、".join(f"`{s['family']}`（缺 {s['missing']}）" for s in other_top)
         + " | 非 ERP 模块缺口排序 |"
     )
-    add("| Batch D（前端方案 B） | 按第 5 节页面清单，逐模块补齐当前 89 页之外的页面 | 页面覆盖矩阵 |")
+    add("| Batch D（前端方案 B） | 按第 6 节页面清单，逐模块补齐当前 113 页之外的页面 | 页面覆盖矩阵 |")
     add("")
     return "\n".join(lines) + "\n"
 
@@ -861,8 +1071,15 @@ def main():
             "matched_tables": matrix["tables"]["matched"],
             "excluded_families": sorted(f for f, s in fams.items() if s["excluded"]),
             "excluded_endpoints": sum(s["endpoints"] for s in fams.values() if s["excluded"]),
+            "lightweight_families": sorted(f for f, s in fams.items() if s["disposition"] == "lightweight"),
+            "lightweight_endpoints": sum(s["endpoints"] for s in fams.values() if s["disposition"] == "lightweight"),
+            "must_replicate_endpoints": sum(s["endpoints"] for s in fams.values() if s["disposition"] == "must"),
             "active_endpoints": sum(s["endpoints"] for s in fams.values() if not s["excluded"]),
+            "functional_matched_endpoints": sum(s["functional_matched"] for s in fams.values()),
+            "tier_endpoints": {tier: matrix["tier_stats"][tier]["endpoints"] for tier in TIER_LABELS},
+            "tier_exact_matched": {tier: matrix["tier_stats"][tier]["matched"] for tier in TIER_LABELS},
         },
+        "tiers": matrix["tier_stats"],
         "families": {
             fam: {
                 "controllers": stat["controllers"],
@@ -870,11 +1087,19 @@ def main():
                 "endpoints": stat["endpoints"],
                 "endpoints_in_matched_controllers": stat["endpoints_in_matched_controllers"],
                 "exact_matched": stat["matched"],
+                "functional_matched": stat["functional_matched"],
                 "missing": stat["missing"],
                 "cur_family_endpoints": stat["cur_family_endpoints"],
                 "status": stat["status"],
+                "tier": stat["tier"],
+                "disposition": stat["disposition"],
                 "excluded": stat["excluded"],
                 "score": stat["score"],
+                "crud_total": stat["crud_total"],
+                "crud_matched": stat["crud_matched"],
+                "crud_functional": stat["crud_functional"],
+                "business_total": stat["business_total"],
+                "business_missing": stat["business_missing"],
                 "missing_controllers": stat["missing_controllers"],
                 "sample_missing": stat["sample_missing"],
             }
@@ -895,15 +1120,20 @@ def main():
     print(f"wrote {out_path}")
     print(f"wrote {json_path}")
     print(
-        "summary: 原版Controller %d / 原版接口 %d（另类级注解 %d）/ 当前接口 %d / 精确匹配 %d / 控制器级命中 %d 个控制器 (%d 接口) / 原版表 %d / 当前表 %d / 缺失表 %d"
+        "summary: 原版Controller %d / 原版接口 %d（另类级注解 %d）/ 当前接口 %d / 精确匹配 %d / 功能等价 %d / "
+        "控制器级命中 %d 个控制器 (%d 接口) / 必须1:1 %d / 轻量 %d / 不复刻 %d / 原版表 %d / 当前表 %d / 缺失表 %d"
         % (
             detail["totals"]["original_controllers"],
             detail["totals"]["original_endpoints"],
             detail["totals"]["original_class_level_annotations"],
             detail["totals"]["current_routes"],
             detail["totals"]["exact_matched_endpoints"],
+            detail["totals"]["functional_matched_endpoints"],
             detail["totals"]["controllers_matched"],
             detail["totals"]["controller_matched_endpoints"],
+            detail["totals"]["must_replicate_endpoints"],
+            detail["totals"]["lightweight_endpoints"],
+            detail["totals"]["excluded_endpoints"],
             detail["totals"]["original_tables"],
             detail["totals"]["current_tables"],
             len(detail["tables"]["missing"]),

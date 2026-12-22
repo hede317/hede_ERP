@@ -1,5 +1,7 @@
 pub mod bill;
 pub mod bd_master;
+pub mod dashboard;
+pub mod po;
 pub mod bd_engineering;
 pub mod bd_report;
 pub mod bpmn;
@@ -62,6 +64,12 @@ pub fn router() -> Router<AppState> {
             get(material::get).delete(material::remove),
         )
         .route("/bd/material", post(material::create).put(material::update))
+        // ---- Day 27 补充：erp/po 部门请购单 + erp/dashboard 首页统计 ----
+        .route("/po/requisition/list", get(po::po_requisition_list))
+        .route("/po/requisition/export", post(po::po_requisition_export))
+        .route("/po/requisition/{id}", get(po::po_requisition_get).delete(po::po_requisition_remove))
+        .route("/po/requisition", post(po::po_requisition_create).put(po::po_requisition_update))
+        .route("/dashboard/stats", get(dashboard::stats))
         // ==================== Day 27 / Batch B-10：erp/bd 基础资料 1:1 复刻 ====================
         // 物料补充：导出 / 单位选项 / 编码重生成
         .route("/bd/material/export", post(bd_master::material_export))

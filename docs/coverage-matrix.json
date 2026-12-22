@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 22:21:59",
+  "generated_at": "2026-12-22 22:25:43",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 1114,
+    "current_routes": 1121,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 571,
-    "controller_matched_endpoints": 1059,
-    "controllers_matched": 135,
+    "exact_matched_endpoints": 578,
+    "controller_matched_endpoints": 1065,
+    "controllers_matched": 136,
     "matched_tables": 639,
     "excluded_families": [
       "campus",
@@ -40,7 +40,7 @@
       "T3": 674
     },
     "tier_exact_matched": {
-      "T1": 566,
+      "T1": 573,
       "T2": 5,
       "T3": 0
     }
@@ -60,7 +60,7 @@
         "erp/wm"
       ],
       "endpoints": 872,
-      "matched": 566,
+      "matched": 573,
       "functional_matched": 135,
       "crud_total": {
         "detail": 127,
@@ -71,12 +71,12 @@
         "write": 120
       },
       "crud_matched": {
-        "detail": 96,
-        "business": 224,
-        "delete": 52,
-        "query": 53,
-        "io": 47,
-        "write": 94
+        "detail": 97,
+        "business": 225,
+        "delete": 53,
+        "query": 54,
+        "io": 48,
+        "write": 96
       },
       "crud_functional": {
         "business": 84,
@@ -85,9 +85,9 @@
         "write": 20
       },
       "business_total": 407,
-      "business_missing": 99,
+      "business_missing": 98,
       "crud_endpoints": 465,
-      "crud_covered": 393
+      "crud_covered": 399
     },
     "T2": {
       "tier": "T2",
@@ -1146,37 +1146,26 @@
       "controllers_matched": 0,
       "endpoints": 1,
       "endpoints_in_matched_controllers": 0,
-      "exact_matched": 0,
+      "exact_matched": 1,
       "functional_matched": 0,
-      "missing": 1,
-      "cur_family_endpoints": 0,
-      "status": "未实现",
+      "missing": 0,
+      "cur_family_endpoints": 1,
+      "status": "路径全部匹配",
       "tier": "T1",
       "disposition": "must",
       "excluded": false,
-      "score": 0.6,
+      "score": 0.0,
       "crud_total": {
         "business": 1
       },
-      "crud_matched": {},
+      "crud_matched": {
+        "business": 1
+      },
       "crud_functional": {},
       "business_total": 1,
-      "business_missing": 1,
-      "missing_controllers": [
-        "ErpDashboardController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/erp/dashboard/stats",
-          "controller": "ErpDashboardController",
-          "perms": [
-            "erp:dashboard:stats"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        }
-      ]
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "erp/fin": {
       "controllers": 17,
@@ -1352,18 +1341,18 @@
     },
     "erp/po": {
       "controllers": 1,
-      "controllers_matched": 0,
+      "controllers_matched": 1,
       "endpoints": 6,
-      "endpoints_in_matched_controllers": 0,
-      "exact_matched": 0,
+      "endpoints_in_matched_controllers": 6,
+      "exact_matched": 6,
       "functional_matched": 0,
-      "missing": 6,
-      "cur_family_endpoints": 0,
-      "status": "未实现",
+      "missing": 0,
+      "cur_family_endpoints": 6,
+      "status": "路径全部匹配",
       "tier": "T1",
       "disposition": "must",
       "excluded": false,
-      "score": 6.0,
+      "score": 0.0,
       "crud_total": {
         "query": 1,
         "io": 1,
@@ -1371,75 +1360,18 @@
         "write": 2,
         "delete": 1
       },
-      "crud_matched": {},
+      "crud_matched": {
+        "query": 1,
+        "io": 1,
+        "detail": 1,
+        "write": 2,
+        "delete": 1
+      },
       "crud_functional": {},
       "business_total": 0,
       "business_missing": 0,
-      "missing_controllers": [
-        "PoRequisitionController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/erp/po/requisition/list",
-          "controller": "PoRequisitionController",
-          "perms": [
-            "po:requisition:list"
-          ],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/po/requisition/export",
-          "controller": "PoRequisitionController",
-          "perms": [
-            "po:requisition:export"
-          ],
-          "crud": "io",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/po/requisition/{id}",
-          "controller": "PoRequisitionController",
-          "perms": [
-            "po:requisition:query"
-          ],
-          "crud": "detail",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/po/requisition",
-          "controller": "PoRequisitionController",
-          "perms": [
-            "po:requisition:add"
-          ],
-          "crud": "write",
-          "functional_equivalent": false
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/po/requisition",
-          "controller": "PoRequisitionController",
-          "perms": [
-            "po:requisition:edit"
-          ],
-          "crud": "write",
-          "functional_equivalent": false
-        },
-        {
-          "method": "DELETE",
-          "path": "/erp/po/requisition/{ids}",
-          "controller": "PoRequisitionController",
-          "perms": [
-            "po:requisition:remove"
-          ],
-          "crud": "delete",
-          "functional_equivalent": false
-        }
-      ]
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "erp/prd": {
       "controllers": 16,
@@ -4358,6 +4290,41 @@
     {
       "method": "PUT",
       "path": "/api/v1/erp/bd/material",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/po/requisition/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/po/requisition/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/po/requisition/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/po/requisition/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/po/requisition",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/po/requisition",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/dashboard/stats",
       "file": "erp/mod.rs"
     },
     {
@@ -9476,6 +9443,8 @@
     "system|security": 1,
     "system|config": 4,
     "erp/bd|material": 13,
+    "erp/po|requisition": 6,
+    "erp/dashboard|stat": 1,
     "erp/bd|vendor": 9,
     "erp/bd|client": 9,
     "erp/bd|category": 10,

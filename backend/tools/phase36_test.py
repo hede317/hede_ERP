@@ -80,7 +80,7 @@ def cleanup():
         f"DELETE FROM bd_material_attribute_value WHERE tenant_id='000000' AND material_id=1;"
         f"DELETE FROM bd_category_attribute WHERE tenant_id='000000' AND attr_code LIKE '%{SUF}%';"
         f"DELETE FROM bd_serial_number_rule WHERE tenant_id='000000' AND rule_code LIKE '%{SUF}%';"
-        f"DELETE FROM bd_material_vendor WHERE tenant_id='000000' AND material_id=1 AND vendor_id=1;"
+        f"DELETE FROM bd_material_vendor WHERE tenant_id='000000' AND material_id=1;"
         f"DELETE FROM bd_process WHERE tenant_id='000000' AND process_code LIKE '%{SUF}%';"
         f"DELETE FROM bd_workstation WHERE tenant_id='000000' AND workstation_code LIKE '%{SUF}%';"
         f"DELETE FROM bd_workshop WHERE tenant_id='000000' AND workshop_code LIKE '%{SUF}%';"
@@ -335,6 +335,22 @@ def main():
         check("价格报表 " + report, ok(r), r)
     r = call("/api/v1/erp/bd/materialVendor/report/export?reportType=priceComparison", "POST", {}, token, raw=True)
     check("价格报表导出", r[0] == 200 and r[1][:2] == b"PK", r)
+
+    # PO 部门请购单（Day 27 补充）
+    r = call("/api/v1/erp/po/requisition", "POST", {
+        "deptId": 1, "deptName": "总部", "applicantName": "admin",
+        "requiredDate": "2026-12-31", "status": "DRAFT",
+        "lines": [{"materialId": 1, "requiredQuantity": 10, "status": "OPEN"}],
+    }, token)
+    check("PO请购单新增", ok(r), r)
+    po_id = data(r).get("requisition_id")
+    check("PO请购单列表", ok(call("/api/v1/erp/po/requisition/list?page=1&pageSize=5", token=token)), "")
+    check("PO请购单详情", ok(call(f"/api/v1/erp/po/requisition/{po_id}", token=token)), "")
+    r = call("/api/v1/erp/po/requisition/export", "POST", {}, token, raw=True)
+    check("PO请购单导出", r[0] == 200 and r[1][:2] == b"PK", r)
+    check("首页统计", ok(call("/api/v1/erp/dashboard/stats", token=token)), "")
+    call(f"/api/v1/erp/po/requisition/{po_id}", "DELETE", None, token)
+    psql(f"DELETE FROM po_requisition_detail WHERE tenant_id='000000' AND requisition_id={po_id}; DELETE FROM po_requisition WHERE tenant_id='000000' AND requisition_id={po_id};")
 
     # 清理（软删除 + 物理清理）
     call(f"/api/v1/erp/bd/bom/{bom_id}", "DELETE", None, token)

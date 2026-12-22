@@ -98,11 +98,11 @@ async fn save_lines(
             .and_then(util::value_as_i64)
             .ok_or_else(|| util::bad(locale, "pu.line_invalid"))?;
         let material = material_row(conn, locale, material_id).await?;
-        let qty = line.get("quantity").and_then(util::parse_qty).unwrap_or(0);
+        let qty = line.get("quantity").or_else(|| line.get("orderQuantity")).and_then(util::parse_qty).unwrap_or(0);
         if qty <= 0 {
             return Err(util::bad(locale, "pu.line_invalid"));
         }
-        let price_cents = match line.get("unitPrice").filter(|value| !value.is_null()) {
+        let price_cents = match line.get("unitPrice").or_else(|| line.get("price")).filter(|value| !value.is_null()) {
             Some(value) => {
                 util::parse_price_cents(value).ok_or_else(|| util::bad(locale, "pu.line_invalid"))?
             }
@@ -248,7 +248,7 @@ pub async fn create(
 }
 
 /// 在已有事务连接中按请求体创建采购订单草稿（供下单接口与「采购申请转订单」复用）。
-pub(super) async fn create_order_in_conn(
+pub(crate) async fn create_order_in_conn(
     conn: &mut PgConnection,
     locale: Locale,
     body: &Value,

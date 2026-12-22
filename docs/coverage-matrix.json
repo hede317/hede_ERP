@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 22:25:43",
+  "generated_at": "2026-12-22 22:44:29",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 1121,
+    "current_routes": 1235,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 578,
-    "controller_matched_endpoints": 1065,
-    "controllers_matched": 136,
+    "exact_matched_endpoints": 692,
+    "controller_matched_endpoints": 1080,
+    "controllers_matched": 139,
     "matched_tables": 639,
     "excluded_families": [
       "campus",
@@ -33,14 +33,14 @@
     "lightweight_endpoints": 515,
     "must_replicate_endpoints": 2001,
     "active_endpoints": 2516,
-    "functional_matched_endpoints": 438,
+    "functional_matched_endpoints": 379,
     "tier_endpoints": {
       "T1": 872,
       "T2": 1129,
       "T3": 674
     },
     "tier_exact_matched": {
-      "T1": 573,
+      "T1": 687,
       "T2": 5,
       "T3": 0
     }
@@ -60,8 +60,8 @@
         "erp/wm"
       ],
       "endpoints": 872,
-      "matched": 573,
-      "functional_matched": 135,
+      "matched": 687,
+      "functional_matched": 76,
       "crud_total": {
         "detail": 127,
         "business": 407,
@@ -71,23 +71,23 @@
         "write": 120
       },
       "crud_matched": {
-        "detail": 97,
-        "business": 225,
-        "delete": 53,
-        "query": 54,
-        "io": 48,
-        "write": 96
+        "detail": 109,
+        "business": 296,
+        "delete": 59,
+        "query": 60,
+        "io": 55,
+        "write": 108
       },
       "crud_functional": {
-        "business": 84,
-        "detail": 18,
-        "delete": 13,
-        "write": 20
+        "business": 50,
+        "detail": 8,
+        "delete": 8,
+        "write": 10
       },
       "business_total": 407,
-      "business_missing": 98,
+      "business_missing": 61,
       "crud_endpoints": 465,
-      "crud_covered": 399
+      "crud_covered": 417
     },
     "T2": {
       "tier": "T2",
@@ -1540,18 +1540,18 @@
     },
     "erp/pu": {
       "controllers": 15,
-      "controllers_matched": 5,
+      "controllers_matched": 8,
       "endpoints": 114,
-      "endpoints_in_matched_controllers": 69,
-      "exact_matched": 0,
-      "functional_matched": 59,
-      "missing": 114,
-      "cur_family_endpoints": 42,
-      "status": "部分实现（控制器对应）",
+      "endpoints_in_matched_controllers": 84,
+      "exact_matched": 114,
+      "functional_matched": 0,
+      "missing": 0,
+      "cur_family_endpoints": 154,
+      "status": "路径全部匹配",
       "tier": "T1",
       "disposition": "must",
       "excluded": false,
-      "score": 148.2,
+      "score": 0.0,
       "crud_total": {
         "business": 71,
         "query": 6,
@@ -1560,154 +1560,19 @@
         "write": 12,
         "delete": 6
       },
-      "crud_matched": {},
-      "crud_functional": {
-        "detail": 10,
-        "write": 10,
-        "delete": 5,
-        "business": 34
+      "crud_matched": {
+        "business": 71,
+        "query": 6,
+        "io": 7,
+        "detail": 12,
+        "write": 12,
+        "delete": 6
       },
+      "crud_functional": {},
       "business_total": 71,
-      "business_missing": 37,
-      "missing_controllers": [
-        "PuCertifiedPurchaseController",
-        "PuCertifiedPurchaseOrderReadController",
-        "PuCertifiedPurchaseOrderWorkflowController",
-        "PuCertifiedPurchaseWorkflowController",
-        "PuContractController",
-        "PuDirectPurchaseOrderController",
-        "PuInvoiceController",
-        "PuPurchaseOrderController",
-        "PuPurchaseOrderLineController",
-        "PuPurchaseReportController",
-        "PuPurchaseRequisitionController",
-        "PuPurchaseReturnController",
-        "PuSalesPurchaseController",
-        "PuSalesPurchaseOrderController",
-        "PuVendorEvaluationController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/erp/pu/requisition/certified/context",
-          "controller": "PuCertifiedPurchaseController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/pu/requisition/certified",
-          "controller": "PuCertifiedPurchaseController",
-          "perms": [
-            "pu:requisition:add"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/pu/requisition/certified/mrp",
-          "controller": "PuCertifiedPurchaseController",
-          "perms": [
-            "pu:requisition:add"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/pu/requisition/certified/low-stock",
-          "controller": "PuCertifiedPurchaseController",
-          "perms": [
-            "pu:requisition:add"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/pu/order/certified/workflow-context",
-          "controller": "PuCertifiedPurchaseOrderReadController",
-          "perms": [
-            "pu:order:query"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/pu/order/certified/{id}/workflow-detail",
-          "controller": "PuCertifiedPurchaseOrderReadController",
-          "perms": [
-            "pu:order:query"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/pu/order/certified/{id}/terms",
-          "controller": "PuCertifiedPurchaseOrderWorkflowController",
-          "perms": [
-            "pu:order:terms:add"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/pu/order/certified/{id}/terms/reconcile",
-          "controller": "PuCertifiedPurchaseOrderWorkflowController",
-          "perms": [
-            "pu:order:terms:add",
-            "pu:order:query"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/pu/order/certified/{id}/terms/{quoteId}/confirm",
-          "controller": "PuCertifiedPurchaseOrderWorkflowController",
-          "perms": [
-            "pu:order:terms:confirm"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/pu/order/certified/{id}/approve",
-          "controller": "PuCertifiedPurchaseOrderWorkflowController",
-          "perms": [
-            "pu:order:approve",
-            "pu:order:price"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/pu/order/certified/{id}/close",
-          "controller": "PuCertifiedPurchaseOrderWorkflowController",
-          "perms": [
-            "pu:order:close"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/pu/order/certified/{id}/cancel",
-          "controller": "PuCertifiedPurchaseOrderWorkflowController",
-          "perms": [
-            "pu:order:cancel"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        }
-      ]
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "erp/sch": {
       "controllers": 13,
@@ -1871,7 +1736,7 @@
       "exact_matched": 9,
       "functional_matched": 42,
       "missing": 63,
-      "cur_family_endpoints": 59,
+      "cur_family_endpoints": 61,
       "status": "部分实现（控制器对应）",
       "tier": "T1",
       "disposition": "must",
@@ -4290,6 +4155,576 @@
     {
       "method": "PUT",
       "path": "/api/v1/erp/bd/material",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/order/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/order/diff-report",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/direct",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/order/generate/{requisitionId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/receive/{orderId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/order/{orderId}/lines",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/order/{orderId}/proc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/{orderId}/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/order/cancel/{orderId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/order/close/{orderId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/order/{orderId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/pu/order/{orderId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/order",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/orderLine/{lineId}/closeShortReceive",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/orderLine/{lineId}/confirmOverReceive",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/requisition/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/generate-from-low-stock",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/requisition/cancel/{requisitionId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/requisition/close/{requisitionId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/requisition/convert/{requisitionId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/requisition/{requisitionId}/proc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/{requisitionId}/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/requisition/{requisitionId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/pu/requisition/{requisitionId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/requisition",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/contract/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/contract/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/contract/approval-templates",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/contract/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/contract/createOrder/{contractId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/contract/procInsId/{contractIdStr}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/contract/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/pu/contract/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/contract",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/contract",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/invoice/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/invoice/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/invoice/generateFromPo/{poId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/invoice/generateFromReceipts",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/invoice/receipt-candidates",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/invoice/match/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/invoice/quantity-reconciliation/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/invoice/receipt-source-backfill/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/invoice/vendor-billing/{vendorId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/invoice/cancel/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/invoice/certify/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/invoice/deduct/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/invoice/receive/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/invoice/redFlush/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/invoice/verify/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/invoice/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/pu/invoice/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/invoice",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/invoice",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/return/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/return/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/return/sources",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/return/sources/{orderId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/return/{orderId}/receipts",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/return/{returnId}/proc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/return/{returnId}/submit",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/return/confirm/{returnId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/return/execute/{returnId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/return/erp/pu/order/certified/sales",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/return/{returnId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/pu/return/{returnId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/return",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/return",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/vendor-evaluation/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/vendor-evaluation/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/vendor-evaluation/calculate-all",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/vendor-evaluation/calculate/{vendorId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/vendor-evaluation/distribution",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/vendor-evaluation/trend/{vendorId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/vendor-evaluation/{evaluationId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/pu/vendor-evaluation/{evaluationId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/vendor-evaluation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/pu/vendor-evaluation",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/report/deliveryRate",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/report/deliveryRate/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/report/execution",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/certified",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/requisition/certified/context",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/certified/low-stock",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/certified/mrp",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/requisition/certified/workflow-context",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/certified/{id}/approve",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/certified/{id}/cancel",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/certified/{id}/close",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/certified/{id}/convert",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/order/certified/workflow-context",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/order/certified/{id}/workflow-detail",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/{id}/approve",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/{id}/cancel",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/{id}/close",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/{id}/terms",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/{id}/terms/reconcile",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/{id}/terms/{quoteId}/confirm",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/sales/allocations/{allocationId}/close",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/order/certified/sales/{id}/allocations",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/requisition/certified/sales/convert",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/requisition/certified/sales/{id}/allocations",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/so/orderheader/{soId}/procurement",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/so/orderheader/{soId}/procurement/replenish",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/sales/{id}/approve",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/sales/{id}/cancel",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/sales/{id}/close",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/pu/order/certified/sales/{id}/context",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/sales/{id}/terms",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/pu/order/certified/sales/{id}/terms/confirm",
       "file": "erp/mod.rs"
     },
     {
@@ -9443,6 +9878,15 @@
     "system|security": 1,
     "system|config": 4,
     "erp/bd|material": 13,
+    "erp/pu|order": 40,
+    "erp/pu|orderline": 2,
+    "erp/pu|requisition": 33,
+    "erp/pu|contract": 16,
+    "erp/pu|invoice": 25,
+    "erp/pu|return": 20,
+    "erp/pu|vendorevaluation": 10,
+    "erp/pu|report": 3,
+    "erp/so|orderheader": 21,
     "erp/po|requisition": 6,
     "erp/dashboard|stat": 1,
     "erp/bd|vendor": 9,
@@ -9458,7 +9902,6 @@
     "erp/bd|materialattrvalue": 3,
     "erp/bd|bom": 29,
     "erp/bd|routing": 12,
-    "erp/so|orderheader": 19,
     "erp/fin|account": 4,
     "erp/fin|period": 2,
     "erp/fin|voucher": 7,
@@ -9536,9 +9979,6 @@
     "erp/so|creditsummary": 1,
     "erp/so|return": 6,
     "erp/so|invoice": 6,
-    "erp/pu|contract": 6,
-    "erp/pu|invoice": 6,
-    "erp/pu|return": 6,
     "erp/pu|evaluation": 5,
     "erp/wm|miscrecpt": 13,
     "erp/wm|miscissue": 13,
@@ -9546,8 +9986,6 @@
     "erp/wm|batch": 18,
     "erp/wm|count": 9,
     "erp/wm|alert": 6,
-    "erp/pu|requisition": 10,
-    "erp/pu|order": 9,
     "erp/wm|stock": 10,
     "erp/wm|stocktx": 7,
     "erp/wm|salesissue": 21,

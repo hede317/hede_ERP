@@ -7,7 +7,7 @@
 
 | 层 | 选型 | 现状 |
 | --- | --- | --- |
-| 后端 | Rust 2024 + Axum 0.8 + sqlx 0.9 + PostgreSQL 16 | `hede_ERP_common/domain/infra/api/server` 五个 crate，1,121 个接口方法 |
+| 后端 | Rust 2024 + Axum 0.8 + sqlx 0.9 + PostgreSQL 16 | `hede_ERP_common/domain/infra/api/server` 五个 crate，1,235 个接口方法 |
 | 数据库 | PostgreSQL（`hede_ERP` 库） | 671 张表结构 100%（636 自动转换 + 手写业务表 + 扩展表），26 张表已迁真实数据 |
 | 认证/RBAC | JWT(HS256) + `sys_user/role/menu/user_role/role_menu` + 权限点（perms） | 登录/getInfo/getRouters + 角色裁剪 + 系统管理 CRUD 已有；**全局接口级鉴权待补（Wave 0）** |
 | 前端 | 零依赖静态 HTML/CSS/JS，`window.hede_ERP` 命名空间 + hash 路由 + 页面注册器 | 7 组 / 113 页，1,048 键 × 6 语言，RTL |
@@ -33,6 +33,7 @@
 
 ## 3. Wave 0：统一基建（所有模块共用的地基，先做）
 
+> > **进度（2026-12-22 Day 28 / Batch P-5：erp/pu 采购全量原版路径）**：完成 15 Controller / 114 接口（订单/申请 CRUD 与提交取消关闭转单收货、合同/发票/退货/供应商评价、采购报表、认证采购与销售采购联动轻量闭环）；`erp/pu` 精确匹配 114/114（100%）；覆盖矩阵当前接口 1,235、精确匹配 692、控制器级 139（1,080 接口），T1 核心 687/872（78.8%）；下一步 `erp/fin`（81）/`erp/so`（63）/`erp/prd` 剩余 41
 > > **进度（2026-12-22 Day 27 / Batch B-10：erp/bd 基础资料全量 1:1）**：完成 18 Controller / 143 接口（10 类主数据通用 CRUD + 导出、分类树、计量单位、序列号规则、物料属性值、物料供应商条款、BOM 主表/明细/替代料、工艺路线、价格报表）；`erp/bd` 精确匹配 143/143（100%）；覆盖矩阵当前接口 1,121、精确匹配 578、控制器级 136（1,065 接口）；`coverage_matrix.py` 增加 T1/T2/T3 分层、模板化 CRUD 识别、异路径功能等价与排除/轻量清单；下一步按 T1 缺口转 `erp/pu`（114）/`erp/fin`（81）/`erp/so`（63）与 `erp/prd` 剩余 41
 > > **进度（2026-12-22 Day 26 / Batch P-4：erp/prd 生产工单 / 直接件补链）**：新增 2 Controller / 20 接口（PrdWorkOrder 18：plan-source/list/export/get/add/edit/with-resources/remove/release/mes-receipt/mes-dispatch-retry/start/complete/close/submit/proc/bind-trace-number-rules；PrdDirectComponentLink 2：prepare-issue/direct-component-link），含生命周期守卫、计划来源绑定、路线与编号规则冻结、自动领料、派发与完工 outbox、报工实绩完工、结案阻塞、引用目录删除守卫、独立备料与直领补链；迁移 034（6 个按钮权限点）；`i18n.rs` 新增 117 个 `prd.work.*` 键（静态 687→804）；覆盖矩阵：当前接口 976、精确匹配 433、控制器级 122（958 接口），`erp/prd` 99/140（缺口 41，积分 53.3）；下一步 `erp/prd` 剩余 41 接口（排程 6 + 排程V2 18、缺料风险 2、工单补料 6、政策采纳 2、工单补制 5、生产报表 2）
 > > **进度（2026-12-22 Day 25 / Batch P-3：erp/prd 生产计划 / 物料需求）**：新增 2 Controller / 21 接口（PrdProductionPlan 12：列表/导出/详情/新增/编辑/删除/updateVersion/confirm/release/calculateBom/generateMaterialRequirementsWithDetails/generateWorkOrders；PrdMaterialRequirement 9：列表/导出/详情/新增/编辑/删除/listDetailsByPlanNo/treeByPlanNo/importBomDetails），含多层 BOM 展开（损耗率向上取整）、虚拟件跳层挂祖父、净需求=合格可供量-安全库存、根 BOM/根需求/单位精度/引用与结构锁校验、循环引用回滚、工单幂等与部分已有提示；迁移 033（10 个按钮权限点）；`i18n.rs` 新增 41 个 `prd.plan.*`/`prd.requirement.*` 键（静态 646→687）；覆盖矩阵：当前接口 956、精确匹配 413、控制器级 120（938 接口），`erp/prd` 79/140（缺口 61，积分 79.3）；下一步 `erp/prd` 剩余 61 接口（PrdWorkOrder 17、排程/排程V2、缺料风险、直接件关联、生产报表、工单补料/政策采纳/补充）

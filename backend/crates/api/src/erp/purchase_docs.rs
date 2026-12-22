@@ -42,7 +42,7 @@ static CONTRACT_ACTIONS: &[Action] = &[
     Action { name: "terminate", from: &["ACTIVE"], to: "TERMINATED", effect: Effect::None, stamp_now: &[] },
     Action { name: "cancel", from: &["DRAFT"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];
-static CONTRACT: BillSpec = BillSpec {
+pub(crate) static CONTRACT: BillSpec = BillSpec {
     table: "pu_contract",
     pk: "contract_id",
     no_col: "contract_no",
@@ -99,7 +99,7 @@ static INVOICE_ACTIONS: &[Action] = &[
     Action { name: "verify", from: &["DRAFT"], to: "VERIFIED", effect: Effect::None, stamp_now: &["cert_date"] },
     Action { name: "cancel", from: &["DRAFT"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];
-static INVOICE: BillSpec = BillSpec {
+pub(crate) static INVOICE: BillSpec = BillSpec {
     table: "pu_invoice",
     pk: "invoice_id",
     no_col: "invoice_no",
@@ -159,11 +159,11 @@ static RETURN_SUMS: &[SumRule] = &[
     SumRule { header_col: "amount_excluding_tax", line_col: "amount_excluding_tax" },
 ];
 static RETURN_ACTIONS: &[Action] = &[
-    Action { name: "confirm", from: &["DRAFT"], to: "CONFIRMED", effect: Effect::OutQty { doc_type: "PU_RETURN", tx_type: "PURCHASE_RETURN", qty_col: "return_quantity" }, stamp_now: &[] },
+    Action { name: "confirm", from: &["DRAFT", "SUBMITTED"], to: "CONFIRMED", effect: Effect::OutQty { doc_type: "PU_RETURN", tx_type: "PURCHASE_RETURN", qty_col: "return_quantity" }, stamp_now: &[] },
     Action { name: "complete", from: &["CONFIRMED"], to: "COMPLETED", effect: Effect::None, stamp_now: &[] },
     Action { name: "cancel", from: &["DRAFT", "CONFIRMED"], to: "CANCELLED", effect: Effect::None, stamp_now: &[] },
 ];
-static PURCHASE_RETURN: BillSpec = BillSpec {
+pub(crate) static PURCHASE_RETURN: BillSpec = BillSpec {
     table: "pu_purchase_return",
     pk: "return_id",
     no_col: "return_no",
@@ -219,7 +219,7 @@ static EVALUATION_LOOKUPS: &[Lookup] = &[Lookup {
     name_col: "vendor_name",
     source: "vendor",
 }];
-static EVALUATION: BillSpec = BillSpec {
+pub(crate) static EVALUATION: BillSpec = BillSpec {
     table: "pu_vendor_evaluation",
     pk: "evaluation_id",
     no_col: "",

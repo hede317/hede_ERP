@@ -99,7 +99,7 @@ async fn save_lines(
             .and_then(util::value_as_i64)
             .ok_or_else(|| util::bad(locale, "pu.req_line_invalid"))?;
         let material = material_row(conn, locale, material_id).await?;
-        let qty = line.get("quantity").and_then(util::parse_qty).unwrap_or(0);
+        let qty = line.get("quantity").or_else(|| line.get("applyQuantity")).and_then(util::parse_qty).unwrap_or(0);
         if qty <= 0 {
             return Err(util::bad(locale, "pu.req_line_invalid"));
         }

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23 11:44:37",
+  "generated_at": "2026-12-23 12:20:48",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,10 +7,10 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 1628,
+    "current_routes": 1720,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 1085,
+    "exact_matched_endpoints": 1177,
     "controller_matched_endpoints": 1203,
     "controllers_matched": 161,
     "matched_tables": 639,
@@ -33,7 +33,7 @@
     "lightweight_endpoints": 515,
     "must_replicate_endpoints": 2001,
     "active_endpoints": 2516,
-    "functional_matched_endpoints": 254,
+    "functional_matched_endpoints": 252,
     "tier_endpoints": {
       "T1": 872,
       "T2": 1129,
@@ -41,7 +41,7 @@
     },
     "tier_exact_matched": {
       "T1": 872,
-      "T2": 213,
+      "T2": 305,
       "T3": 0
     }
   },
@@ -98,8 +98,8 @@
         "workflow"
       ],
       "endpoints": 1129,
-      "matched": 213,
-      "functional_matched": 177,
+      "matched": 305,
+      "functional_matched": 175,
       "crud_total": {
         "business": 626,
         "query": 109,
@@ -109,24 +109,24 @@
         "io": 53
       },
       "crud_matched": {
-        "business": 119,
-        "query": 21,
-        "write": 25,
-        "detail": 25,
+        "business": 188,
+        "query": 22,
+        "write": 34,
+        "detail": 37,
         "delete": 13,
-        "io": 10
+        "io": 11
       },
       "crud_functional": {
-        "business": 131,
+        "business": 129,
         "detail": 18,
         "delete": 11,
         "io": 1,
         "write": 16
       },
       "business_total": 626,
-      "business_missing": 376,
+      "business_missing": 309,
       "crud_endpoints": 503,
-      "crud_covered": 140
+      "crud_covered": 163
     },
     "T3": {
       "tier": "T3",
@@ -177,7 +177,7 @@
       "exact_matched": 40,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 256,
+      "cur_family_endpoints": 348,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -2431,15 +2431,15 @@
       "controllers_matched": 1,
       "endpoints": 92,
       "endpoints_in_matched_controllers": 3,
-      "exact_matched": 0,
-      "functional_matched": 2,
-      "missing": 92,
+      "exact_matched": 92,
+      "functional_matched": 0,
+      "missing": 0,
       "cur_family_endpoints": 15,
-      "status": "部分实现（控制器对应）",
+      "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
       "excluded": false,
-      "score": 92.0,
+      "score": 0.0,
       "crud_total": {
         "business": 69,
         "write": 9,
@@ -2447,149 +2447,18 @@
         "query": 1,
         "io": 1
       },
-      "crud_matched": {},
-      "crud_functional": {
-        "business": 2
+      "crud_matched": {
+        "business": 69,
+        "write": 9,
+        "detail": 12,
+        "query": 1,
+        "io": 1
       },
+      "crud_functional": {},
       "business_total": 69,
-      "business_missing": 67,
-      "missing_controllers": [
-        "ReportAssetController",
-        "ReportBatchController",
-        "ReportDashboardController",
-        "ReportDatasetVersionController",
-        "ReportDefinitionController",
-        "ReportDeliveryController",
-        "ReportLookupController",
-        "ReportQueryController",
-        "ReportRuntimeController",
-        "ReportSubscriptionController",
-        "ReportTemplateController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/report/assets",
-          "controller": "ReportAssetController",
-          "perms": [
-            "report:asset:list"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/report/assets",
-          "controller": "ReportAssetController",
-          "perms": [
-            "report:asset:manage"
-          ],
-          "crud": "write",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/report/assets/versions/{id}/file",
-          "controller": "ReportAssetController",
-          "perms": [
-            "report:runtime:preview"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/report/assets/versions/{id}/metadata",
-          "controller": "ReportAssetController",
-          "perms": [
-            "report:runtime:preview"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/report/assets/{id}/state",
-          "controller": "ReportAssetController",
-          "perms": [
-            "report:asset:manage"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/report/batches",
-          "controller": "ReportBatchController",
-          "perms": [
-            "report:batch:list"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/report/batches",
-          "controller": "ReportBatchController",
-          "perms": [
-            "report:batch:manage"
-          ],
-          "crud": "write",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/report/batches/{id}/start",
-          "controller": "ReportBatchController",
-          "perms": [
-            "report:batch:manage"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/report/batches/{id}/state",
-          "controller": "ReportBatchController",
-          "perms": [
-            "report:batch:manage"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/report/batches/{id}/items",
-          "controller": "ReportBatchController",
-          "perms": [
-            "report:batch:list"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/report/batches/{id}/pdf",
-          "controller": "ReportBatchController",
-          "perms": [
-            "report:batch:list",
-            "report:runtime:preview",
-            "report:runtime:export"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/report/dashboards",
-          "controller": "ReportDashboardController",
-          "perms": [
-            "report:dashboard:list"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        }
-      ]
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "station": {
       "controllers": 11,
@@ -9624,6 +9493,466 @@
       "file": "erp/mod.rs"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/report/acl/{type}/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/acl/{type}/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/assets",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/assets",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/assets/versions/{id}/file",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/assets/versions/{id}/metadata",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/assets/{id}/state",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/audit",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/batches",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/batches",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/batches/{id}/items",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/batches/{id}/pdf",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/batches/{id}/start",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/batches/{id}/state",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/bootstrap",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/catalogs",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/catalogs",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/dashboards",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/dashboards",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/dashboards/favorites",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/dashboards/sources/{versionId}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/dashboards/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/dashboards/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/dashboards/{id}/favorite",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/dashboards/{id}/publish",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/dashboards/{id}/published",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/dashboards/{id}/render",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/dashboards/{id}/state",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/datasets",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/datasets",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/datasets/providers",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/datasets/versions/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/datasets/versions/{id}/diff",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/datasets/{id}/sample",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/datasets/{id}/state",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/definitions",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/definitions",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/definitions/preview",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/definitions/validate",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/definitions/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/definitions/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/definitions/{id}/publish",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/definitions/{id}/published",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/definitions/{id}/rollback",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/definitions/{id}/state",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/definitions/{id}/state-impact",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/definitions/{id}/versions",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/deliveries",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/deliveries/{id}/claim",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/engines",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/lookups/{version}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/lookups/{version}/{parameter}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/lookups/{version}/{parameter}/selected",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/queries",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/queries",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/queries/catalog",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/queries/preview",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/queries/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/queries/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/queries/{id}/publish",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/queries/{id}/state",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/queries/{id}/versions",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/runtime/exports",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/runtime/exports/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/runtime/exports/{id}/cancel",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/runtime/exports/{id}/file",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/runtime/exports/{id}/retry",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/runtime/runs",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/runtime/runs/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/runtime/runs/{id}/contract",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/runtime/runs/{id}/drill",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/runtime/runs/{id}/exports",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/runtime/runs/{id}/layout",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/runtime/runs/{id}/page",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/runtime/runs/{id}/pivot",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/runtime/templates",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/subscriptions",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/subscriptions",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/subscriptions/capabilities",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/subscriptions/executions/{id}/cancel",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/subscriptions/executions/{id}/retry",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/subscriptions/sources/{version}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/subscriptions/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/subscriptions/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/subscriptions/{id}/executions",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/subscriptions/{id}/publish",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/subscriptions/{id}/run",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/subscriptions/{id}/schedule",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/subscriptions/{id}/state",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/templates/import",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/templates/{id}/copy",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/templates/{id}/package",
+      "file": "report.rs"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/mes/station/andon/call",
       "file": "station.rs"
@@ -11145,6 +11474,7 @@
     "erp/wm|receiptamountcorrection": 2,
     "erp/wm|scissue": 6,
     "erp/wm|screceive": 13,
+    "admin|report": 92,
     "admin|mes": 41,
     "admin|ai": 22,
     "admin|integration": 13,

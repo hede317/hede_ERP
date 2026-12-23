@@ -17,6 +17,7 @@ pub mod legacy;
 pub mod locale;
 pub mod openapi;
 pub mod pda;
+pub mod report;
 pub mod rbac;
 pub mod routes;
 pub mod search;

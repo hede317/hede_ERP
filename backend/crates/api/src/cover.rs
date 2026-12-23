@@ -34,6 +34,13 @@ pub async fn dispatch(
             return result;
         }
     }
+    if path.starts_with("/api/v1/ai/") {
+        if let Some(result) =
+            crate::ai_core::maybe(&state, &auth, method.as_str(), &path, &query, &body).await
+        {
+            return result;
+        }
+    }
     if path.starts_with("/api/v1/system/autocode/")
         || path.starts_with("/api/v1/monitor/cache")
         || path.starts_with("/api/v1/monitor/logininfor/")

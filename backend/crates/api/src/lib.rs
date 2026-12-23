@@ -2,6 +2,7 @@
 #![allow(non_snake_case)]
 
 pub mod admin;
+pub mod ai_core;
 pub mod app_sch;
 pub mod auth;
 pub mod biz_core;

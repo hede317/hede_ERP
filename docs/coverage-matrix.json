@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23 10:04:27",
+  "generated_at": "2026-12-23 11:44:37",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,10 +7,10 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 1587,
+    "current_routes": 1628,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 1044,
+    "exact_matched_endpoints": 1085,
     "controller_matched_endpoints": 1203,
     "controllers_matched": 161,
     "matched_tables": 639,
@@ -33,7 +33,7 @@
     "lightweight_endpoints": 515,
     "must_replicate_endpoints": 2001,
     "active_endpoints": 2516,
-    "functional_matched_endpoints": 268,
+    "functional_matched_endpoints": 254,
     "tier_endpoints": {
       "T1": 872,
       "T2": 1129,
@@ -41,7 +41,7 @@
     },
     "tier_exact_matched": {
       "T1": 872,
-      "T2": 172,
+      "T2": 213,
       "T3": 0
     }
   },
@@ -98,8 +98,8 @@
         "workflow"
       ],
       "endpoints": 1129,
-      "matched": 172,
-      "functional_matched": 191,
+      "matched": 213,
+      "functional_matched": 177,
       "crud_total": {
         "business": 626,
         "query": 109,
@@ -109,24 +109,24 @@
         "io": 53
       },
       "crud_matched": {
-        "business": 83,
-        "query": 20,
+        "business": 119,
+        "query": 21,
         "write": 25,
-        "detail": 21,
+        "detail": 25,
         "delete": 13,
         "io": 10
       },
       "crud_functional": {
-        "business": 145,
+        "business": 131,
         "detail": 18,
         "delete": 11,
         "io": 1,
         "write": 16
       },
       "business_total": 626,
-      "business_missing": 398,
+      "business_missing": 376,
       "crud_endpoints": 503,
-      "crud_covered": 135
+      "crud_covered": 140
     },
     "T3": {
       "tier": "T3",
@@ -177,7 +177,7 @@
       "exact_matched": 40,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 215,
+      "cur_family_endpoints": 256,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -2596,145 +2596,30 @@
       "controllers_matched": 3,
       "endpoints": 41,
       "endpoints_in_matched_controllers": 15,
-      "exact_matched": 0,
-      "functional_matched": 14,
-      "missing": 41,
+      "exact_matched": 41,
+      "functional_matched": 0,
+      "missing": 0,
       "cur_family_endpoints": 6,
-      "status": "部分实现（控制器对应）",
+      "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
       "excluded": false,
-      "score": 32.8,
+      "score": 0.0,
       "crud_total": {
         "business": 36,
         "detail": 4,
         "query": 1
       },
-      "crud_matched": {},
-      "crud_functional": {
-        "business": 14
+      "crud_matched": {
+        "business": 36,
+        "detail": 4,
+        "query": 1
       },
+      "crud_functional": {},
       "business_total": 36,
-      "business_missing": 22,
-      "missing_controllers": [
-        "StationCodeController",
-        "StationDeviceAdminController",
-        "StationDeviceController",
-        "StationDispatchController",
-        "StationFlashPrepareController",
-        "StationHeartbeatController",
-        "StationIpqcEvidenceController",
-        "StationLabelController",
-        "StationMaterialController",
-        "StationProductionStageController",
-        "StationSopController"
-      ],
-      "sample_missing": [
-        {
-          "method": "POST",
-          "path": "/mes/station/code/resolve",
-          "controller": "StationCodeController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "GET",
-          "path": "/mes/station/trace",
-          "controller": "StationCodeController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "GET",
-          "path": "/mes/station/trace/{snCode}",
-          "controller": "StationCodeController",
-          "perms": [],
-          "crud": "detail",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/mes/station-admin/device/list",
-          "controller": "StationDeviceAdminController",
-          "perms": [
-            "mes:station:device:list"
-          ],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/mes/station-admin/device/stats",
-          "controller": "StationDeviceAdminController",
-          "perms": [
-            "mes:station:device:list"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/mes/station-admin/device/{deviceId}/equipments",
-          "controller": "StationDeviceAdminController",
-          "perms": [
-            "mes:station:device:list"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/mes/station-admin/device/by-workcenter/{workcenterId}",
-          "controller": "StationDeviceAdminController",
-          "perms": [
-            "mes:station:device:list"
-          ],
-          "crud": "detail",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/mes/station/operator",
-          "controller": "StationDeviceController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/mes/station/pass/validate",
-          "controller": "StationDeviceController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/mes/station/pass/report",
-          "controller": "StationDeviceController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/mes/station/pass/report-batch",
-          "controller": "StationDeviceController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/mes/station/sn/bind",
-          "controller": "StationDeviceController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        }
-      ]
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "system": {
       "controllers": 27,
@@ -9739,6 +9624,211 @@
       "file": "erp/mod.rs"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/mes/station/andon/call",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/andon/latest",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/defect-codes",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/inspection/submit",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/inspection/tasks",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/operator",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/pass/report",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/pass/report-batch",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/pass/validate",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/sn/bind",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/sn/unbind",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/sop/ask",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/sop/current",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/sop/operator-context",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/sop/version-check",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/sop/{sopId}/download",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/sop/{sopId}/versions/{versionId}/download",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station-admin/device/by-workcenter/{workcenterId}",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station-admin/device/list",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station-admin/device/stats",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station-admin/device/{deviceId}/equipments",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/code/resolve",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/trace",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/trace/{snCode}",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/flash/report/firmware/{firmwareId}/download",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/flash/report/station/config-file/{contentId}/download",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/flash/report/station/prepare",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/quality/evidence",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/quality/evidence/receipts/{commandId}",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/quality/evidence/scope",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/labels/history",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/labels/reprint",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/labels/task/{taskId}",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/material/contexts",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/material/current",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/material/load",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/dispatch/tasks",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/dispatch/{dispatchId}/reports",
+      "file": "station.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mes/station/quality/stage-release",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/station/quality/stage-release",
+      "file": "station.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/mes/flash/report/station/heartbeat",
+      "file": "station.rs"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/ai/flow/list",
       "file": "flow.rs"
@@ -11055,6 +11145,7 @@
     "erp/wm|receiptamountcorrection": 2,
     "erp/wm|scissue": 6,
     "erp/wm|screceive": 13,
+    "admin|mes": 41,
     "admin|ai": 22,
     "admin|integration": 13,
     "erp/prd|workorderresource": 9,

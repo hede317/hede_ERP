@@ -85,7 +85,7 @@ check("i18n coverage unchanged: 1048 keys / 6288 entries x 6 zero missing", st =
 st, ra = call("/getRouters", token=admin)
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("routers still 13 groups / 184 pages", st == 200 and len(data) == 13 and leaf == 184, (len(data), leaf))
+check("routers still 14 groups / 208 pages", st == 200 and len(data) == 14 and leaf == 208, (len(data), leaf))
 
 # ==================== ② 销售订单与金额错误文案本地化 ====================
 print("== 销售订单 / 金额本地化 ==")

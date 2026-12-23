@@ -504,6 +504,14 @@ hede_ERP/
 - 新增 `backend/tools/phase49_test.py` **48 项全绿**；`smoke_test.py` 50/50；`phase48_test.py` 33/33；`cargo test -p hede_ERP_api` 22/22；测试夹具清理后 `ai_engineering_*`、`ai_quality_trial` 测试行、发布测试版本均归零。
 - 剩余：前端页面按历史方案继续补齐；`docs/COMPARISON.md` 仍为登录页与后端审计索引。
 
+### 4.bh Day 56 批次：MES 管理前端入口与 24 个真实表页面（Batch MES-UI，2026-12-23）
+
+原版 `views/mes` 91 个 Vue 覆盖制造执行细分模块；本批先把 MES 专属真实表全部接入元数据驱动页面：
+
+- 新增 `backend/migrations/041_day56_mes_frontend_menu_seed.sql`：目录 `menu_id=2100`「MES 管理」（`/mes`，order=89）+ 24 个页面（`2101..2124`：内容文件、固件管理、烧录记录/类型、标签打印日志/任务/模板、物料上料、制造 BOM/明细、发布包及 BOM/配置/固件、资源项/池、SN 绑定日志、工位设备/报工、测试项/记录、追溯收件箱/发件箱、追溯修复运行）+ 96 个按钮权限（`2201..2296`）+ 管理员/角色 6 授权 + 六语言词条（菜单 25×6=150、表名 24×6=144）。
+- 新增 `backend/tools/phase55_test.py` **102 项全绿**；新增 `poc/e2e_phase33.py` **52/52**（MES 管理目录与 24 子菜单、24 页通用表渲染、英文 Manufacturing BOMs、乌尔都语 RTL、无 console 错误）。
+- 旧回归菜单数量断言同步为 **14 组 / 208 页**；smoke 50/50、phase2/6–8/55 复测通过；覆盖矩阵：当前路由 3,059 / 精确匹配 2,516 / 当前表 671 / 缺失表 0。
+
 ### 4.bg Day 55 批次：工作流管理前端入口与 16 个真实表页面（Batch WF-UI，2026-12-23）
 
 原版 `views/workflow` 23 个 Vue 此前仅有系统工具下的工作流中心/流程引擎入口；本批补齐独立「工作流管理」目录与 16 个真实表页面：
@@ -895,7 +903,7 @@ hede_ERP/
 ### 5. 六语言前端（`poc/login-app/`，零依赖静态页面）
 
 - **登录页**：品牌 `hede_ERP`，右上方语言下拉（六语言 native 名称）；租户/用户名/密码/图形验证码/记住我/密码显隐；全部静态文案与校验提示走 `window.hede_ERP.i18n`，请求带 `?lang=` 与 `X-Locale`；`ur` 时 `document.documentElement.dir="rtl"`。
-- **工作台外壳**：`workspace.js` 负责登录态、`GET /getRouters` 动态分组菜单（13 组 / 184 个页面，按角色裁剪）、hash 路由、语言切换（切换后重新拉取本地化菜单与状态字典并重渲染当前页）、通用弹窗 / 确认框 / Toast、`window.hede_ERP.registerPage` 页面注册机制、图标库（dashboard/material/order/user/warehouse/finance/system/cart/factory/stock/flow/invoice/users/shield/menu 等）。
+- **工作台外壳**：`workspace.js` 负责登录态、`GET /getRouters` 动态分组菜单（14 组 / 208 个页面，按角色裁剪）、hash 路由、语言切换（切换后重新拉取本地化菜单与状态字典并重渲染当前页）、通用弹窗 / 确认框 / Toast、`window.hede_ERP.registerPage` 页面注册机制、图标库（dashboard/material/order/user/warehouse/finance/system/cart/factory/stock/flow/invoice/users/shield/menu 等）。
 - **页面**：
   - 仪表盘（物料、销售订单、记账凭证、收付款单统计与快捷入口）、物料管理、销售订单、系统管理（系统信息）；
   - 财务中心：会计科目（增改删）、记账凭证（新增/编辑草稿、分录编辑、自动合计与借贷平衡提示、详情、过账、反过账、删除）、收付款单（新建时按方向选择客户/供应商并自动生成凭证、方向筛选）、试算平衡、资产负债表、利润表（期间切换）；
@@ -1127,5 +1135,5 @@ cd backend && cargo test
 2. **权限与租户隔离**：全局 JWT 鉴权、模块级 RBAC、**按钮权限后端强制校验**（业务写接口按 `add/edit/delete/confirm/...` 权限点校验）与前端按钮显隐、登录失败 5 次锁定 5 分钟、验证码/登录限流/在线会话 Redis 化、跨租户隔离（单据引擎/通用数据/用户角色/公共下拉/OSS/物料/库存/字段权限）、字段级权限 HIDDEN/READONLY/MASK（Day 13 已按请求路径做表级作用域精确匹配，Day 14 新增 MASK 脱敏与写入剔除）、行级数据作用域 `sys_data_scope`（SELF/ALL 首批接入销售订单列表，预留 DEPT 类型）均已落地；`/api/v1/system/*` 中用户/角色/菜单/日志仅 admin，翻译工作台需 `system:translation:manage`，字典/参数读按 `system:dict:`/`system:config:`、写按按钮权限点。**仍缺**：部门/自定义数据范围 SQL 注入与全业务表接入、字段脱敏规则自定义格式；通用数据接口未登记表仅 admin。
 3. **外部依赖为简化替代**：BPMN 为自研令牌引擎（Day 13 多令牌 fork/join、Day 14 定时边界/表单/动态审批/订单审批联动）、事件队列替代 RocketMQ（Day 14 增加延迟投递与死信重放）、MinIO 客户端（含 mock S3 测试）、内嵌 MQTT Broker（Day 14 QoS1/2 与遗嘱消息）、会话缓存支持 Redis（未配置回退内存）；真实集群联调、可靠消息持久化、WebSocket 集群与生产级监控仍未接入。
 4. **演示账号与默认密钥**：`admin/admin123` 与 `hede_ERP-dev-secret-change-me` 仅用于本地演示，生产必须替换；生产必须关闭 `HEDE_ERP_CAPTCHA_DEBUG`。
-5. **前端覆盖范围**：覆盖登录、工作台、财务（含成本核算）、采购（申请/订单/合同/发票/退货/评价）、仓储（出入库/调拨/盘点/预警/批次）、销售（报价/合同/价格表/信用额度/退货/发票核销）、生产（含质量检验/设备台账/排程求解）、工作流中心、IoT 设备、AI 知识库、站内消息、支付订单、系统管理与数据表浏览器、AI 管理、IoT 管理、工作流管理、IM 管理、支付管理（13 组 / 184 个路由页面，含 AI 18 页、IoT 20 页、工作流 16 页、IM 6 页、支付 2 页）；报表模板/打印已提供轻量模板与 HTML 预览，拖拽设计器等仍未迁移，原版 679 个 Vue 页面未逐一迁移（以六语言静态页面 + 元数据驱动浏览器替代）。
+5. **前端覆盖范围**：覆盖登录、工作台、财务（含成本核算）、采购（申请/订单/合同/发票/退货/评价）、仓储（出入库/调拨/盘点/预警/批次）、销售（报价/合同/价格表/信用额度/退货/发票核销）、生产（含质量检验/设备台账/排程求解）、工作流中心、IoT 设备、AI 知识库、站内消息、支付订单、系统管理与数据表浏览器、AI 管理、IoT 管理、MES 管理、工作流管理、IM 管理、支付管理（14 组 / 208 个路由页面，含 AI 18 页、IoT 20 页、MES 24 页、工作流 16 页、IM 6 页、支付 2 页）；报表模板/打印已提供轻量模板与 HTML 预览，拖拽设计器等仍未迁移，原版 679 个 Vue 页面未逐一迁移（以六语言静态页面 + 元数据驱动浏览器替代）。
 6. **许可与归属**：原项目 MIT；本仓库保留原 `LICENSE` / `NOTICE`；`hede_ERP` 为独立复刻工程名称，与原作者无关。

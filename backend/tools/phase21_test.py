@@ -115,7 +115,7 @@ st, r = call("/api/v1/system/menus?lang=en", token=admin)
 menus = r.get("data") or []
 pages = [m for m in menus if m.get("menu_type") == "C"]
 btns = [m for m in menus if m.get("menu_type") == "F"]
-check("menus 494 localized (184 pages + 375 buttons)", len(menus) >= 494 and len(pages) >= 113 and len(btns) >= 375, (len(menus), len(pages), len(btns)))
+check("menus 494 localized (208 pages + 375 buttons)", len(menus) >= 494 and len(pages) >= 113 and len(btns) >= 375, (len(menus), len(pages), len(btns)))
 check("new Day16 menus localized in en (Warehouses / Arrival Notices / Inventory Reports)",
       any(m.get("menu_id") == 840 and m.get("title") == "Warehouses" for m in menus)
       and any(m.get("menu_id") == 843 and m.get("title") == "Arrival Notices" for m in menus)
@@ -130,9 +130,9 @@ check("menu namespace keys 417", (ns.get("menu") or {}).get("keys", 0) >= 417, {
 
 st, r = call("/getRouters?lang=zh", token=admin)
 az = router_paths(r.get("data") or [])
-check("admin routers include 9 new wm pages (184 leaf)", all(p in az for p in [
+check("admin routers include 9 new wm pages (208 leaf)", all(p in az for p in [
     "/wm/warehouse", "/wm/storage-area", "/wm/storage-location", "/wm/arrival-notice", "/wm/putaway-rule",
-    "/wm/picking-rule", "/wm/barcode", "/wm/sn-archive", "/wm/report"]) and len(az) == 184, (len(az), sorted(az.keys())[-12:]))
+    "/wm/picking-rule", "/wm/barcode", "/wm/sn-archive", "/wm/report"]) and len(az) == 208, (len(az), sorted(az.keys())[-12:]))
 check("admin zh titles localized", az.get("/wm/warehouse") == "仓库设置" and az.get("/wm/arrival-notice") == "到货通知" and az.get("/wm/report") == "库存报表", {k: az.get(k) for k in ["/wm/warehouse", "/wm/arrival-notice", "/wm/report"]})
 st, r = call("/getRouters?lang=en", token=admin)
 ae = router_paths(r.get("data") or [])

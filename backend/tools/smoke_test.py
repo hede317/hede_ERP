@@ -87,7 +87,7 @@ def main():
         _, routers = call(f"/getRouters?lang={lang}", headers={"Authorization": "Bearer " + token})
         data = routers.get("data") or []
         leaf = sum(len(x.get("children", [])) if x.get("children") else 1 for x in data)
-        check(f"[{lang}] menus from sys_menu (13 groups / 184 pages)", len(data) == 13 and leaf == 184 and all(x["meta"]["title"] for x in data), str(routers)[:160])
+        check(f"[{lang}] menus from sys_menu (14 groups / 208 pages)", len(data) == 14 and leaf == 208 and all(x["meta"]["title"] for x in data), str(routers)[:160])
         _, info = call("/system/user/getInfo", headers={"Authorization": "Bearer " + token, "X-Locale": lang})
         check(f"[{lang}] getInfo", info.get("code") == 200 and info["data"]["user"]["userName"] == "admin", str(info)[:120])
 

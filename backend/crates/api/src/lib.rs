@@ -18,6 +18,7 @@ pub mod error;
 pub mod generic;
 pub mod i18n_admin;
 pub mod integration;
+pub mod iot_core;
 pub mod legacy;
 pub mod locale;
 pub mod openapi;

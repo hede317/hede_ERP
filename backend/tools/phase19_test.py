@@ -34,7 +34,8 @@ DB = "postgres://hede_ERP:hede_ERP_dev@127.0.0.1:5432/hede_ERP"
 
 
 def psql(sql):
-    proc = subprocess.run(["psql", DB, "-At", "-q", "-c", sql], capture_output=True, text=True, timeout=25)
+    psql_bin = "/opt/homebrew/bin/psql" if os.path.exists("/opt/homebrew/bin/psql") else "psql"
+    proc = subprocess.run([psql_bin, DB, "-At", "-q", "-c", sql], capture_output=True, text=True, timeout=25)
     if proc.returncode != 0:
         print("  PSQL_ERR", proc.stderr.strip()[:250])
     return proc.stdout.strip()

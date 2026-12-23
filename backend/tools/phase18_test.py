@@ -8,6 +8,8 @@ BPMN 并行网关 fork/join 多令牌、字段权限表级作用域、报表原�
 """
 import io
 import json
+import os
+import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -16,6 +18,7 @@ import zipfile
 from datetime import date, timedelta
 
 BASE = "http://127.0.0.1:8082"
+subprocess.run(["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "clean_test_fixtures.py")], stdout=subprocess.DEVNULL, check=False)
 P = 0
 F = 0
 SUF = str(int(time.time()) % 100000)

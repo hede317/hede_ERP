@@ -5,6 +5,8 @@
 用法：python3 backend/tools/phase6_test.py
 """
 import json
+import os
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -80,6 +82,8 @@ def tx_rows(doc_code):
 
 
 def main():
+
+    subprocess.run(["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "clean_test_fixtures.py")], stdout=subprocess.DEVNULL, check=False)
     global ADMIN_TOKEN
     ADMIN_TOKEN = login("admin")
     buyer = login("buyer")

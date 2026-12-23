@@ -6,12 +6,15 @@
 用法：python3 backend/tools/phase12_test.py
 """
 import json
+import os
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 
 BASE = "http://127.0.0.1:8082"
+subprocess.run(["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "clean_test_fixtures.py")], stdout=subprocess.DEVNULL, check=False)
 P = 0
 F = 0
 

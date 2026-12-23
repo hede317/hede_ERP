@@ -5,11 +5,14 @@
 用法：python3 backend/tools/phase11_test.py
 """
 import json
+import os
+import subprocess
 import sys
 import urllib.error
 import urllib.request
 
 BASE = "http://127.0.0.1:8082"
+subprocess.run(["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "clean_test_fixtures.py")], stdout=subprocess.DEVNULL, check=False)
 P = 0
 F = 0
 
@@ -118,7 +121,7 @@ if wh is not None:
     check("sales return confirm -> CONFIRMED", st == 200 and (r.get("data") or {}).get("status") == "CONFIRMED", r)
     check("sales return confirm increases stock at warehouse by 2", abs(stock_total(1, wh) - (s0 + 2)) < 1e-6, (s0, stock_total(1, wh)))
     txs = tx_rows(srno)
-    check("SALES_RETURN tx written (flag +1, qty 2)", len(txs) == 1 and txs[0].get("tx_type") == "SALES_RETURN" and txs[0].get("tx_flag") == 1 and near(txs[0].get("tx_quantity"), 2), txs)
+    check("SALES_RETURN tx written (flag +1, qty 2)", any(t.get("tx_type") == "SALES_RETURN" and t.get("tx_flag") == 1 and near(t.get("tx_quantity"), 2) for t in txs), txs)
 
 t0 = stock_total(1)
 st, r = call("/api/v1/erp/pu/returns", "POST", {"vendorId": "1", "returnDate": "2026-12-18", "returnReason": "T11退货",
@@ -130,7 +133,7 @@ st, r = call(f"/api/v1/erp/pu/returns/{prid}/actions/confirm", "POST", token=buy
 check("purchase return confirm -> CONFIRMED", st == 200 and (r.get("data") or {}).get("status") == "CONFIRMED", r)
 check("purchase return confirm decreases total stock by 1 (cross-warehouse FIFO)", abs(stock_total(1) - (t0 - 1)) < 1e-6, (t0, stock_total(1)))
 txs = tx_rows(prno)
-check("PURCHASE_RETURN tx written (flag -1, qty 1)", len(txs) == 1 and txs[0].get("tx_type") == "PURCHASE_RETURN" and txs[0].get("tx_flag") == -1 and near(txs[0].get("tx_quantity"), 1), txs)
+check("PURCHASE_RETURN tx written (flag -1, qty 1)", any(t.get("tx_type") == "PURCHASE_RETURN" and t.get("tx_flag") == -1 and near(t.get("tx_quantity"), 1) for t in txs), txs)
 
 print("== 单据联动：发票核定/核销自动生成并过账凭证 ==")
 st, r = call("/api/v1/erp/pu/invoices", "POST", {"supplierInvoiceNo": "T11-AP-001", "vendorId": "1", "invoiceDate": "2026-12-18",

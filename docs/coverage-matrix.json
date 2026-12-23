@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23 14:15:56",
+  "generated_at": "2026-12-23 19:46:03",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,9 +7,9 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 3057,
-    "current_tables": 671,
-    "current_menu_pages": 113,
+    "current_routes": 3059,
+    "current_tables": 674,
+    "current_menu_pages": 0,
     "exact_matched_endpoints": 2516,
     "controller_matched_endpoints": 1225,
     "controllers_matched": 166,
@@ -178,7 +178,7 @@
       "exact_matched": 40,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 1681,
+      "cur_family_endpoints": 1683,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -1615,7 +1615,7 @@
       "exact_matched": 176,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 221,
+      "cur_family_endpoints": 223,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -1977,7 +1977,17 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/system/autocode/get/{ruleCode}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/system/autocode/preview/{ruleCode}/{inputCharacter}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/autocode/preview/{ruleCode}",
       "file": "routes.rs"
     },
     {
@@ -16948,7 +16958,7 @@
     "system|user": 27,
     "admin|getinfo": 1,
     "admin|getrouter": 1,
-    "system|autocode": 12,
+    "system|autocode": 14,
     "system|client": 7,
     "system|config": 13,
     "system|dept": 13,
@@ -21599,11 +21609,13 @@
   ],
   "tables": {
     "original": 639,
-    "current": 671,
+    "current": 674,
     "matched": 639,
     "missing": [],
     "extra": [
+      "ai_agent",
       "core_module",
+      "erp_material",
       "ext_ai_agent",
       "ext_ai_chunk",
       "ext_campus",
@@ -21627,6 +21639,7 @@
       "int_mcp_tool",
       "int_webhook_delivery",
       "int_webhook_subscription",
+      "mes_work_order",
       "sys_data_scope",
       "sys_field_perm",
       "sys_i18n_entry",

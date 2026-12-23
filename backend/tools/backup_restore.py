@@ -54,8 +54,21 @@ def base_dir(arg_dir):
     return pathlib.Path(default)
 
 
+def find_pg_bin(name):
+    """优先 PATH，其次常见 Homebrew / 系统 PostgreSQL 安装目录。"""
+    found = shutil.which(name)
+    if found:
+        return found
+    for candidate in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/homebrew/opt/postgresql@16/bin", "/opt/homebrew/opt/postgresql@15/bin"):
+        path = os.path.join(candidate, name)
+        if os.path.exists(path):
+            return path
+    return None
+
+
 def cmd_backup(args):
-    if not shutil.which("pg_dump"):
+    pg_dump = find_pg_bin("pg_dump")
+    if not pg_dump:
         print("ERROR: pg_dump not found in PATH", file=sys.stderr)
         return 2
     db = parse_db_url()
@@ -65,7 +78,7 @@ def cmd_backup(args):
     label = ("_" + "".join(ch for ch in args.label if ch.isalnum() or ch in "-_")) if args.label else ""
     target = out_dir / f"hede_ERP_{stamp}{label}.sql.gz"
     dump = subprocess.run(
-        ["pg_dump", "-h", db["host"], "-p", db["port"], "-U", db["user"], "-d", db["db"], "--no-owner", "--no-privileges"],
+        [pg_dump, "-h", db["host"], "-p", db["port"], "-U", db["user"], "-d", db["db"], "--no-owner", "--no-privileges"],
         env=env_for(db),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -107,7 +120,8 @@ def cmd_prune(args):
 
 
 def cmd_restore(args):
-    if not shutil.which("psql"):
+    psql = find_pg_bin("psql")
+    if not psql:
         print("ERROR: psql not found in PATH", file=sys.stderr)
         return 2
     path = pathlib.Path(args.file)
@@ -121,7 +135,7 @@ def cmd_restore(args):
             return 1
     db = parse_db_url()
     drop = subprocess.run(
-        ["psql", "-h", db["host"], "-p", db["port"], "-U", db["user"], "-d", db["db"], "-v", "ON_ERROR_STOP=1",
+        [psql, "-h", db["host"], "-p", db["port"], "-U", db["user"], "-d", db["db"], "-v", "ON_ERROR_STOP=1",
          "-c", "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;"],
         env=env_for(db),
         stdout=subprocess.PIPE,
@@ -132,7 +146,7 @@ def cmd_restore(args):
         return 1
     with gzip.open(path, "rb") as fh:
         restore = subprocess.run(
-            ["psql", "-h", db["host"], "-p", db["port"], "-U", db["user"], "-d", db["db"], "-v", "ON_ERROR_STOP=1"],
+            [psql, "-h", db["host"], "-p", db["port"], "-U", db["user"], "-d", db["db"], "-v", "ON_ERROR_STOP=1"],
             env=env_for(db),
             stdin=fh,
             stdout=subprocess.PIPE,

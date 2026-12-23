@@ -502,7 +502,15 @@ hede_ERP/
 - 工程连接器与任务：`templates`、`tasks` 创建/列表/详情/取消、`tasks/{id}/manifest`、`artifacts/{id}/content|report`、`devices/pairing-code|devices|devices/{id}`；免登录连接器 `pair / refresh / heartbeat / unpair / claim / tasks/{id} / renew / events / complete / manifest / upload-ticket / artifacts`，配对码存 `ai_config` 并在兑换后原子消费，设备凭证落 `ai_engineering_device`（令牌轮换 + generation），任务状态机与产物落 `ai_engineering_task / artifact`。
 - 应用扩展：`application/fetch`、`attachments/{id}/ocr`、`knowledge/ocr-import`、`speech/asr`、`speech/tts`、`calls/{id}`、`cancel`（POC 层本地确定性处理，音频/URL 抓取未接外部供应商）。
 - 新增 `backend/tools/phase49_test.py` **48 项全绿**；`smoke_test.py` 50/50；`phase48_test.py` 33/33；`cargo test -p hede_ERP_api` 22/22；测试夹具清理后 `ai_engineering_*`、`ai_quality_trial` 测试行、发布测试版本均归零。
-- 剩余：phase6–14/17/18 旧回归固定数据断言清理；`docs/COVERAGE-MATRIX.md` / `COMPARISON.md` / `ROADMAP.md` / `GAP-ANALYSIS.md` 同步到 Day 49 口径；前端页面按历史方案继续补齐。
+- 剩余：前端页面按历史方案继续补齐；`docs/COMPARISON.md` 仍为登录页与后端审计索引。
+
+### 4.bc Day 50 批次：旧回归收尾与 phase2–40 全量回归（2026-12-23）
+
+新增 `backend/tools/clean_test_fixtures.py` 并在 phase6–13、phase18 开头调用，统一清理历史测试夹具（T6–T13/T18 数据、BPMN 子表、`gl_currency_rate` 固定汇率、信用占用残留、T13 资产及孤儿折旧/处置），并修正 phase11 退货流水、phase12/13/19 的固定断言与 `psql` 路径解析；`backend/tools/backup_restore.py` 新增 `find_pg_bin()` 自动定位 Homebrew PostgreSQL 工具。
+
+- 全量回归（`PATH=/opt/homebrew/bin:$PATH`）：**phase2–40 全部 39 套通过，0 失败**；各套通过数：phase2 84、3 68、4 53、5 37、6 95、7 71、8 61、9 39、10 31、11 44、12 85、13 103、14 83、15 49、16 99、17 44、18 62、19 70、20 35、21 137、22 154、23 104、24 107、25 72、26 38、27 123、28 79、29 100、30 33、31 70、32 13、33 67、34 148、35 138、36 97、37 62、38 62、39 47、40 40（含 smoke 50、phase49 48）。
+- `cargo test -p hede_ERP_api` 22/22 通过；后端 `:8082` 正常（`/openapi.json` 200），前端 `:8100` 200。
+- 覆盖矩阵重跑：原版 Controller 404 / 原版接口 2,675 / 当前接口 3,059 / 精确匹配 2,516 / 功能等价 29 / 必须 1:1 2,001 / 轻量 515 / 不复刻 159 / 原表 639 / 当前表 674 / 缺失表 0。
 
 ### 4.ba Day 48 批次：支付动作层（pay_core，2026-12-23）
 

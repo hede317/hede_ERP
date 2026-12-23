@@ -1,7 +1,7 @@
 use axum::extract::State;
 use axum::http::{header, HeaderName, HeaderValue, Method};
 use axum::middleware;
-use axum::routing::get;
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use hede_ERP_common::ApiEnvelope;
 use hede_ERP_domain::system::Module;
@@ -11,7 +11,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::cache::CacheStore;
 use crate::error::ApiResult;
-use crate::{app_sch, auth, erp, flow, generic, i18n_admin, integration, legacy, openapi, pda, rbac, search, system};
+use crate::{admin, app_sch, auth, erp, flow, generic, i18n_admin, integration, legacy, openapi, pda, rbac, search, system};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -23,6 +23,38 @@ pub fn build_router(state: AppState) -> Router {
     let guard_state = state.clone();
     Router::new()
         .route("/health", get(health))
+        // ---- Day 34 / Batch AD-1：admin 40 接口 ----
+        .route("/api/v1/app/auth/bindPhone", post(admin::bind_phone))
+        .route("/api/v1/app/auth/getInfo", get(admin::app_get_info))
+        .route("/api/v1/app/auth/login", post(admin::app_login))
+        .route("/api/v1/app/auth/logout", post(admin::app_logout))
+        .route("/api/v1/app/auth/smsCode", get(admin::sms_code))
+        .route("/api/v1/app/auth/smsLogin", post(admin::sms_login))
+        .route("/api/v1/app/auth/socialLogin", post(admin::social_login))
+        .route("/api/v1/app/auth/tenant/list", get(admin::tenant_list))
+        .route("/api/v1/app/auth/xcxLogin", post(admin::xcx_login))
+        .route("/api/v1/app/dashboard/my-workbench", get(admin::my_workbench))
+        .route("/api/v1/app/dashboard/overview", get(admin::dashboard_overview))
+        .route("/api/v1/app/workbench/reminders", get(admin::reminders))
+        .route("/api/v1/app/eam/overview", get(admin::eam_overview))
+        .route("/api/v1/app/prd/overview", get(admin::prd_overview))
+        .route("/api/v1/app/qm/overview", get(admin::qm_overview))
+        .route("/api/v1/app/report/menus", get(admin::report_menus))
+        .route("/api/v1/app/pda/trace", get(admin::pda_trace))
+        .route("/api/v1/app/pda/trace/manufacturing-sn", get(admin::pda_trace_sn))
+        .route("/api/v1/app/scan/resolve", post(admin::scan_resolve))
+        .route("/api/v1/app/search/global", get(admin::global_search))
+        .route("/api/v1/auth/binding/{source}", get(admin::auth_binding))
+        .route("/api/v1/auth/register", post(admin::auth_register))
+        .route("/api/v1/auth/social/callback", post(admin::auth_social_callback))
+        .route("/api/v1/auth/unlock/{socialId}", delete(admin::auth_unlock))
+        .route("/api/v1/resource/email/code", get(admin::email_code))
+        .route("/api/v1/resource/sms/code", get(admin::sms_code))
+        .route("/api/v1/monitor/dead-letter/list", get(admin::dead_letter_list))
+        .route("/api/v1/monitor/dead-letter/redeliver/{id}", post(admin::dead_letter_redeliver))
+        .route("/api/v1/monitor/dead-letter/{id}", get(admin::dead_letter_get).delete(admin::dead_letter_remove))
+
+        .route("/", get(admin::index))
         .route("/openapi.json", get(openapi::openapi))
         .route("/api/v1/modules", get(list_modules))
         .route("/api/v1/search", get(search::global_search))
@@ -56,6 +88,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/api/v1/ai", flow::router())
         .nest("/api/v1/app", app_sch::router())
         .nest("/api/v1/app/pda", pda::router())
+
         .nest("/api/v1/integration", integration::router())
         .nest("/erp", legacy::router())
         .with_state(state)

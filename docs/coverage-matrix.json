@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23 08:44:03",
+  "generated_at": "2026-12-23 10:04:27",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,10 +7,10 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 1551,
+    "current_routes": 1587,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 1008,
+    "exact_matched_endpoints": 1044,
     "controller_matched_endpoints": 1203,
     "controllers_matched": 161,
     "matched_tables": 639,
@@ -33,7 +33,7 @@
     "lightweight_endpoints": 515,
     "must_replicate_endpoints": 2001,
     "active_endpoints": 2516,
-    "functional_matched_endpoints": 288,
+    "functional_matched_endpoints": 268,
     "tier_endpoints": {
       "T1": 872,
       "T2": 1129,
@@ -41,7 +41,7 @@
     },
     "tier_exact_matched": {
       "T1": 872,
-      "T2": 136,
+      "T2": 172,
       "T3": 0
     }
   },
@@ -98,8 +98,8 @@
         "workflow"
       ],
       "endpoints": 1129,
-      "matched": 136,
-      "functional_matched": 211,
+      "matched": 172,
+      "functional_matched": 191,
       "crud_total": {
         "business": 626,
         "query": 109,
@@ -109,25 +109,24 @@
         "io": 53
       },
       "crud_matched": {
-        "write": 24,
-        "query": 18,
-        "business": 58,
-        "io": 10,
-        "detail": 15,
-        "delete": 11
+        "business": 83,
+        "query": 20,
+        "write": 25,
+        "detail": 21,
+        "delete": 13,
+        "io": 10
       },
       "crud_functional": {
-        "business": 163,
-        "query": 1,
-        "write": 17,
+        "business": 145,
         "detail": 18,
         "delete": 11,
-        "io": 1
+        "io": 1,
+        "write": 16
       },
       "business_total": 626,
-      "business_missing": 405,
+      "business_missing": 398,
       "crud_endpoints": 503,
-      "crud_covered": 126
+      "crud_covered": 135
     },
     "T3": {
       "tier": "T3",
@@ -175,15 +174,15 @@
       "controllers_matched": 5,
       "endpoints": 40,
       "endpoints_in_matched_controllers": 25,
-      "exact_matched": 4,
-      "functional_matched": 20,
-      "missing": 36,
-      "cur_family_endpoints": 185,
-      "status": "部分实现（控制器对应）",
+      "exact_matched": 40,
+      "functional_matched": 0,
+      "missing": 0,
+      "cur_family_endpoints": 215,
+      "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
       "excluded": false,
-      "score": 36.0,
+      "score": 0.0,
       "crud_total": {
         "business": 26,
         "query": 3,
@@ -192,127 +191,17 @@
         "delete": 2
       },
       "crud_matched": {
-        "write": 2,
-        "query": 1,
-        "business": 1
+        "business": 26,
+        "query": 3,
+        "write": 3,
+        "detail": 6,
+        "delete": 2
       },
-      "crud_functional": {
-        "business": 18,
-        "query": 1,
-        "write": 1
-      },
+      "crud_functional": {},
       "business_total": 26,
-      "business_missing": 7,
-      "missing_controllers": [
-        "AppAuthController",
-        "AppDashboardController",
-        "AppModuleOverviewController",
-        "AppPdaTraceController",
-        "AppSearchScanController",
-        "AuthController",
-        "CaptchaController",
-        "DeadLetterAdminController",
-        "IndexController",
-        "MaterialIdentityTraceController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/app/auth/smsCode",
-          "controller": "AppAuthController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/app/auth/login",
-          "controller": "AppAuthController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/app/auth/smsLogin",
-          "controller": "AppAuthController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/app/auth/socialLogin",
-          "controller": "AppAuthController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/app/auth/xcxLogin",
-          "controller": "AppAuthController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "GET",
-          "path": "/app/auth/getInfo",
-          "controller": "AppAuthController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/app/auth/bindPhone",
-          "controller": "AppAuthController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "POST",
-          "path": "/app/auth/logout",
-          "controller": "AppAuthController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "GET",
-          "path": "/app/auth/tenant/list",
-          "controller": "AppAuthController",
-          "perms": [],
-          "crud": "query",
-          "functional_equivalent": true
-        },
-        {
-          "method": "GET",
-          "path": "/app/dashboard/overview",
-          "controller": "AppDashboardController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "GET",
-          "path": "/app/dashboard/my-workbench",
-          "controller": "AppDashboardController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        },
-        {
-          "method": "GET",
-          "path": "/app/workbench/reminders",
-          "controller": "AppDashboardController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": true
-        }
-      ]
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "common": {
       "controllers": 5,
@@ -1385,7 +1274,7 @@
       "exact_matched": 315,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 358,
+      "cur_family_endpoints": 363,
       "status": "路径全部匹配",
       "tier": "T1",
       "disposition": "must",
@@ -3035,6 +2924,161 @@
       "file": "routes.rs"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/app/auth/bindPhone",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/auth/getInfo",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/auth/login",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/auth/logout",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/auth/smsCode",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/auth/smsLogin",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/auth/socialLogin",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/auth/tenant/list",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/auth/xcxLogin",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/dashboard/my-workbench",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/dashboard/overview",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/workbench/reminders",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/eam/overview",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/prd/overview",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/qm/overview",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/report/menus",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/trace",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/pda/trace/manufacturing-sn",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/scan/resolve",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/search/global",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/binding/{source}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/register",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/social/callback",
+      "file": "routes.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/auth/unlock/{socialId}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/resource/email/code",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/resource/sms/code",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/monitor/dead-letter/list",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/monitor/dead-letter/redeliver/{id}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/monitor/dead-letter/{id}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/monitor/dead-letter/{id}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "file": "routes.rs"
+    },
+    {
       "method": "GET",
       "path": "/openapi.json",
       "file": "routes.rs"
@@ -3512,6 +3556,31 @@
     {
       "method": "PUT",
       "path": "/api/v1/erp/bd/material",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/trace/batch/{batchId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/trace/identity/{identityId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/trace/material/{materialId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/trace/recall",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/wm/trace/where-used/{identityId}",
       "file": "erp/mod.rs"
     },
     {
@@ -10787,6 +10856,11 @@
   ],
   "current_resources": {
     "admin|health": 1,
+    "admin|app": 78,
+    "admin|auth": 8,
+    "admin|resource": 2,
+    "admin|monitor": 4,
+    "root|root": 1,
     "admin|openapijson": 1,
     "admin|module": 1,
     "admin|search": 1,
@@ -10797,7 +10871,6 @@
     "system|user": 5,
     "admin|getinfo": 1,
     "admin|getrouter": 1,
-    "admin|auth": 4,
     "system|role": 4,
     "system|menu": 4,
     "system|profile": 1,
@@ -10815,6 +10888,7 @@
     "system|security": 1,
     "system|config": 4,
     "erp/bd|material": 13,
+    "erp/wm|trace": 8,
     "erp/sch|plan": 12,
     "erp/sch|worker": 13,
     "erp/sch|attendance": 10,
@@ -10970,7 +11044,6 @@
     "erp/wm|return": 5,
     "erp/wm|returnquality": 1,
     "erp/wm|handover": 3,
-    "erp/wm|trace": 3,
     "erp/wm|receive": 23,
     "erp/wm|receiveline": 6,
     "erp/wm|detail": 6,
@@ -10983,7 +11056,6 @@
     "erp/wm|scissue": 6,
     "erp/wm|screceive": 13,
     "admin|ai": 22,
-    "admin|app": 58,
     "admin|integration": 13,
     "erp/prd|workorderresource": 9,
     "erp/prd|capacitycalendar": 8,

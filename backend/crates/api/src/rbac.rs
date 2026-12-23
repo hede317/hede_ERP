@@ -95,6 +95,19 @@ pub async fn load_context(pool: &PgPool, user_id: i64) -> Option<AuthContext> {
 fn is_public(method: &Method, path: &str) -> bool {
     matches!(path, "/health" | "/openapi.json")
         || path.starts_with("/auth/")
+        || matches!(
+            path,
+            "/api/v1/app/auth/login"
+                | "/api/v1/app/auth/smsCode"
+                | "/api/v1/app/auth/smsLogin"
+                | "/api/v1/app/auth/socialLogin"
+                | "/api/v1/app/auth/xcxLogin"
+                | "/api/v1/app/auth/tenant/list"
+                | "/api/v1/auth/register"
+                | "/api/v1/auth/social/callback"
+                | "/api/v1/resource/email/code"
+                | "/api/v1/resource/sms/code"
+        )
         || path == "/api/v1/i18n/locales"
         || (method == Method::GET && path == "/api/v1/i18n/entries")
         || (method == Method::POST && path == "/api/v1/erp/pay/gateway/callback")

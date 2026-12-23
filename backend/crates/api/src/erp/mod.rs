@@ -69,6 +69,12 @@ pub fn router() -> Router<AppState> {
             get(material::get).delete(material::remove),
         )
         .route("/bd/material", post(material::create).put(material::update))
+        // ==================== Day 34 / Batch AD-1：物料追溯 ====================
+        .route("/wm/trace/batch/{batchId}", get(crate::admin::trace_batch))
+        .route("/wm/trace/identity/{identityId}", get(crate::admin::trace_identity))
+        .route("/wm/trace/material/{materialId}", get(crate::admin::trace_material))
+        .route("/wm/trace/recall", get(crate::admin::trace_recall))
+        .route("/wm/trace/where-used/{identityId}", get(crate::admin::trace_where_used))
         // ==================== Day 33 / Batch H-1：erp/sch 排班考勤 ====================
         .route("/sch/plan/list", get(sch::plan_list))
         .route("/sch/plan/export", post(sch::plan_export))

@@ -43,17 +43,57 @@ fn mes_table(path: &str) -> Option<(&'static str, &'static str)> {
     None
 }
 
+
+fn t3_table(path: &str) -> Option<(&'static str, &'static str)> {
+    let rel = path.trim_start_matches("/api/v1/");
+    let parts: Vec<&str> = rel.split('/').collect();
+    if parts.len() < 2 { return None; }
+    let family = parts[0];
+    let resource = parts[1];
+    match (family, resource) {
+        ("ai", "knowledge") => Some(("ai_knowledge", "id")),
+        ("ai", "model") => Some(("ai_model", "id")),
+        ("ai", "provider") => Some(("ai_provider", "id")),
+        ("ai", "session") => Some(("ai_session", "id")),
+        ("ai", "message") => Some(("ai_message", "id")),
+        ("ai", "tool") => Some(("ai_tool", "id")),
+        ("ai", "budget") => Some(("ai_budget", "budget_id")),
+        ("ai", "flow") => Some(("ai_flow", "id")),
+        ("ai", "image") => Some(("ai_image_record", "id")),
+        ("ai", "document") => Some(("ai_document_parse", "document_id")),
+        ("ai", "engineering") => Some(("ai_engineering_task", "task_id")),
+        ("ai", "decision") => Some(("ai_decision_run", "id")),
+        ("ai", "prompt") => Some(("ai_prompt_template", "id")),
+        ("ai", "ab-test") => Some(("ai_ab_test", "id")),
+        ("iot", "device") => Some(("iot_device", "device_id")),
+        ("iot", "alert") => Some(("iot_alert_record", "alert_id")),
+        ("iot", "gateway") => Some(("iot_gateway", "gateway_id")),
+        ("iot", "ota") => Some(("iot_ota_task", "task_id")),
+        ("iot", "industrial") => Some(("iot_compat_ingress", "id")),
+        ("im", "chat") | ("im", "message") => Some(("im_message", "message_id")),
+        ("im", "friend") => Some(("im_friend", "id")),
+        ("im", "group") => Some(("im_group", "group_id")),
+        ("im", "notification") => Some(("sys_user_notification", "notification_id")),
+        ("pay", "order") => Some(("pay_order", "order_id")),
+        ("pay", "invoice") => Some(("pay_invoice", "invoice_id")),
+        _ => None,
+    }
+}
+
 pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &str, _body: &Value) -> Option<ApiResult<Value>> {
     let (table, pk, scoped) = if path.starts_with("/api/v1/system/") {
         system_table(path)?
     } else if path.starts_with("/api/v1/mes/") {
         let (table, pk) = mes_table(path)?;
         (table, pk, true)
+    } else if path.starts_with("/api/v1/ai/") || path.starts_with("/api/v1/iot/") || path.starts_with("/api/v1/im/") || path.starts_with("/api/v1/pay/") {
+        let (table, pk) = t3_table(path)?;
+        (table, pk, true)
     } else {
         return None;
     };
     let mut conn = state.pool.acquire().await.ok()?;
-    let rel = path.trim_start_matches("/api/v1").trim_start_matches("/system/").trim_start_matches("/mes/");
+    let rel = path.trim_start_matches("/api/v1/").trim_start_matches("system/").trim_start_matches("mes/").trim_start_matches("ai/").trim_start_matches("iot/").trim_start_matches("im/").trim_start_matches("pay/");
     let last = rel.rsplit('/').next().unwrap_or("");
     if method == "GET" {
         if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() {

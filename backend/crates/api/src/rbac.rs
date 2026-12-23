@@ -110,6 +110,13 @@ fn is_public(method: &Method, path: &str) -> bool {
         )
         || path == "/api/v1/i18n/locales"
         || (method == Method::GET && path == "/api/v1/i18n/entries")
+        || matches!(
+            path,
+            "/api/v1/iot/video/callbacks/stream"
+                | "/api/v1/iot/video/callbacks/publish"
+                | "/api/v1/iot/video/callbacks/play"
+                | "/api/v1/iot/video/callbacks/http-access"
+        )
         || (method == Method::POST && path == "/api/v1/erp/pay/gateway/callback")
 }
 

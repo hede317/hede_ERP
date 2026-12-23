@@ -1939,6 +1939,148 @@ async fn simulation_action(conn: &mut PgConnection, auth: &AuthContext, id: &str
     okv(json!({ "runId": id, "requestKey": request_key, "actionCode": action_code, "status": "APPLIED", "revision": revision }))
 }
 
+
+// ---------------- HTTP 入口 ----------------
+
+async fn ingress_http(conn: &mut PgConnection, auth: &AuthContext, body: &Value) -> ApiResult<Value> {
+    let device = device_resolve(conn, auth, body).await?;
+    let device_id = device.get("deviceId").and_then(|v| v.as_i64()).unwrap_or(0);
+    let device_code = device.get("deviceCode").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let product_id = device.get("productId").and_then(|v| v.as_i64()).unwrap_or(0);
+    let message_id = body_str(body, &["messageId", "message_id", "msgId"]).unwrap_or_else(|| format!("msg-{}", now_millis()));
+    let model_version = body_str(body, &["modelVersion", "model_version"]).unwrap_or_else(|| "v1".to_string());
+    let raw_payload = match body.get("payload") {
+        Some(Value::String(s)) => s.clone(),
+        Some(v) => v.to_string(),
+        None => body.to_string(),
+    };
+    // 解析属性列表
+    let mut props: Vec<(String, Value, Option<String>)> = Vec::new();
+    if let Some(obj) = body.get("properties").and_then(|v| v.as_object()) {
+        for (k, v) in obj {
+            let unit = v.get("unit").and_then(|u| u.as_str()).map(|s| s.to_string());
+            let val = v.get("value").cloned().unwrap_or_else(|| v.clone());
+            props.push((k.clone(), val, unit));
+        }
+    } else if let Some(arr) = body.get("properties").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(code) = body_str(item, &["propertyCode", "property_code", "code"]) {
+                let val = item.get("value").cloned().unwrap_or(Value::Null);
+                let unit = body_str(item, &["unit"]);
+                props.push((code, val, unit));
+            }
+        }
+    }
+    if props.is_empty() {
+        if let Some(code) = body_str(body, &["propertyCode", "property_code"]) {
+            props.push((code, body.get("value").cloned().unwrap_or(Value::Null), body_str(body, &["unit"])));
+        }
+    }
+    if props.is_empty() {
+        return bad("properties不能为空");
+    }
+    let now = now_millis();
+    let day = (now / 86_400_000) as i32;
+    let receipt_id = format!("rcpt-{:x}-{:x}", now, auth.user_id);
+    util::exec(
+        conn,
+        "INSERT INTO iot_ingress_receipt (receipt_id, tenant_id, device_id, message_id, payload_hash, model_version, raw_payload, \
+         source_protocol, ingest_mode, committed_at_ms, receive_day, ack_topic) \
+         VALUES ($1, $2, CAST($3 AS bigint), $4, md5($5), $6, $5, 'HTTP', 'LIVE', CAST($7 AS bigint), CAST($8 AS integer), 'ack/http')",
+        &[
+            Some(receipt_id.clone()),
+            Some(auth.tenant_id.clone()),
+            Some(device_id.to_string()),
+            Some(message_id.clone()),
+            Some(raw_payload),
+            Some(model_version.clone()),
+            Some(now.to_string()),
+            Some(day.to_string()),
+        ],
+    )
+    .await?;
+    let mut accepted = 0i64;
+    for (code, val, unit) in props {
+        let (data_type, num, txt, bval): (&str, Option<String>, Option<String>, Option<bool>) = match &val {
+            Value::Number(n) => ("DOUBLE", Some(n.to_string()), None, None),
+            Value::Bool(b) => ("BOOL", None, None, Some(*b)),
+            Value::String(s) => ("STRING", None, Some(s.clone()), None),
+            Value::Null => ("STRING", None, None, None),
+            other => ("STRING", None, Some(other.to_string()), None),
+        };
+        let sample_id = util::scalar(
+            conn,
+            "SELECT (COALESCE(MAX(sample_id),0)+1)::text FROM iot_telemetry_sample WHERE receive_day = CAST($1 AS integer)",
+            &[Some(day.to_string())],
+        )
+        .await?
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(1);
+        util::exec(
+            conn,
+            "INSERT INTO iot_telemetry_sample (sample_id, receive_day, receipt_id, tenant_id, device_id, device_code, product_id, \
+             property_code, data_type, numeric_value, text_value, bool_value, unit, model_version, collect_time_ms, receive_time_ms, \
+             quality, source_protocol, ingest_mode) \
+             VALUES (CAST($1 AS bigint), CAST($2 AS integer), $3, $4, CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, $9, \
+             CAST($10 AS numeric), $11, CAST($12 AS smallint), $13, $14, CAST($15 AS bigint), CAST($15 AS bigint), 'GOOD', 'HTTP', 'LIVE')",
+            &[
+                Some(sample_id.to_string()),
+                Some(day.to_string()),
+                Some(receipt_id.clone()),
+                Some(auth.tenant_id.clone()),
+                Some(device_id.to_string()),
+                Some(device_code.clone()),
+                Some(product_id.to_string()),
+                Some(code.clone()),
+                Some(data_type.to_string()),
+                num.clone(),
+                txt.clone(),
+                bval.map(|b| if b { "1".to_string() } else { "0".to_string() }),
+                unit.clone(),
+                Some(model_version.clone()),
+                Some(now.to_string()),
+            ],
+        )
+        .await?;
+        util::exec(
+            conn,
+            "INSERT INTO iot_telemetry_latest (tenant_id, device_id, property_code, sample_id, receive_day, receipt_id, device_code, \
+             product_id, data_type, numeric_value, text_value, bool_value, unit, model_version, collect_time_ms, receive_time_ms, \
+             quality, source_protocol, ingest_mode) \
+             VALUES ($1, CAST($2 AS bigint), $3, CAST($4 AS bigint), CAST($5 AS integer), $6, $7, CAST($8 AS bigint), $9, \
+             CAST($10 AS numeric), $11, CAST($12 AS smallint), $13, $14, CAST($15 AS bigint), CAST($15 AS bigint), 'GOOD', 'HTTP', 'LIVE') \
+             ON CONFLICT (tenant_id, device_id, property_code) DO UPDATE SET sample_id = EXCLUDED.sample_id, receive_day = EXCLUDED.receive_day, \
+             receipt_id = EXCLUDED.receipt_id, data_type = EXCLUDED.data_type, numeric_value = EXCLUDED.numeric_value, \
+             text_value = EXCLUDED.text_value, bool_value = EXCLUDED.bool_value, unit = EXCLUDED.unit, model_version = EXCLUDED.model_version, \
+             collect_time_ms = EXCLUDED.collect_time_ms, receive_time_ms = EXCLUDED.receive_time_ms, quality = EXCLUDED.quality, \
+             source_protocol = EXCLUDED.source_protocol, ingest_mode = EXCLUDED.ingest_mode",
+            &[
+                Some(auth.tenant_id.clone()),
+                Some(device_id.to_string()),
+                Some(code),
+                Some(sample_id.to_string()),
+                Some(day.to_string()),
+                Some(receipt_id.clone()),
+                Some(device_code.clone()),
+                Some(product_id.to_string()),
+                Some(data_type.to_string()),
+                num,
+                txt,
+                bval.map(|b| if b { "1".to_string() } else { "0".to_string() }),
+                unit,
+                Some(model_version.clone()),
+                Some(now.to_string()),
+            ],
+        )
+        .await?;
+        accepted += 1;
+    }
+    okv(json!({
+        "receiptId": receipt_id, "deviceId": device_id, "deviceCode": device_code,
+        "messageId": message_id, "accepted": accepted, "committedAtMs": now
+    }))
+}
+
 // ---------------- 路由分发 ----------------
 
 async fn dispatch(
@@ -2075,6 +2217,8 @@ async fn dispatch(
         ("GET", ["ota", tid]) if tid.parse::<i64>().is_ok() => ota_task_get(conn, auth, tid.parse::<i64>().unwrap_or(0)).await,
         ("PUT", ["ota", tid, "retry"]) if tid.parse::<i64>().is_ok() => ota_task_retry(conn, auth, tid.parse::<i64>().unwrap_or(0)).await,
         ("PUT", ["ota", tid, "cancel"]) if tid.parse::<i64>().is_ok() => ota_task_cancel(conn, auth, tid.parse::<i64>().unwrap_or(0)).await,
+        // ---- HTTP 入口 ----
+        ("POST", ["ingress", "http"]) => ingress_http(conn, auth, body).await,
         // ---- 工业 ----
         ("GET", ["industrial", "protocols"]) => okv(json!({
             "items": [
@@ -2207,6 +2351,7 @@ pub async fn maybe(
         ["ota", id] => id.parse::<i64>().is_ok(),
         ["ota", id, sub] => id.parse::<i64>().is_ok() && matches!(*sub, "retry" | "cancel" | "evidence" | "unknown-verification" | "execution"),
         ["ota", id, "execution", "evidence"] => id.parse::<i64>().is_ok(),
+        ["ingress", "http"] => true,
         ["industrial", sub @ ("protocols" | "compatibility" | "deadLetters" | "actions" | "receipts")] => true,
         ["industrial", "deadLetters", id, "replay"] => !id.is_empty(),
         ["industrial", "actions", id, "retry"] => !id.is_empty(),

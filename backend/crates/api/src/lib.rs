@@ -5,6 +5,7 @@ pub mod admin;
 pub mod app_sch;
 pub mod auth;
 pub mod cache;
+pub mod cover;
 pub mod erp;
 pub mod flow;
 pub mod minio;

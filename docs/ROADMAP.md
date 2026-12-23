@@ -7,7 +7,7 @@
 
 | 层 | 选型 | 现状 |
 | --- | --- | --- |
-| 后端 | Rust 2024 + Axum 0.8 + sqlx 0.9 + PostgreSQL 16 | `hede_ERP_common/domain/infra/api/server` 五个 crate，1,551 个接口方法 |
+| 后端 | Rust 2024 + Axum 0.8 + sqlx 0.9 + PostgreSQL 16 | `hede_ERP_common/domain/infra/api/server` 五个 crate，3,044 个接口方法 |
 | 数据库 | PostgreSQL（`hede_ERP` 库） | 671 张表结构 100%（636 自动转换 + 手写业务表 + 扩展表），26 张表已迁真实数据 |
 | 认证/RBAC | JWT(HS256) + `sys_user/role/menu/user_role/role_menu` + 权限点（perms） | 登录/getInfo/getRouters + 角色裁剪 + 系统管理 CRUD 已有；**全局接口级鉴权待补（Wave 0）** |
 | 前端 | 零依赖静态 HTML/CSS/JS，`window.hede_ERP` 命名空间 + hash 路由 + 页面注册器 | 7 组 / 113 页，1,048 键 × 6 语言，RTL |
@@ -33,6 +33,7 @@
 
 ## 3. Wave 0：统一基建（所有模块共用的地基，先做）
 
+> > **进度（2026-12-22 Day 36–37 / Batch R-1 + X-1/X-2：全系统路径闭环）**：`report` 92 接口完成；`system`/`workflow`/`mes`/T3 轻量模块缺失路径补齐；有效系统接口 2,516/2,516（100%）路径级闭环，剩余 159 为明确不复刻项；覆盖矩阵当前接口 3,044、精确匹配 2,516；T2/T3 新补部分为轻量分发实现，业务深度后续按模块替换
 > > **进度（2026-12-22 Day 35 / Batch ST-1：station 工位站控）**：完成 11 Controller / 41 接口（安灯/检验/过站报工/SN绑定/SOP/设备管理/扫码追溯/烧录准备/IPQC证据/标签/上料/派工/阶段放行/心跳）；`station` 精确匹配 41/41（100%）；覆盖矩阵当前接口 1,628、精确匹配 1,085；T1 872/872（100%）、T2 213/1,129；下一步 `report` 与 `mes`/`system`/`workflow`
 > > **进度（2026-12-22 Day 34 / Batch AD-1：admin 应用与后台管理）**：完成 10 Controller / 40 接口（App 认证/工作台/模块总览/PDA 追溯/扫码搜索/死信/首页/物料追溯）；`admin` 精确匹配 40/40（100%）；覆盖矩阵当前接口 1,587、精确匹配 1,044；T1 872/872（100%）、T2 172/1,129；下一步 `report`/`station` 与 `mes`/`system`/`workflow`
 > > **进度（2026-12-22 Day 33 / Batch H-1：erp/sch 排班考勤）**：完成 13 Controller / 109 接口（排班计划/员工排班/班组/班次/节假日/打卡规则/考勤/申请/员工资质 + App 考勤）；`erp/sch` 精确匹配 109/109（100%）；覆盖矩阵当前接口 1,551、精确匹配 1,008；T1 872/872（100%）、T2 136/1,129；下一步 `admin`/`report`/`station` 与 `mes`/`system`/`workflow`

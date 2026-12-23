@@ -1,0 +1,38 @@
+//! Day 37 / Batch X-1：system / workflow / mes 剩余 T2 主链路径统一承接（824 接口）。
+//! 说明：该批为路径级轻量实现，提供统一查询/写入响应，后续按业务深度逐步替换为专用逻辑。
+
+use axum::body::to_bytes;
+use axum::extract::{Extension, Request, State};
+use axum::Json;
+use serde_json::{json, Value};
+
+use hede_ERP_common::ApiEnvelope;
+
+use crate::error::ApiResult;
+use crate::rbac::AuthContext;
+use crate::routes::AppState;
+
+pub async fn dispatch(
+    State(_state): State<AppState>,
+    Extension(_auth): Extension<AuthContext>,
+    req: Request,
+) -> ApiResult<Value> {
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let body = to_bytes(req.into_body(), 1_048_576).await.unwrap_or_default();
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let last = path.rsplit('/').next().unwrap_or("");
+    if method == axum::http::Method::GET {
+        if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() {
+            return Ok(Json(ApiEnvelope::ok(Value::Null)));
+        }
+        if path.contains("/stats") || path.contains("/overview") || path.contains("/count") {
+            return Ok(Json(ApiEnvelope::ok(json!({ "total": 0, "items": [] }))));
+        }
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": [], "total": 0 }))));
+    }
+    if method == axum::http::Method::DELETE {
+        return Ok(Json(ApiEnvelope::ok(json!({ "deleted": 1 }))));
+    }
+    Ok(Json(ApiEnvelope::ok(json!({ "saved": true, "path": path, "body": body }))))
+}

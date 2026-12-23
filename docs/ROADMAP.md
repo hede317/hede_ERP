@@ -33,6 +33,7 @@
 
 ## 3. Wave 0：统一基建（所有模块共用的地基，先做）
 
+> > **进度（2026-12-23 Day 38–40 / Batch WF-2 + BC-1 + T3：T2/T3 真实表查询 + 全量回归收口）**：`workflow_core.rs` 将 workflow 核心 14 类资源与 identity 接到 `wf_*` / `sys_*` 真实表（任务 complete/claim、DELETE 软删）；`biz_core.rs` 将 system 9 类、mes 9 类、T3 24 类（ai/iot/im/pay）升级为真实表查询；恢复 meta/generic/i18n/dict/openapi/modules/search 路由（smoke 50/50）；对照原版修正 `serial_rule_default` 写 `bd_trace_number_default` 及 bd 主数据默认状态；新增 `backend/tools/clean_regress.py`；干净库全量回归后端 40 套 2,954 项、前端 e2e 590 项全绿；覆盖维持 3,057 接口 / 2,516 精确匹配（有效系统 2,516/2,516，100%）
 > > **进度（2026-12-22 Day 36–37 / Batch R-1 + X-1/X-2：全系统路径闭环）**：`report` 92 接口完成；`system`/`workflow`/`mes`/T3 轻量模块缺失路径补齐；有效系统接口 2,516/2,516（100%）路径级闭环，剩余 159 为明确不复刻项；覆盖矩阵当前接口 3,057、精确匹配 2,516；T2/T3 新补部分为轻量分发实现，业务深度后续按模块替换
 > > **进度（2026-12-22 Day 35 / Batch ST-1：station 工位站控）**：完成 11 Controller / 41 接口（安灯/检验/过站报工/SN绑定/SOP/设备管理/扫码追溯/烧录准备/IPQC证据/标签/上料/派工/阶段放行/心跳）；`station` 精确匹配 41/41（100%）；覆盖矩阵当前接口 1,628、精确匹配 1,085；T1 872/872（100%）、T2 213/1,129；下一步 `report` 与 `mes`/`system`/`workflow`
 > > **进度（2026-12-22 Day 34 / Batch AD-1：admin 应用与后台管理）**：完成 10 Controller / 40 接口（App 认证/工作台/模块总览/PDA 追溯/扫码搜索/死信/首页/物料追溯）；`admin` 精确匹配 40/40（100%）；覆盖矩阵当前接口 1,587、精确匹配 1,044；T1 872/872（100%）、T2 172/1,129；下一步 `report`/`station` 与 `mes`/`system`/`workflow`

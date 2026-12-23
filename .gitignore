@@ -1,5 +1,6 @@
 backend/target/
 backend/.env
+backend/backups/
 **/node_modules/
 **/.DS_Store
 *.log

@@ -731,6 +731,15 @@ hede_ERP 重建登录页（干净重建，已接 Rust 认证接口，H 标）：
 | 覆盖 | `current_routes` 1,587→1,628（+41）；精确匹配 1,044→1,085（+41）；`station` 0→41/41（100%）；T2 213/1,129 |
 
 
+## Day 38–40 批次：T2/T3 真实表查询 + 全量回归收口（WF-2 / BC-1 / T3，2026-12-23）
+
+| 项 | 内容 |
+| --- | --- |
+| 范围 | `workflow_core.rs`：workflow 核心 14 类资源 + identity 接 `wf_*`/`sys_*` 真实表（任务 complete/claim、DELETE 软删）；`biz_core.rs`：system 9 类 → `sys_*`、mes 9 类 → `eq_*`/`pro_*`/`mes_*`/`wm_sn`、T3（ai 14 + iot 5 + im 5 + pay 2）→ 真实表列表/详情 |
+| 修复 | 恢复 `/i18n/locales`、`/meta/tables*`、`/generic/*`、`/dict/{type}`、`/openapi.json`、`/modules`、`/search`（smoke 50/50）；`serial_rule_default` 按原版写 `bd_trace_number_default` 并校验 ACTIVE（不再改状态为 1/0）；bd 主数据默认状态对齐原版；phase36/38 清理恢复、e2e_phase9 可重复、e2e_phase22 重跑通过 |
+| 回归 | 新增 `backend/tools/clean_regress.py` 一键重建干净库并跑 smoke + phase2~40；干净库后端 40 套 2,954 项全绿；`cargo test -p hede_ERP_api` 22/22；前端 `e2e_intl` 87 + `e2e_phase2~26` 503 = 590 项全绿 |
+| 覆盖 | `current_routes` 3,057；精确匹配 2,516 / 2,675（94.1%）；有效系统接口 2,516/2,516（100%）；T1 872/872、T2 1,129/1,129、T3 515/515；159 明确不复刻项 |
+
 ## Day 36–37 批次：report + 全系统路径闭环（R-1 + X-1/X-2，2026-12-22）
 
 | 项 | 内容 |

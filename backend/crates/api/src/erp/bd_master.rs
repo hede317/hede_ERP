@@ -51,7 +51,7 @@ static VENDOR: BillSpec = BillSpec {
     no_col: "",
     no_letter: "",
     status_col: "status",
-    initial_status: "0",
+    initial_status: "ACTIVE",
     editable: &[],
     select: "vendor_id, vendor_code, vendor_name, tax_id, address, contact_person, phone, bank_account, invoice_title, invoice_address_phone, invoice_bank_name, default_invoice_type, industry, region, category, status, remark, buyer_id, buyer_name, dept_id, dept_name, create_time",
     extra_select: "",
@@ -122,7 +122,7 @@ static CATEGORY: BillSpec = BillSpec {
     no_col: "",
     no_letter: "",
     status_col: "status",
-    initial_status: "0",
+    initial_status: "1",
     editable: &[],
     select: "category_id, parent_id, category_code, category_name, category_desc, level_num, path_ids, path_names, sort_order, status, remark, create_time",
     extra_select: "(SELECT COUNT(*) FROM bd_material m WHERE m.category_id = bd_material_category.category_id AND m.del_flag = '0') AS material_count",
@@ -154,7 +154,7 @@ static UOM: BillSpec = BillSpec {
     no_col: "",
     no_letter: "",
     status_col: "status",
-    initial_status: "0",
+    initial_status: "1",
     editable: &[],
     select: "uom_id, uom_code, uom_name, uom_symbol, category, is_base, primary_id, primary_name, conversion_rate, quantity_scale, sort_order, status, remark, create_time",
     extra_select: "",
@@ -184,7 +184,7 @@ static WORKSHOP: BillSpec = BillSpec {
     no_col: "",
     no_letter: "",
     status_col: "status",
-    initial_status: "0",
+    initial_status: "1",
     editable: &[],
     select: "workshop_id, workshop_code, workshop_name, workshop_desc, manager_id, manager_name, dept_id, dept_name, capacity, status, remark, create_time",
     extra_select: "",
@@ -215,7 +215,7 @@ static WORKSTATION: BillSpec = BillSpec {
     no_col: "",
     no_letter: "",
     status_col: "status",
-    initial_status: "0",
+    initial_status: "1",
     editable: &[],
     select: "workstation_id, workstation_code, workstation_name, workshop_id, workshop_code, workshop_name, workstation_desc, equipment_id, operator_count, standard_capacity, status, remark, create_time",
     extra_select: "",
@@ -251,7 +251,7 @@ static PROCESS: BillSpec = BillSpec {
     no_col: "",
     no_letter: "",
     status_col: "status",
-    initial_status: "0",
+    initial_status: "1",
     editable: &[],
     select: "process_id, process_code, process_name, process_desc, process_category, workstation_id, workstation_code, workstation_name, standard_hours, setup_hours, labor_count, machine_count, is_key_process, is_outsource, quality_required, status, remark, create_time",
     extra_select: "",
@@ -282,7 +282,7 @@ static SERIAL_RULE: BillSpec = BillSpec {
     no_col: "",
     no_letter: "",
     status_col: "status",
-    initial_status: "0",
+    initial_status: "ACTIVE",
     editable: &[],
     select: "rule_id, rule_code, rule_name, rule_type, prefix, date_format, seq_length, seq_cycle, check_digit_rule, rule_version, status, remark, create_time",
     extra_select: "",
@@ -350,7 +350,7 @@ static MATERIAL_VENDOR: BillSpec = BillSpec {
     no_col: "",
     no_letter: "",
     status_col: "status",
-    initial_status: "0",
+    initial_status: "1",
     editable: &[],
     select: "relation_id, material_id, vendor_id, vendor_code, vendor_name, lead_time, min_order_qty, price, currency, is_default, priority, effective_date, expiry_date, status, remark, order_uom_id, verified_moq_qty, moq_uom_id, order_multiple, allow_split, units_per_pack, terms_version, terms_verified_at, create_time",
     extra_select: "(SELECT material_code FROM bd_material m WHERE m.material_id = bd_material_vendor.material_id) AS material_code, (SELECT material_name FROM bd_material m WHERE m.material_id = bd_material_vendor.material_id) AS material_name",
@@ -804,12 +804,17 @@ pub async fn measure_quantity_context(State(state): State<AppState>, Extension(a
 // 序列号规则
 // ---------------------------------------------------------------------------
 
-pub async fn serial_rule_options(State(state): State<AppState>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+pub async fn serial_rule_options(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let rule_type = query.get("ruleType").or_else(|| query.get("rule_type")).cloned();
     let mut conn = state.pool.acquire().await?;
     let rows = util::rows(
         &mut conn,
-        "SELECT row_to_json(t)::text FROM (SELECT rule_id, rule_code, rule_name, rule_type, prefix, date_format, seq_length, seq_cycle, status FROM bd_serial_number_rule WHERE del_flag = '0' AND tenant_id = $1 ORDER BY rule_id) t",
-        &[util::opt(&auth.tenant_id)],
+        "SELECT row_to_json(t)::text FROM (SELECT rule_id, rule_code, rule_name, rule_type, prefix, date_format, seq_length, seq_cycle, status FROM bd_serial_number_rule WHERE del_flag = '0' AND tenant_id = $1 AND status = 'ACTIVE' AND (CAST($2 AS text) IS NULL OR rule_type = $2) ORDER BY rule_id) t",
+        &[util::opt(&auth.tenant_id), rule_type],
     )
     .await?;
     Ok(Json(ApiEnvelope::ok(json!(rows))))
@@ -845,14 +850,33 @@ pub async fn serial_rule_preview(
 
 pub async fn serial_rule_default(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(rule_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, None);
     let mut tx = state.pool.begin().await?;
-    util::exec(&mut *tx, "UPDATE bd_serial_number_rule SET status = '1', update_time = now() WHERE tenant_id = $1 AND del_flag = '0'", &[util::opt(&auth.tenant_id)]).await?;
-    util::exec(&mut *tx, "UPDATE bd_serial_number_rule SET status = '0', update_time = now() WHERE tenant_id = $1 AND rule_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(rule_id)]).await?;
+    let rule = util::one(
+        &mut *tx,
+        "SELECT row_to_json(t)::text FROM (SELECT rule_id, rule_type, status FROM bd_serial_number_rule WHERE tenant_id = $1 AND rule_id = CAST($2 AS bigint) AND del_flag = '0' FOR UPDATE) t",
+        &[util::opt(&auth.tenant_id), util::opt(rule_id)],
+    )
+    .await?
+    .ok_or_else(|| util::bad(locale, "wm.sn_rule_not_active"))?;
+    if rule.get("status").and_then(Value::as_str) != Some("ACTIVE") {
+        return Err(util::bad(locale, "wm.sn_rule_not_active"));
+    }
+    let rule_type = rule.get("rule_type").and_then(Value::as_str).unwrap_or("PRODUCT_SN").to_string();
+    // 原版语义：默认规则记录在 bd_trace_number_default(tenant_id, rule_type, rule_id)，不改规则状态
+    util::exec(
+        &mut *tx,
+        "INSERT INTO bd_trace_number_default (tenant_id, rule_type, rule_id) VALUES ($1, $2, CAST($3 AS bigint)) \
+         ON CONFLICT (tenant_id, rule_type) DO UPDATE SET rule_id = EXCLUDED.rule_id",
+        &[util::opt(&auth.tenant_id), util::opt(&rule_type), util::opt(rule_id)],
+    )
+    .await?;
     tx.commit().await?;
-    Ok(Json(ApiEnvelope::ok(json!({ "ruleId": rule_id, "default": true }))))
+    Ok(Json(ApiEnvelope::ok(json!({ "ruleId": rule_id, "ruleType": rule_type, "default": true }))))
 }
 
 // ---------------------------------------------------------------------------

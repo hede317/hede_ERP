@@ -84,6 +84,7 @@ def cleanup():
         f"DELETE FROM gl_voucher WHERE tenant_id='000000' AND remark LIKE '%{SUF}%';"
         f"DELETE FROM gl_account WHERE tenant_id='000000' AND account_code LIKE 'TST{SUF}%';"
         f"DELETE FROM gl_period WHERE tenant_id='000000' AND fiscal_year={YEAR};"
+        "UPDATE gl_period SET status='OPEN', closing_step=NULL, closed_by=NULL, closed_time=NULL, closing_voucher_id=NULL WHERE tenant_id='000000' AND fiscal_year=2026 AND period_no=1;"
         f"DELETE FROM gl_currency_rate WHERE tenant_id='000000' AND currency LIKE 'T{SUF}%';"
         f"DELETE FROM fa_asset WHERE tenant_id='000000' AND asset_no LIKE 'TFA{SUF}%';"
         f"DELETE FROM fa_asset_category WHERE tenant_id='000000' AND category_code LIKE 'TFC{SUF}%';"

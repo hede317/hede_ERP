@@ -79,6 +79,7 @@ def cleanup():
         f"DELETE FROM bd_routing WHERE tenant_id='000000' AND routing_code LIKE '%{SUF}%';"
         f"DELETE FROM bd_material_attribute_value WHERE tenant_id='000000' AND material_id=1;"
         f"DELETE FROM bd_category_attribute WHERE tenant_id='000000' AND attr_code LIKE '%{SUF}%';"
+        f"DELETE FROM bd_trace_number_default WHERE tenant_id='000000' AND rule_id IN (SELECT rule_id FROM bd_serial_number_rule WHERE rule_code LIKE '%{SUF}%');"
         f"DELETE FROM bd_serial_number_rule WHERE tenant_id='000000' AND rule_code LIKE '%{SUF}%';"
         f"DELETE FROM bd_material_vendor WHERE tenant_id='000000' AND material_id=1;"
         f"DELETE FROM bd_process WHERE tenant_id='000000' AND process_code LIKE '%{SUF}%';"
@@ -215,7 +216,7 @@ def main():
     r = call("/api/v1/erp/bd/serial-number-rule", "POST", {
         "ruleCode": f"TSR{SUF}", "ruleName": "测试规则", "ruleType": "MATERIAL",
         "prefix": "SR", "dateFormat": "yyyyMMdd", "seqLength": 4, "seqCycle": "YEAR",
-        "ruleVersion": 1, "status": "0",
+        "ruleVersion": 1, "status": "ACTIVE",
     }, token)
     check("序列号规则新增", ok(r), r)
     rule_id = data(r).get("rule_id")
@@ -223,6 +224,9 @@ def main():
     r = call("/api/v1/erp/bd/serial-number-rule/preview", "POST", {"ruleId": rule_id}, token)
     check("序列号规则预览", ok(r) and bool(data(r).get("preview")), r)
     check("序列号规则默认", ok(call(f"/api/v1/erp/bd/serial-number-rule/{rule_id}/default", "PUT", {}, token)), "")
+    check("序列号规则默认记录写入 bd_trace_number_default",
+          psql(f"SELECT rule_id FROM bd_trace_number_default WHERE tenant_id='000000' AND rule_type='MATERIAL'") == str(rule_id),
+          psql("SELECT rule_id FROM bd_trace_number_default WHERE tenant_id='000000'"))
 
     # 分类属性 + 物料属性值
     r = call("/api/v1/erp/bd/category-attr", "POST", {

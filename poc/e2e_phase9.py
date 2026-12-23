@@ -6,6 +6,7 @@
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import time
 import urllib.request
@@ -15,6 +16,7 @@ from playwright.sync_api import sync_playwright
 HERE = pathlib.Path(__file__).resolve().parent
 BASE = "http://127.0.0.1:8100"
 API = "http://127.0.0.1:8082"
+DB = "postgres://hede_ERP:hede_ERP_dev@127.0.0.1:5432/hede_ERP"
 SHOTS = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else HERE / "intl-shots")
 SHOTS.mkdir(parents=True, exist_ok=True)
 CHROME = os.environ.get("CHROME_PATH", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
@@ -89,7 +91,20 @@ def reset_lang(users=("admin", "finance")):
             pass
 
 
+def reset_fixtures():
+    """清理本脚本上次运行残留（汇率按 币种+日期 唯一、资产编号固定），保证可重复执行。"""
+    sql = (
+        "DELETE FROM fa_disposal WHERE asset_id IN (SELECT asset_id FROM fa_asset WHERE asset_no='UI-FA-001');"
+        "DELETE FROM fa_asset WHERE asset_no='UI-FA-001';"
+        "DELETE FROM gl_currency_rate WHERE tenant_id='000000' AND currency='USD' AND rate_date=CURRENT_DATE;"
+    )
+    res = subprocess.run(["psql", DB, "-At", "-c", sql], capture_output=True, text=True, timeout=20)
+    if res.returncode != 0:
+        print("  PSQL_ERR", res.stderr.strip()[:200])
+
+
 def main():
+    reset_fixtures()
     reset_lang()
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, headless=True)
@@ -139,17 +154,20 @@ def main():
         nav(page, "/fin/period-close", ".page tbody tr")
         rows = page.locator(".page tbody tr").count()
         check("period table lists 12 periods", rows == 12, rows)
-        first_row = page.locator(".page tbody tr").first
+        first_row = page.locator('.page tbody tr:has([data-act="close"])').first
+        pid = first_row.locator('[data-act="close"]').get_attribute("data-id")
         first_row.locator('[data-act="close"]').click()
         confirm_ok(page)
         wait_toast(page, "操作成功")
-        page.wait_for_selector('.page tbody tr:first-child .tag:has-text("已关账")', timeout=7000)
-        check("first period closed -> 已关账", True)
-        page.locator('.page tbody tr:first-child [data-act="open"]').click()
+        closed_row = page.locator('.page tbody tr:has([data-act="open"][data-id="%s"])' % pid).first
+        closed_row.locator('.tag:has-text("已关账")').wait_for(timeout=7000)
+        check("first open period closed -> 已关账", True)
+        closed_row.locator('[data-act="open"]').click()
         confirm_ok(page)
         wait_toast(page, "操作成功")
-        page.wait_for_selector('.page tbody tr:first-child .tag:has-text("开放")', timeout=7000)
-        check("first period reopened -> 开放", True)
+        reopened_row = page.locator('.page tbody tr:has([data-act="close"][data-id="%s"])' % pid).first
+        reopened_row.locator('.tag:has-text("开放")').wait_for(timeout=7000)
+        check("first open period reopened -> 开放", True)
         page.screenshot(path=str(SHOTS / "zh_period_list.png"))
 
         print("== 账龄分析 ==")

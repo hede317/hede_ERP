@@ -26,6 +26,11 @@ pub async fn dispatch(
             return result;
         }
     }
+    if path.starts_with("/api/v1/system/") || path.starts_with("/api/v1/mes/") {
+        if let Some(result) = crate::biz_core::handle(&state, &auth, method.as_str(), &path, &body).await {
+            return result;
+        }
+    }
     let last = path.rsplit('/').next().unwrap_or("");
     if method == axum::http::Method::GET {
         if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() {

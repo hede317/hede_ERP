@@ -396,7 +396,7 @@ def main():
             leaf += len(top["children"])
         else:
             leaf += 1
-    check("admin routers 7 groups / 113 pages", st == 200 and len(data) == 7 and leaf == 113, (len(data), leaf))
+    check("admin routers 8 groups / 122 pages", st == 200 and len(data) == 8 and leaf == 122, (len(data), leaf))
     texts = json.dumps(data, ensure_ascii=False)
     check("routers localized (Purchase Contracts / Stock Taking)", "Purchase Contracts" in texts and "Stock Taking" in texts, texts[:120])
     st, rb = call("/getRouters", token=buyer, lang="zh")

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23 19:46:03",
+  "generated_at": "2026-12-23 21:33:25",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -8,8 +8,8 @@
     "original_vue_views": 477,
     "original_tables": 639,
     "current_routes": 3059,
-    "current_tables": 674,
-    "current_menu_pages": 0,
+    "current_tables": 671,
+    "current_menu_pages": 122,
     "exact_matched_endpoints": 2516,
     "controller_matched_endpoints": 1225,
     "controllers_matched": 166,
@@ -21609,13 +21609,11 @@
   ],
   "tables": {
     "original": 639,
-    "current": 674,
+    "current": 671,
     "matched": 639,
     "missing": [],
     "extra": [
-      "ai_agent",
       "core_module",
-      "erp_material",
       "ext_ai_agent",
       "ext_ai_chunk",
       "ext_campus",
@@ -21639,7 +21637,6 @@
       "int_mcp_tool",
       "int_webhook_delivery",
       "int_webhook_subscription",
-      "mes_work_order",
       "sys_data_scope",
       "sys_field_perm",
       "sys_i18n_entry",

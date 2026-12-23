@@ -310,9 +310,9 @@ async fn order_create(conn: &mut PgConnection, auth: &AuthContext, body: &Value)
     let remark = body_str(body, &["remark"]);
     let id = util::scalar(
         conn,
-        "INSERT INTO pay_order (order_number, order_status, biz_type, biz_id, client_id, total_amount, actual_amount, \
+        "INSERT INTO pay_order (order_id, order_number, order_status, biz_type, biz_id, client_id, total_amount, actual_amount, \
          order_content, order_message, pay_type, tenant_id, create_by, create_time, update_by, update_time, remark, del_flag) \
-         VALUES ($1, $2, $3, CAST($4 AS bigint), CAST($5 AS bigint), CAST($6 AS numeric), CAST($7 AS numeric), $8, $9, NULLIF($10,''), \
+         VALUES ((SELECT COALESCE(MAX(order_id), 0) + 1 FROM pay_order), $1, $2, $3, CAST($4 AS bigint), CAST($5 AS bigint), CAST($6 AS numeric), CAST($7 AS numeric), $8, $9, NULLIF($10,''), \
          $11, CAST($12 AS bigint), NOW(), CAST($12 AS bigint), NOW(), $13, '0') RETURNING order_id::text",
         &[
             Some(order_number.clone()),

@@ -510,7 +510,17 @@ hede_ERP/
 
 - 全量回归（`PATH=/opt/homebrew/bin:$PATH`）：**phase2–40 全部 39 套通过，0 失败**；各套通过数：phase2 84、3 68、4 53、5 37、6 95、7 71、8 61、9 39、10 31、11 44、12 85、13 103、14 83、15 49、16 99、17 44、18 62、19 70、20 35、21 137、22 154、23 104、24 107、25 72、26 38、27 123、28 79、29 100、30 33、31 70、32 13、33 67、34 148、35 138、36 97、37 62、38 62、39 47、40 40（含 smoke 50、phase49 48）。
 - `cargo test -p hede_ERP_api` 22/22 通过；后端 `:8082` 正常（`/openapi.json` 200），前端 `:8100` 200。
-- 覆盖矩阵重跑：原版 Controller 404 / 原版接口 2,675 / 当前接口 3,059 / 精确匹配 2,516 / 功能等价 29 / 必须 1:1 2,001 / 轻量 515 / 不复刻 159 / 原表 639 / 当前表 674 / 缺失表 0。
+- 覆盖矩阵重跑：原版 Controller 404 / 原版接口 2,675 / 当前接口 3,059 / 精确匹配 2,516 / 功能等价 29 / 必须 1:1 2,001 / 轻量 515 / 不复刻 159 / 原表 639 / 当前表 671 / 缺失表 0。
+
+### 4.bb Day 51 批次：排班考勤（erp/sch）前端与菜单补齐（Batch H-2，2026-12-23）
+
+原版 `plus-ui/src/views/erp/sch` 9 个视图此前后端 109 个接口已就绪，但无菜单入口、前端无页面；本批补齐完整可操作前端：
+
+- 新增 `poc/login-app/sch.js`（并在 `workspace.html`、`build.mjs` 注册）：9 个六语言页面 `sch/plan/index` 排班计划、`sch/employee-schedule/index` 员工排班、`sch/attendance/index` 考勤记录、`sch/shift/index` 班次设置、`sch/team/index` 班组管理、`sch/holiday/index` 节假日管理、`sch/punch-rule/index` 打卡规则、`sch/apply/index` 请假与补卡、`sch/worker/index` 员工档案；带搜索/分页/新增/编辑/删除，以及排班矩阵/预览/发布/关闭、生成排班、人脸通过/代打卡、班组冲突、节假日批量、打卡规则预览、请假/外勤/补卡申请与审批、资质证书等动作。
+- 新增 `backend/migrations/035_day50_sch_frontend_menu_seed.sql`：1 个目录「排班考勤」+ 9 个页面 + 44 个按钮权限 + 六语言菜单词条（幂等）；`backend/migrations/036_day50_pay_order_seq_fix.sql` 同步 `pay_order` 序列；`pay_core.rs` 订单插入改为基于 `MAX(order_id)+1`，避免历史显式主键导致序列冲突。
+- 修复 `erp/sch.rs` 班组排班 `week_day`（bigint）搜索用 `ILIKE` 导致 500：字段类型改 `Kind::Int` 并 `CAST(week_day AS text)`。
+- 新增 `backend/tools/phase50_test.py` 27 项全绿（菜单/按钮/六语言词条、11 个列表、teamSchedule 数字/文本搜索、班次/计划 CRUD）；新增 `poc/e2e_phase28.py` **24/24**（左侧菜单、9 页渲染、班次 UI 新增/删除、英文/乌尔都语 RTL、无 console 错误）。
+- 旧回归菜单数量断言同步为 8 组 / 122 页（113 核心 + 9 排班），phase8 固定流水断言改为 `any(...)`；全量 `phase2–50` 逐套通过（0 失败），smoke 50/50、`cargo test -p hede_ERP_api` 22/22。覆盖矩阵：当前路由 3,059 / 精确匹配 2,516 / 当前表 671 / 缺失表 0。
 
 ### 4.ba Day 48 批次：支付动作层（pay_core，2026-12-23）
 

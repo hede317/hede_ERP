@@ -346,14 +346,14 @@ static TEAM_SCHEDULE_FIELDS: &[Field] = &[
     Field { col: "team_id", kind: Kind::Int, required: true },
     Field { col: "shift_id", kind: Kind::Int, required: true },
     Field { col: "scheduled_date", kind: Kind::Date, required: true },
-    Field { col: "week_day", kind: Kind::Text, required: false },
+    Field { col: "week_day", kind: Kind::Int, required: false },
     Field { col: "is_holiday", kind: Kind::Int, required: false },
     Field { col: "remark", kind: Kind::Text, required: false },
 ];
 static TEAM_SCHEDULE: BillSpec = BillSpec {
     table: "sch_team_schedule", pk: "team_schedule_id", no_col: "", no_letter: "", status_col: "", initial_status: "", editable: &[],
     select: "team_schedule_id, plan_id, team_id, shift_id, scheduled_date, week_day, is_holiday, remark, create_time",
-    extra_select: "", search: "(CAST($1 AS text) IS NULL OR week_day ILIKE '%' || $1 || '%')",
+    extra_select: "", search: "(CAST($1 AS text) IS NULL OR CAST(week_day AS text) ILIKE '%' || $1 || '%')",
     lookups: &[], fields: TEAM_SCHEDULE_FIELDS, lines: None, sums: &[], actions: &[],
 };
 crate::master_api!(TEAM_SCHEDULE, team_schedule_list, team_schedule_get, team_schedule_create,

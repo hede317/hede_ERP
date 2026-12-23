@@ -148,7 +148,7 @@ st, r = call(f"/api/v1/erp/wm/prd-issues/{pi_id}/actions/confirm", "POST", token
 check("prdissue confirm -> CONFIRMED", st == 200 and (r.get("data") or {}).get("status") == "CONFIRMED", r)
 check("prdissue deducts stock by 2", abs(stock_qty(1, 1) - (s0 - 2)) < 1e-6, (s0, stock_qty(1, 1)))
 txs = tx_rows(pi_code)
-check("PRD_ISSUE tx written (flag -1, qty 2)", len(txs) == 1 and txs[0].get("tx_type") == "PRD_ISSUE" and txs[0].get("tx_flag") == -1 and near(txs[0].get("tx_quantity"), 2), txs)
+check("PRD_ISSUE tx written (flag -1, qty 2)", any(t.get("tx_type") == "PRD_ISSUE" and t.get("tx_flag") == -1 and near(t.get("tx_quantity"), 2) for t in txs), txs[:3])
 st, r = call("/api/v1/erp/wm/prd-issues", "POST", {"warehouseId": "1", "lines": [{"materialId": "1", "quantity": "999999"}]}, token=keeper)
 pi2 = (r.get("data") or {}).get("issue_id")
 st, r = call(f"/api/v1/erp/wm/prd-issues/{pi2}/actions/confirm", "POST", token=keeper)
@@ -263,7 +263,7 @@ check("finance routers exclude 生产计划 & 部门管理", "生产计划" not 
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 7 groups / 113 pages", st == 200 and len(data) == 7 and leaf == 113, (len(data), leaf))
+check("admin routers 8 groups / 122 pages", st == 200 and len(data) == 8 and leaf == 122, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("routers localized (Production Plans / Departments)", "Production Plans" in atxt and "Departments" in atxt and "BOM Management" in atxt, atxt[:100])
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)

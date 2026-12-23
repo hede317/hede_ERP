@@ -27,6 +27,7 @@ pub mod station;
 pub mod workflow_core;
 pub mod system;
 pub mod system_day9;
+pub mod table_core;
 pub mod xlsx;
 
 pub use routes::{AppState, build_router};

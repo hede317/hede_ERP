@@ -37,8 +37,7 @@ fn mes_table(path: &str) -> Option<(&'static str, &'static str)> {
     if rel.contains("/material") { return Some(("mes_material_load", "load_id")); }
     if rel.contains("/label") { return Some(("mes_label_print_log", "log_id")); }
     if rel.contains("/quality") || rel.contains("/inspection") { return Some(("eq_inspection_record", "record_id")); }
-    if rel.contains("/trace") { return Some(("wm_sn", "sn_id")); }
-    if rel.contains("/bom") { return Some(("mes_mbom", "mbom_id")); }
+        if rel.contains("/bom") { return Some(("mes_mbom", "mbom_id")); }
     if rel.contains("/workOrder") || rel.contains("/work-order") { return Some(("pro_work_order", "wo_id")); }
     None
 }

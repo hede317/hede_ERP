@@ -19,12 +19,18 @@ pub async fn dispatch(
 ) -> ApiResult<Value> {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    let query = req.uri().query().unwrap_or("").to_string();
     let body = to_bytes(req.into_body(), 1_048_576).await.unwrap_or_default();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if path.starts_with("/api/v1/workflow/") {
         if let Some(result) = crate::workflow_core::handle(&state, &auth, method.as_str(), &path, &body).await {
             return result;
         }
+    }
+    if let Some(result) =
+        crate::table_core::handle(&state, &auth, method.as_str(), &path, &query, &body).await
+    {
+        return result;
     }
     if path.starts_with("/api/v1/system/") || path.starts_with("/api/v1/mes/") {
         if let Some(result) = crate::biz_core::handle(&state, &auth, method.as_str(), &path, &body).await {

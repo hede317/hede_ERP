@@ -24,6 +24,7 @@ pub enum Kind {
     OptDate,
     Num,
     Int,
+    Time,
 }
 
 #[derive(Clone, Copy)]
@@ -174,6 +175,7 @@ pub(crate) fn cast(kind: Kind) -> &'static str {
         Kind::Date | Kind::OptDate => "timestamptz",
         Kind::Num => "numeric",
         Kind::Int => "bigint",
+        Kind::Time => "time",
     }
 }
 
@@ -230,6 +232,7 @@ pub(crate) fn field_value(locale: Locale, body: &Value, field: &Field) -> Result
             Ok(Some(date))
         }
         Kind::OptDate => Ok(util::optional_date(locale, raw.as_deref())?),
+        Kind::Time => Ok(raw),
     }
 }
 

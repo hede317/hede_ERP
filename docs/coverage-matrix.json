@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-22 23:12:58",
+  "generated_at": "2026-12-23 08:44:03",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 1442,
+    "current_routes": 1551,
     "current_tables": 671,
     "current_menu_pages": 113,
-    "exact_matched_endpoints": 899,
-    "controller_matched_endpoints": 1115,
-    "controllers_matched": 149,
+    "exact_matched_endpoints": 1008,
+    "controller_matched_endpoints": 1203,
+    "controllers_matched": 161,
     "matched_tables": 639,
     "excluded_families": [
       "campus",
@@ -41,7 +41,7 @@
     },
     "tier_exact_matched": {
       "T1": 872,
-      "T2": 27,
+      "T2": 136,
       "T3": 0
     }
   },
@@ -98,7 +98,7 @@
         "workflow"
       ],
       "endpoints": 1129,
-      "matched": 27,
+      "matched": 136,
       "functional_matched": 211,
       "crud_total": {
         "business": 626,
@@ -109,11 +109,12 @@
         "io": 53
       },
       "crud_matched": {
-        "write": 4,
-        "query": 3,
-        "business": 16,
-        "detail": 3,
-        "delete": 1
+        "write": 24,
+        "query": 18,
+        "business": 58,
+        "io": 10,
+        "detail": 15,
+        "delete": 11
       },
       "crud_functional": {
         "business": 163,
@@ -124,9 +125,9 @@
         "io": 1
       },
       "business_total": 626,
-      "business_missing": 447,
+      "business_missing": 405,
       "crud_endpoints": 503,
-      "crud_covered": 59
+      "crud_covered": 126
     },
     "T3": {
       "tier": "T3",
@@ -177,7 +178,7 @@
       "exact_matched": 4,
       "functional_matched": 20,
       "missing": 36,
-      "cur_family_endpoints": 164,
+      "cur_family_endpoints": 185,
       "status": "部分实现（控制器对应）",
       "tier": "T2",
       "disposition": "must",
@@ -1306,18 +1307,18 @@
     },
     "erp/sch": {
       "controllers": 13,
-      "controllers_matched": 0,
+      "controllers_matched": 12,
       "endpoints": 109,
-      "endpoints_in_matched_controllers": 0,
-      "exact_matched": 0,
+      "endpoints_in_matched_controllers": 88,
+      "exact_matched": 109,
       "functional_matched": 0,
-      "missing": 109,
-      "cur_family_endpoints": 0,
-      "status": "未实现",
+      "missing": 0,
+      "cur_family_endpoints": 88,
+      "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
       "excluded": false,
-      "score": 119.9,
+      "score": 0.0,
       "crud_total": {
         "query": 15,
         "business": 42,
@@ -1326,137 +1327,19 @@
         "write": 20,
         "delete": 10
       },
-      "crud_matched": {},
+      "crud_matched": {
+        "query": 15,
+        "business": 42,
+        "io": 10,
+        "detail": 12,
+        "write": 20,
+        "delete": 10
+      },
       "crud_functional": {},
       "business_total": 42,
-      "business_missing": 42,
-      "missing_controllers": [
-        "AppSchAttendanceController",
-        "SchApplicationController",
-        "SchAttendanceController",
-        "SchEmployeeScheduleController",
-        "SchHolidayController",
-        "SchPlanController",
-        "SchPlanTeamController",
-        "SchPunchRuleController",
-        "SchShiftController",
-        "SchTeamController",
-        "SchTeamScheduleController",
-        "SchWorkerController",
-        "SchWorkerQualificationController"
-      ],
-      "sample_missing": [
-        {
-          "method": "GET",
-          "path": "/erp/sch/apply/list",
-          "controller": "SchApplicationController",
-          "perms": [],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/sch/apply/supplement",
-          "controller": "SchApplicationController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/sch/apply/leave",
-          "controller": "SchApplicationController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/sch/apply/outdoor",
-          "controller": "SchApplicationController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/sch/apply/{type}/{id}/retry",
-          "controller": "SchApplicationController",
-          "perms": [],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/sch/attendance/list",
-          "controller": "SchAttendanceController",
-          "perms": [
-            "sch:attendance:list"
-          ],
-          "crud": "query",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/sch/attendance/calendar",
-          "controller": "SchAttendanceController",
-          "perms": [
-            "sch:attendance:list"
-          ],
-          "crud": "business",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/sch/attendance/export",
-          "controller": "SchAttendanceController",
-          "perms": [
-            "sch:attendance:export"
-          ],
-          "crud": "io",
-          "functional_equivalent": false
-        },
-        {
-          "method": "GET",
-          "path": "/erp/sch/attendance/{attendanceId}",
-          "controller": "SchAttendanceController",
-          "perms": [
-            "sch:attendance:query"
-          ],
-          "crud": "detail",
-          "functional_equivalent": false
-        },
-        {
-          "method": "POST",
-          "path": "/erp/sch/attendance",
-          "controller": "SchAttendanceController",
-          "perms": [
-            "sch:attendance:add"
-          ],
-          "crud": "write",
-          "functional_equivalent": false
-        },
-        {
-          "method": "PUT",
-          "path": "/erp/sch/attendance",
-          "controller": "SchAttendanceController",
-          "perms": [
-            "sch:attendance:edit"
-          ],
-          "crud": "write",
-          "functional_equivalent": false
-        },
-        {
-          "method": "DELETE",
-          "path": "/erp/sch/attendance/{attendanceIds}",
-          "controller": "SchAttendanceController",
-          "perms": [
-            "sch:attendance:remove"
-          ],
-          "crud": "delete",
-          "functional_equivalent": false
-        }
-      ]
+      "business_missing": 0,
+      "missing_controllers": [],
+      "sample_missing": []
     },
     "erp/so": {
       "controllers": 9,
@@ -3629,6 +3512,446 @@
     {
       "method": "PUT",
       "path": "/api/v1/erp/bd/material",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/plan/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/plan/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/plan/{planId}/close",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/plan/{planId}/freeze-future",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/plan/{planId}/matrix",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/plan/{planId}/matrix",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/plan/{planId}/preview",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/plan/{planId}/publish",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/plan/{planId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/sch/plan/{planId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/plan",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/plan",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/worker/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/worker/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/worker/assignment/accounts",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/worker/assignment/departments",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/worker/assignment/workshops",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/worker/built-user-ids",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/worker/roster-options",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/worker/{workerId}/certificates",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/worker/{workerId}/qualifications",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/worker/{workerId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/sch/worker/{workerId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/worker",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/worker",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/attendance/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/attendance/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/attendance/calendar",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/attendance/face-photo/{ossId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/attendance/{attendanceId}/face/mark-pass",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/attendance/{attendanceId}/face/mark-proxy",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/attendance/{attendanceId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/sch/attendance/{attendanceId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/attendance",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/attendance",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/employeeSchedule/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/employeeSchedule/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/employeeSchedule/calendar",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/employeeSchedule/generate",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/employeeSchedule/{scheduleId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/sch/employeeSchedule/{scheduleId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/employeeSchedule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/employeeSchedule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/holiday/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/holiday/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/holiday/batch",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/holiday/batch-preview",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/holiday/{holidayId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/sch/holiday/{holidayId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/holiday",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/holiday",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/punchRule/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/punchRule/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/punchRule/preview",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/punchRule/{ruleId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/sch/punchRule/{ruleId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/punchRule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/punchRule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/team/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/team/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/team/{teamId}/overlap",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/team/{teamId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/sch/team/{teamId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/team",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/team",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/planteam/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/planteam/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/planteam/{recordId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/sch/planteam/{recordId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/planteam",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/planteam",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/shift/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/shift/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/shift/{shiftId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/sch/shift/{shiftId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/shift",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/shift",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/teamSchedule/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/teamSchedule/export",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/teamSchedule/{teamScheduleId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/sch/teamSchedule/{teamScheduleId}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/teamSchedule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/erp/sch/teamSchedule",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/apply/leave",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/sch/apply/list",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/apply/outdoor",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/apply/supplement",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/sch/apply/{type}/{id}/retry",
       "file": "erp/mod.rs"
     },
     {
@@ -9457,6 +9780,111 @@
       "file": "flow.rs"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/app/sch/attendance/clock-in",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/sch/attendance/clock-out",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/attendance/monthly/{month}",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/attendance/my",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/attendance/punch-context",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/attendance/recent",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/attendance/today-status",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/sch/attendance/validate-location",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/employee-schedule/my-schedule",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/employee-schedule/today",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/sch/leave-apply",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/leave-apply/list",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/leave-apply/pending-list",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/sch/leave-approve",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/sch/outdoor-punch",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/outdoor-punch/list",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/punch-rule/list",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/sch/supplement-apply",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/supplement-apply/list",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/app/sch/supplement-apply/pending-list",
+      "file": "app_sch.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/app/sch/supplement-approve",
+      "file": "app_sch.rs"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/app/pda/wm/receive/todo",
       "file": "pda.rs"
@@ -10387,6 +10815,17 @@
     "system|security": 1,
     "system|config": 4,
     "erp/bd|material": 13,
+    "erp/sch|plan": 12,
+    "erp/sch|worker": 13,
+    "erp/sch|attendance": 10,
+    "erp/sch|employeeschedule": 8,
+    "erp/sch|holiday": 8,
+    "erp/sch|punchrule": 7,
+    "erp/sch|team": 7,
+    "erp/sch|planteam": 6,
+    "erp/sch|shift": 6,
+    "erp/sch|teamschedule": 6,
+    "erp/sch|apply": 5,
     "erp/prd|schedule": 24,
     "erp/prd|shortage": 2,
     "erp/prd|work": 33,
@@ -10544,7 +10983,7 @@
     "erp/wm|scissue": 6,
     "erp/wm|screceive": 13,
     "admin|ai": 22,
-    "admin|app": 37,
+    "admin|app": 58,
     "admin|integration": 13,
     "erp/prd|workorderresource": 9,
     "erp/prd|capacitycalendar": 8,

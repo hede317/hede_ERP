@@ -11,7 +11,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::cache::CacheStore;
 use crate::error::ApiResult;
-use crate::{auth, erp, flow, generic, i18n_admin, integration, legacy, openapi, pda, rbac, search, system};
+use crate::{app_sch, auth, erp, flow, generic, i18n_admin, integration, legacy, openapi, pda, rbac, search, system};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -54,6 +54,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/api/v1/system", system::router())
         .nest("/api/v1/erp", erp::router())
         .nest("/api/v1/ai", flow::router())
+        .nest("/api/v1/app", app_sch::router())
         .nest("/api/v1/app/pda", pda::router())
         .nest("/api/v1/integration", integration::router())
         .nest("/erp", legacy::router())

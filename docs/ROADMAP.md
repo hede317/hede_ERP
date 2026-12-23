@@ -7,7 +7,7 @@
 
 | 层 | 选型 | 现状 |
 | --- | --- | --- |
-| 后端 | Rust 2024 + Axum 0.8 + sqlx 0.9 + PostgreSQL 16 | `hede_ERP_common/domain/infra/api/server` 五个 crate，1,420 个接口方法 |
+| 后端 | Rust 2024 + Axum 0.8 + sqlx 0.9 + PostgreSQL 16 | `hede_ERP_common/domain/infra/api/server` 五个 crate，1,551 个接口方法 |
 | 数据库 | PostgreSQL（`hede_ERP` 库） | 671 张表结构 100%（636 自动转换 + 手写业务表 + 扩展表），26 张表已迁真实数据 |
 | 认证/RBAC | JWT(HS256) + `sys_user/role/menu/user_role/role_menu` + 权限点（perms） | 登录/getInfo/getRouters + 角色裁剪 + 系统管理 CRUD 已有；**全局接口级鉴权待补（Wave 0）** |
 | 前端 | 零依赖静态 HTML/CSS/JS，`window.hede_ERP` 命名空间 + hash 路由 + 页面注册器 | 7 组 / 113 页，1,048 键 × 6 语言，RTL |
@@ -33,6 +33,7 @@
 
 ## 3. Wave 0：统一基建（所有模块共用的地基，先做）
 
+> > **进度（2026-12-22 Day 33 / Batch H-1：erp/sch 排班考勤）**：完成 13 Controller / 109 接口（排班计划/员工排班/班组/班次/节假日/打卡规则/考勤/申请/员工资质 + App 考勤）；`erp/sch` 精确匹配 109/109（100%）；覆盖矩阵当前接口 1,551、精确匹配 1,008；T1 872/872（100%）、T2 136/1,129；下一步 `admin`/`report`/`station` 与 `mes`/`system`/`workflow`
 > > **进度（2026-12-22 Day 32 / Batch A-1：AI 流程编排）**：完成 2 Controller / 22 接口（流程定义/版本/实例、发布/下线、运行/测试/停止、Webhook）；`flow` 精确匹配 22/22（100%）；覆盖矩阵当前接口 1,442、精确匹配 899；T1 核心 872/872（100%）；下一步 T2 `mes`/`system`/`workflow`/`erp/sch`/`report` 按缺口推进
 > > **进度（2026-12-22 Day 31 / Batch P-6：erp/prd 剩余 41 接口）**：完成排程 V1/V2、缺料风险、工单补料/补制、追踪策略、生产报表；`erp/prd` 精确匹配 140/140（100%）；**T1 核心 8 域 872/872（100%）全部闭环**；覆盖矩阵当前接口 1,420、精确匹配 877、控制器级 149（1,115 接口）；下一步 T2 `mes`/`system`/`workflow`/`erp/sch`/`report` 按缺口推进
 > > **进度（2026-12-22 Day 30 / Batch S-1：erp/so 销售全量原版路径）**：完成 9 Controller / 72 接口（销售订单补充、客户订单、报价、合同、价格表、退货、发票、销售报表与价格解析）；`erp/so` 精确匹配 72/72（100%）；覆盖矩阵当前接口 1,379、精确匹配 836、控制器级 147（1,107 接口），T1 核心 831/872（95.3%）；下一步 `erp/prd` 剩余 41

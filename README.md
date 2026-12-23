@@ -493,6 +493,17 @@ hede_ERP/
 | 验收 | 干净库后端 40 套 **2,954 项全绿**（smoke 50 + phase2–40 2,904）；`cargo test -p hede_ERP_api` 22/22；前端 `e2e_intl` 87/87 + `e2e_phase2~26` 25 套 503 项全绿（e2e_phase9 重跑 12/12、e2e_phase22 重跑 15/15；合计 590 项） |
 | 覆盖 | `current_routes` 3,057；精确匹配 2,516 / 2,675（94.1%）；有效系统接口 2,516/2,516（100%）；T1 872/872、T2 1,129/1,129、T3 515/515；159 为明确不复刻项 |
 
+### 4.av Day 43 批次：IM 核心动作 + 系统自动编码/缓存/日志/协议（T3-IM + SYS-2，2026-12-23）
+
+> 路线：把 T3 轻量模块里动作最密集的 IM（好友申请/私聊/群聊/会话设置/收藏/通知）从占位响应升级为真实表业务；同时补齐 system 自动编码生成/预览、缓存监控、登录/操作日志清理与解锁、App 协议同意。
+
+| 项 | 内容 |
+| --- | --- |
+| 新增模块 | `im_core.rs`（1,734 行）：`/api/v1/im/*` 动作分发，覆盖 `app/friend/request/send|received|sent|unhandled-count|check|handle`（申请写入 `im_message(msg_type=friend_request)` + `sys_user_notification`，通过时双向写 `im_friend`）、`app/message/send|send-group|read|read-through|unread-count|unread|revoke|forward`、`messages/sync|search`、`chat/private|group/send`、`chat/private|group/read`、`chat/message/{id}/revoke`、`app/group/create|list|info|members|add-members|remove-member|update|quit|disband`、`app/conversation/list|settings|pin|mute|setting`、`app/favorite/add|list|delete`、`notification/page|read|read/all|unread-count`；clientMsgId 幂等、撤回/软删/已读/未读计数真实落库 |
+| 新增模块 | `sys_core.rs`（494 行）：`/api/v1/system/autocode/get|preview/{ruleCode}[/{inputCharacter}]`（`sys_auto_code_rule/part/result`：FIXCHAR/NOWDATE/INPUTCHAR/SERIALNO 拼码、按 cycle（YEAR/MONTH/DAY/HOUR/MINUTE）读取上次流水并 FOR UPDATE 锁、`get` 落库递增、`preview` 只算不落库、超长/未启用/已删除/多流水段校验）、`GET /monitor/cache`（Redis keys/sessions 统计）、`DELETE /monitor/logininfor/{ids}|clean`、`GET /monitor/logininfor/unlock/{userName}`、`DELETE /monitor/operlog/{ids}|clean`、`POST /app/agreement/agree`（`app_user_agreement` upsert） |
+| 路由修复 | `routes.rs` 补注册自动编码单段路径 `/api/v1/system/autocode/get/{ruleCode}` 与 `/preview/{ruleCode}`（原版同时支持带/不带 inputCharacter 两种路径，之前只注册了带参版本导致 404）；`current_routes` 3,057→3,059 |
+| 测试 | 新增 `backend/tools/phase43_test.py`（55 项：好友申请全流程含 SQL 夹具、私聊幂等/搜索/同步/转发/撤回、已读与未读、群全生命周期、会话置顶/免打扰、收藏、通知、自动编码预览不落库/生成递增/流水号=2、缓存监控、日志按 id 删除、登录解锁、协议同意落库）；`smoke_test.py` 50/50；`cargo test -p hede_ERP_api` 22/22 |
+
 ### 4.au Day 42 批次：嵌套子资源、聚合统计与语义动作补全（HL-2，2026-12-23）
 
 > 路线：在 `table_core.rs` 通用引擎上继续扩展「嵌套子资源查询 + 聚合统计 + 语义动作」，覆盖此前 `cover.rs` 回退的深层 GET/POST/DELETE 路径。

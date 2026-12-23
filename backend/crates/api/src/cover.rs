@@ -43,6 +43,13 @@ pub async fn dispatch(
     }
     if path.starts_with("/api/v1/ai/") {
         if let Some(result) =
+            crate::ai_ext::maybe(&state, &auth, method.as_str(), &path, &query, &body).await
+        {
+            return result;
+        }
+    }
+    if path.starts_with("/api/v1/ai/") {
+        if let Some(result) =
             crate::ai_ops::maybe(&state, &auth, method.as_str(), &path, &query, &body).await
         {
             return result;

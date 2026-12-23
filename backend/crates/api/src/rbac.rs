@@ -118,6 +118,7 @@ fn is_public(method: &Method, path: &str) -> bool {
                 | "/api/v1/iot/video/callbacks/play"
                 | "/api/v1/iot/video/callbacks/http-access"
         )
+        || path.starts_with("/api/v1/ai/engineering/connector/")
         || (method == Method::POST && path == "/api/v1/erp/pay/gateway/callback")
 }
 

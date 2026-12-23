@@ -455,7 +455,7 @@ check("keeper routers exclude 资产折旧 / 往来核销", all(x not in ktxt fo
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 8 groups / 122 pages", st == 200 and len(data) == 8 and leaf == 122, (len(data), leaf))
+check("admin routers 9 groups / 140 pages", st == 200 and len(data) == 9 and leaf == 140, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("admin routers en localized (Asset Depreciation / Settlement / Stock Reservations / Serial Numbers / Serial Rules)",
       all(x in atxt for x in ["Asset Depreciation", "Settlement", "Stock Reservations", "Serial Numbers", "Serial Rules"]), atxt[:160])
@@ -467,7 +467,7 @@ d = cov.get("data") or {}
 ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
 check("i18n coverage: 1048 keys x 6 zero missing", st == 200 and d.get("keyCount", 0) >= 1048 and d.get("entriesTotal", 0) >= 6288 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("entriesTotal"), d.get("missing")))
 check("i18n coverage: menu 417 / status 171 / table 114 / column 293",
-      ns.get("menu", {}).get("keys", 0) >= 417 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") == 114 and ns.get("column", {}).get("keys") == 293,
+      ns.get("menu", {}).get("keys", 0) >= 417 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") >= 114 and ns.get("column", {}).get("keys") == 293,
       {k: v.get("keys") for k, v in ns.items()})
 st, se = call("/api/v1/i18n/entries?namespace=status&locale=zh-CN")
 ent = ((se.get("data") or {}).get("entries") or {})

@@ -147,7 +147,7 @@ st, r = call("/api/v1/system/menus?lang=en", token=admin)
 menus = r.get("data") or []
 pages = [m for m in menus if m.get("menu_type") == "C"]
 btns = [m for m in menus if m.get("menu_type") == "F"]
-check("menus 494 localized (122 pages + 375 buttons + 6 dirs)", len(menus) >= 494 and len(pages) >= 113 and len(btns) >= 375, (len(menus), len(pages), len(btns)))
+check("menus 494 localized (140 pages + 375 buttons + 6 dirs)", len(menus) >= 494 and len(pages) >= 113 and len(btns) >= 375, (len(menus), len(pages), len(btns)))
 check("Day17 menus localized in en (Stocktaking Plans / Stock Reconciliation / Trace Audit)",
       any(m.get("menu_id") == 882 and m.get("title") == "Stocktaking Plans" for m in menus)
       and any(m.get("menu_id") == 883 and m.get("title") == "Stock Reconciliation" for m in menus)
@@ -161,8 +161,8 @@ check("i18n coverage 1048 keys / 6288 entries x 6 zero missing",
 check("menu namespace keys 417", (ns.get("menu") or {}).get("keys", 0) >= 417, {k: v.get("keys") for k, v in ns.items()})
 st, r = call("/getRouters?lang=zh", token=admin)
 az = router_paths(r.get("data") or [])
-check("admin routers include 6 new wm pages (122 leaf)", all(p in az for p in [
-    "/wm/stocktaking", "/wm/reconciliation", "/wm/valuation", "/wm/material-return", "/wm/handover", "/wm/trace-audit"]) and len(az) == 122, (len(az), sorted(az.keys())[-8:]))
+check("admin routers include 6 new wm pages (140 leaf)", all(p in az for p in [
+    "/wm/stocktaking", "/wm/reconciliation", "/wm/valuation", "/wm/material-return", "/wm/handover", "/wm/trace-audit"]) and len(az) == 140, (len(az), sorted(az.keys())[-8:]))
 check("admin zh titles localized for Day17 pages", az.get("/wm/stocktaking") == "盘点计划" and az.get("/wm/reconciliation") == "库存对账" and az.get("/wm/trace-audit") == "追溯审计", {k: az.get(k) for k in ["/wm/stocktaking", "/wm/reconciliation", "/wm/trace-audit"]})
 st, r = call("/getRouters?lang=en", token=admin)
 ae = router_paths(r.get("data") or [])

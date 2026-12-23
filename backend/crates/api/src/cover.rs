@@ -13,14 +13,19 @@ use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
 pub async fn dispatch(
-    State(_state): State<AppState>,
-    Extension(_auth): Extension<AuthContext>,
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     req: Request,
 ) -> ApiResult<Value> {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let body = to_bytes(req.into_body(), 1_048_576).await.unwrap_or_default();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    if path.starts_with("/api/v1/workflow/") {
+        if let Some(result) = crate::workflow_core::handle(&state, &auth, method.as_str(), &path, &body).await {
+            return result;
+        }
+    }
     let last = path.rsplit('/').next().unwrap_or("");
     if method == axum::http::Method::GET {
         if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() {

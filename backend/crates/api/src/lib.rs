@@ -23,6 +23,7 @@ pub mod rbac;
 pub mod routes;
 pub mod search;
 pub mod station;
+pub mod workflow_core;
 pub mod system;
 pub mod system_day9;
 pub mod xlsx;

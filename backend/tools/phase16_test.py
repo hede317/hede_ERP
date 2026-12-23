@@ -90,7 +90,7 @@ st, ra = call("/getRouters", token=admin, lang="zh")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
 zt = json.dumps(data, ensure_ascii=False)
-check("admin routers 9 groups / 140 pages with Day 11 pages", st == 200 and len(data) == 9 and leaf == 140 and all(x in zt for x in ["流程引擎", "即时通讯", "园区与站点", "过程检验", "出货检验", "设备点检", "安灯管理", "MES 分析"]), (len(data), leaf))
+check("admin routers 10 groups / 160 pages with Day 11 pages", st == 200 and len(data) == 10 and leaf == 160 and all(x in zt for x in ["流程引擎", "即时通讯", "园区与站点", "过程检验", "出货检验", "设备点检", "安灯管理", "MES 分析"]), (len(data), leaf))
 
 # ==================== ② BPMN 引擎 ====================
 print("== BPMN 流程引擎 ==")

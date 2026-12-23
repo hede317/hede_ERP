@@ -263,7 +263,7 @@ check("finance routers exclude 生产计划 & 部门管理", "生产计划" not 
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 9 groups / 140 pages", st == 200 and len(data) == 9 and leaf == 140, (len(data), leaf))
+check("admin routers 10 groups / 160 pages", st == 200 and len(data) == 10 and leaf == 160, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("routers localized (Production Plans / Departments)", "Production Plans" in atxt and "Departments" in atxt and "BOM Management" in atxt, atxt[:100])
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)

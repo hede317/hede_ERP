@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23 12:26:34",
+  "generated_at": "2026-12-23 12:59:36",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,12 +7,12 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 3044,
+    "current_routes": 3057,
     "current_tables": 671,
     "current_menu_pages": 113,
     "exact_matched_endpoints": 2516,
-    "controller_matched_endpoints": 1193,
-    "controllers_matched": 165,
+    "controller_matched_endpoints": 1225,
+    "controllers_matched": 166,
     "matched_tables": 639,
     "excluded_families": [
       "campus",
@@ -33,7 +33,7 @@
     "lightweight_endpoints": 515,
     "must_replicate_endpoints": 2001,
     "active_endpoints": 2516,
-    "functional_matched_endpoints": 0,
+    "functional_matched_endpoints": 29,
     "tier_endpoints": {
       "T1": 872,
       "T2": 1129,
@@ -140,7 +140,7 @@
       ],
       "endpoints": 674,
       "matched": 515,
-      "functional_matched": 0,
+      "functional_matched": 29,
       "crud_total": {
         "query": 53,
         "business": 449,
@@ -157,11 +157,16 @@
         "delete": 38,
         "io": 11
       },
-      "crud_functional": {},
+      "crud_functional": {
+        "detail": 13,
+        "business": 12,
+        "write": 1,
+        "delete": 3
+      },
       "business_total": 449,
-      "business_missing": 116,
+      "business_missing": 104,
       "crud_endpoints": 225,
-      "crud_covered": 182
+      "crud_covered": 199
     }
   },
   "families": {
@@ -173,7 +178,7 @@
       "exact_matched": 40,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 1675,
+      "cur_family_endpoints": 1681,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -1180,13 +1185,13 @@
     },
     "generator": {
       "controllers": 1,
-      "controllers_matched": 0,
+      "controllers_matched": 1,
       "endpoints": 32,
-      "endpoints_in_matched_controllers": 0,
+      "endpoints_in_matched_controllers": 32,
       "exact_matched": 0,
-      "functional_matched": 0,
+      "functional_matched": 29,
       "missing": 32,
-      "cur_family_endpoints": 0,
+      "cur_family_endpoints": 7,
       "status": "排除不复刻（Java 代码生成器，Rust 无对应场景）",
       "tier": "T3",
       "disposition": "excluded",
@@ -1200,9 +1205,14 @@
         "delete": 3
       },
       "crud_matched": {},
-      "crud_functional": {},
+      "crud_functional": {
+        "detail": 13,
+        "business": 12,
+        "write": 1,
+        "delete": 3
+      },
       "business_total": 12,
-      "business_missing": 12,
+      "business_missing": 0,
       "missing_controllers": [
         "UnifiedGenController"
       ],
@@ -1229,7 +1239,7 @@
           "controller": "UnifiedGenController",
           "perms": [],
           "crud": "detail",
-          "functional_equivalent": false
+          "functional_equivalent": true
         },
         {
           "method": "POST",
@@ -1237,7 +1247,7 @@
           "controller": "UnifiedGenController",
           "perms": [],
           "crud": "business",
-          "functional_equivalent": false
+          "functional_equivalent": true
         },
         {
           "method": "PUT",
@@ -1245,7 +1255,7 @@
           "controller": "UnifiedGenController",
           "perms": [],
           "crud": "write",
-          "functional_equivalent": false
+          "functional_equivalent": true
         },
         {
           "method": "DELETE",
@@ -1253,7 +1263,7 @@
           "controller": "UnifiedGenController",
           "perms": [],
           "crud": "delete",
-          "functional_equivalent": false
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -1261,7 +1271,7 @@
           "controller": "UnifiedGenController",
           "perms": [],
           "crud": "business",
-          "functional_equivalent": false
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -1269,7 +1279,7 @@
           "controller": "UnifiedGenController",
           "perms": [],
           "crud": "detail",
-          "functional_equivalent": false
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -1277,7 +1287,7 @@
           "controller": "UnifiedGenController",
           "perms": [],
           "crud": "business",
-          "functional_equivalent": false
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -1285,7 +1295,7 @@
           "controller": "UnifiedGenController",
           "perms": [],
           "crud": "detail",
-          "functional_equivalent": false
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -1293,7 +1303,7 @@
           "controller": "UnifiedGenController",
           "perms": [],
           "crud": "detail",
-          "functional_equivalent": false
+          "functional_equivalent": true
         },
         {
           "method": "GET",
@@ -1301,7 +1311,7 @@
           "controller": "UnifiedGenController",
           "perms": [],
           "crud": "business",
-          "functional_equivalent": false
+          "functional_equivalent": true
         }
       ]
     },
@@ -1605,7 +1615,7 @@
       "exact_matched": 176,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 218,
+      "cur_family_endpoints": 221,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -1793,6 +1803,86 @@
     {
       "method": "GET",
       "path": "/",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/openapi.json",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/modules",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/search",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/dict/{dict_type}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/i18n/locales",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/i18n/entries",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/meta/tables",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/meta/tables/{table}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/generic/{table}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/generic/{table}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/generic/{table}/{id}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/generic/{table}/{id}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/generic/{table}/{id}",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/system/user/getInfo",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/getInfo",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/getRouters",
       "file": "routes.rs"
     },
     {
@@ -8478,21 +8568,6 @@
     {
       "method": "DELETE",
       "path": "/api/v1/pay/order/orderNumber/{orderNumber}",
-      "file": "routes.rs"
-    },
-    {
-      "method": "GET",
-      "path": "/system/user/getInfo",
-      "file": "routes.rs"
-    },
-    {
-      "method": "GET",
-      "path": "/getInfo",
-      "file": "routes.rs"
-    },
-    {
-      "method": "GET",
-      "path": "/getRouters",
       "file": "routes.rs"
     },
     {
@@ -16863,16 +16938,24 @@
     "admin|resource": 13,
     "admin|monitor": 18,
     "root|root": 1,
+    "admin|openapijson": 1,
+    "admin|module": 1,
+    "admin|search": 1,
+    "system|dict": 24,
+    "system|i18n": 6,
+    "generator|meta": 2,
+    "generator|gen": 5,
+    "system|user": 27,
+    "admin|getinfo": 1,
+    "admin|getrouter": 1,
     "system|autocode": 12,
     "system|client": 7,
     "system|config": 13,
     "system|dept": 13,
     "system|area": 11,
-    "system|dict": 23,
     "system|menu": 14,
     "system|notice": 10,
     "system|post": 12,
-    "system|user": 27,
     "system|role": 21,
     "system|runtime": 1,
     "system|social": 1,
@@ -16884,9 +16967,6 @@
     "admin|im": 68,
     "admin|iot": 180,
     "admin|pay": 17,
-    "admin|getinfo": 1,
-    "admin|getrouter": 1,
-    "system|i18n": 4,
     "system|profile": 1,
     "system|operlog": 3,
     "system|loginlog": 1,

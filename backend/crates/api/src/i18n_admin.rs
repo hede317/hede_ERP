@@ -307,3 +307,19 @@ pub async fn delete_entry(
     .await?;
     Ok(Json(ApiEnvelope::ok(json!({"deleted": affected}))))
 }
+
+
+pub async fn public_locales() -> ApiResult<Value> {
+    Ok(Json(ApiEnvelope::ok(json!({
+        "locales": Locale::ALL
+            .iter()
+            .map(|item| json!({
+                "code": item.code(),
+                "short": item.short(),
+                "native": item.native_name(),
+                "english": item.english_name(),
+                "rtl": item.is_rtl(),
+            }))
+            .collect::<Vec<_>>(),
+    }))))
+}

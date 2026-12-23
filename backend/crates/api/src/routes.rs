@@ -1201,7 +1201,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/iot/video/callbacks/http-access", post(crate::iot_video::callback_http_access))
         .route("/api/v1/iot/video/status", get(cover::dispatch))
         .route("/api/v1/pay/{channel}/url/{orderNumber}", get(cover::dispatch))
-        .route("/api/v1/pay/{channel}/notify", get(cover::dispatch))
+        .route("/api/v1/pay/{channel}/notify", get(crate::pay_core::notify_public))
         .route("/api/v1/pay/query/{orderNumber}", post(cover::dispatch))
         .route("/api/v1/pay/refund/{orderNumber}", post(cover::dispatch))
         .route("/api/v1/pay/invoice/list", get(cover::dispatch))

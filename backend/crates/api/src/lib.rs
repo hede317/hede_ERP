@@ -23,6 +23,7 @@ pub mod iot_video;
 pub mod legacy;
 pub mod locale;
 pub mod openapi;
+pub mod pay_core;
 pub mod pda;
 pub mod report;
 pub mod rbac;

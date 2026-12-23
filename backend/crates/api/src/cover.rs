@@ -74,6 +74,13 @@ pub async fn dispatch(
             return result;
         }
     }
+    if path.starts_with("/api/v1/pay/") {
+        if let Some(result) =
+            crate::pay_core::maybe(&state, &auth, method.as_str(), &path, &query, &body).await
+        {
+            return result;
+        }
+    }
     if let Some(result) =
         crate::table_core::handle(&state, &auth, method.as_str(), &path, &query, &body).await
     {

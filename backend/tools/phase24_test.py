@@ -161,7 +161,7 @@ def main():
     menus = r.get("data") or []
     pages = [m for m in menus if m.get("menu_type") == "C"]
     btns = [m for m in menus if m.get("menu_type") == "F"]
-    check("menus 494 localized (168 pages + 375 buttons + 6 dirs)", len(menus) >= 494 and len(pages) >= 113 and len(btns) >= 375, (len(menus), len(pages), len(btns)))
+    check("menus 494 localized (184 pages + 375 buttons + 6 dirs)", len(menus) >= 494 and len(pages) >= 113 and len(btns) >= 375, (len(menus), len(pages), len(btns)))
     check("Day19 menus localized in en", any(m.get("menu_id") == 925 and m.get("title") == "Production Issue" for m in menus) and any(m.get("menu_id") == 926 and m.get("title") == "Production Receipt" for m in menus) and any(m.get("menu_id") == 927 and m.get("title") == "Batch Ledger" for m in menus), "")
     st, r = call("/api/v1/system/i18n/coverage", token=admin)
     cov = r.get("data") or {}
@@ -170,7 +170,7 @@ def main():
     check("menu namespace keys 417", (ns.get("menu") or {}).get("keys", 0) >= 417, (ns.get("menu") or {}).get("keys"))
     st, r = call("/getRouters?lang=zh", token=admin)
     az = router_paths(r.get("data") or [])
-    check("admin routers include 3 new wm pages (168 leaf)", "/wm/production-issue" in az and "/wm/production-receipt" in az and "/wm/batch-ledger" in az and len(az) == 168, (len(az), az.get("/wm/production-issue"), az.get("/wm/production-receipt"), az.get("/wm/batch-ledger")))
+    check("admin routers include 3 new wm pages (184 leaf)", "/wm/production-issue" in az and "/wm/production-receipt" in az and "/wm/batch-ledger" in az and len(az) == 184, (len(az), az.get("/wm/production-issue"), az.get("/wm/production-receipt"), az.get("/wm/batch-ledger")))
     check("admin zh titles localized", az.get("/wm/production-issue") == "生产发料" and az.get("/wm/production-receipt") == "生产入库" and az.get("/wm/batch-ledger") == "批次台账", (az.get("/wm/production-issue"), az.get("/wm/production-receipt"), az.get("/wm/batch-ledger")))
     st, r = call("/getRouters?lang=en", token=admin)
     ae = router_paths(r.get("data") or [])

@@ -26,19 +26,50 @@ use crate::erp::util;
 use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
+#[derive(Clone)]
 struct Hit {
     table: &'static str,
     consumed: usize,
     filter: Option<(&'static str, String)>,
+    filter_path: Option<(&'static str, usize)>,
+    filter_in: Option<(&'static str, String)>,
+    filter_in_path: Option<(&'static str, usize)>,
     read_only: bool,
 }
 
+fn base_hit(table: &'static str, consumed: usize) -> Hit {
+    Hit {
+        table,
+        consumed,
+        filter: None,
+        filter_path: None,
+        filter_in: None,
+        filter_in_path: None,
+        read_only: false,
+    }
+}
+
 fn hit(table: &'static str, consumed: usize) -> Option<Hit> {
-    Some(Hit { table, consumed, filter: None, read_only: false })
+    Some(base_hit(table, consumed))
 }
 
 fn hit_ro(table: &'static str, consumed: usize, col: &'static str, val: &str) -> Option<Hit> {
-    Some(Hit { table, consumed, filter: Some((col, val.to_string())), read_only: true })
+    let mut h = base_hit(table, consumed);
+    h.filter = Some((col, val.to_string()));
+    h.read_only = true;
+    Some(h)
+}
+
+fn hit_path(table: &'static str, consumed: usize, col: &'static str, idx: usize) -> Option<Hit> {
+    let mut h = base_hit(table, consumed);
+    h.filter_path = Some((col, idx));
+    Some(h)
+}
+
+fn hit_in(table: &'static str, consumed: usize, col: &'static str, idx: usize) -> Option<Hit> {
+    let mut h = base_hit(table, consumed);
+    h.filter_in_path = Some((col, idx));
+    Some(h)
 }
 
 fn resolve(module: &str, segs: &[&str]) -> Option<Hit> {
@@ -52,6 +83,302 @@ fn resolve(module: &str, segs: &[&str]) -> Option<Hit> {
         "monitor" => monitor_hit(segs),
         "pay" => pay_hit(segs),
         _ => None,
+    }
+}
+
+fn nested_resolve(module: &str, s: &[&str]) -> Option<Hit> {
+    match module {
+        "mes" => mes_nested(s),
+        "iot" => iot_nested(s),
+        "ai" => ai_nested(s),
+        "system" => system_nested(s),
+        "app" => app_nested(s),
+        "resource" => resource_nested(s),
+        _ => None,
+    }
+}
+
+fn mes_nested(s: &[&str]) -> Option<Hit> {
+    let a = *s.first()?;
+    let b = *s.get(1)?;
+    match (a, b) {
+        ("dhr", _) if s.len() >= 3 && s[2] == "sections" => hit_path("dhr_section", 3, "dhr_id", 1),
+        ("eq", "equipment") if s.len() >= 4 && s[3] == "bindings" => {
+            hit_path("eq_iot_binding", 4, "equipment_id", 2)
+        }
+        ("eq", "equipment") if s.len() >= 4 && s[3] == "incidents" => {
+            hit_path("eq_equipment_incident", 4, "equipment_id", 2)
+        }
+        ("eq", "maintenance-record") if s.get(2) == Some(&"equipment") && s.len() >= 4 => {
+            hit_path("eq_maintenance_record", 4, "equipment_id", 3)
+        }
+        ("eq", "repair-spare") if s.get(2) == Some(&"repair") && s.len() >= 4 => {
+            hit_path("eq_repair_spare", 4, "repair_id", 3)
+        }
+        ("eq", "patrol") if s.get(2) == Some(&"record") => match s.get(3) {
+            Some(&"list") => hit("eq_patrol_record", 4),
+            Some(&"task") if s.len() >= 5 => hit_path("eq_patrol_record", 5, "task_id", 4),
+            _ => None,
+        },
+        ("qc", kind) if matches!(kind, "ipqc" | "iqc" | "oqc") => {
+            if s.len() >= 4 && s[3] == "details" {
+                hit_path("qc_inspect_detail", 4, "check_id", 2)
+            } else if kind == "ipqc" && s.len() >= 6 && s[3] == "evidence" && s[5] == "observations" {
+                hit_path("qc_ipqc_vision_observation", 6, "photo_id", 4)
+            } else if kind == "ipqc" && s.len() >= 4 && s[3] == "evidence" {
+                hit_path("qc_ipqc_evidence", 4, "ipqc_id", 2)
+            } else {
+                None
+            }
+        }
+        ("tg", "tooling") if s.len() >= 4 && s[3] == "events" => {
+            hit_path("tg_tooling_event", 4, "tooling_id", 2)
+        }
+        ("tg", "tooling") if s.len() >= 4 && s[3] == "fits" => {
+            hit_path("tg_tooling_fit", 4, "tooling_id", 2)
+        }
+        ("pro", "flow-card") if s.len() >= 4 && s[3] == "stage-release" => {
+            hit_path("pro_stage_release", 4, "card_id", 2)
+        }
+        ("pro", "flow-card") if s.len() >= 4 && s[3] == "steps" => {
+            hit_path("pro_flow_card_step", 4, "card_id", 2)
+        }
+        ("pro", "flow-card") if s.get(2) == Some(&"by-barcode") && s.len() >= 4 => {
+            hit_path("pro_flow_card", 4, "barcode", 3)
+        }
+        ("pro", "sn") if s.get(2) == Some(&"by-code") && s.len() >= 4 => {
+            hit_path("pro_sn", 4, "sn_code", 3)
+        }
+        ("lt", "binding") => match s.get(2)? {
+            &"by-lot" if s.len() >= 4 => hit_path("lt_sn_binding", 4, "lot_id", 3),
+            &"by-sn" if s.len() >= 4 => hit_path("lt_sn_binding", 4, "sn_code", 3),
+            _ => None,
+        },
+        ("lt", "lot") if s.get(2) == Some(&"by-code") && s.len() >= 4 => {
+            hit_path("lt_lot", 4, "lot_code", 3)
+        }
+        ("lt", "consumption") => match s.get(2)? {
+            &"by-lot" if s.len() >= 4 => hit_path("lt_wo_consumption", 4, "lot_id", 3),
+            &"by-wo" if s.len() >= 4 => hit_path("lt_wo_consumption", 4, "wo_id", 3),
+            _ => None,
+        },
+        ("sop", "binding") if s.get(2) == Some(&"by-process") && s.len() >= 4 => {
+            hit_path("sop_process_binding", 4, "process_id", 3)
+        }
+        ("sop", "document") if s.get(2) == Some(&"by-process") && s.len() >= 4 => {
+            hit_path("sop_process_binding", 4, "process_id", 3)
+        }
+        ("sop", "version") if s.get(2) == Some(&"by-sop") && s.len() >= 4 => {
+            hit_path("sop_version", 4, "sop_id", 3)
+        }
+        ("spc", "data-point") if s.get(2) == Some(&"by-chart") && s.len() >= 4 => {
+            hit_path("spc_data_point", 4, "chart_id", 3)
+        }
+        _ => None,
+    }
+}
+
+fn iot_nested(s: &[&str]) -> Option<Hit> {
+    let a = *s.first()?;
+    let b = *s.get(1)?;
+    match (a, b) {
+        ("device", _) if s.len() >= 3 && s[2] == "latest" => {
+            hit_path("iot_telemetry_latest", 3, "device_id", 1)
+        }
+        ("device", _) if s.len() >= 3 && s[2] == "data" => {
+            hit_path("iot_device_data", 3, "device_id", 1)
+        }
+        ("gateway", _) if s.len() >= 3 && s[2] == "configs" => {
+            hit_path("iot_gateway_config", 3, "gateway_id", 1)
+        }
+        ("gateway", _) if s.len() >= 3 && s[2] == "jobs" => {
+            hit_path("iot_gateway_job", 3, "gateway_id", 1)
+        }
+        ("deviceGroup", _) if s.len() >= 3 && s[2] == "deviceIds" => {
+            hit_path("iot_device_group_rel", 3, "group_id", 1)
+        }
+        ("firmware", _) if s.len() >= 3 && s[2] == "artifact" => {
+            hit_path("iot_firmware_artifact", 3, "firmware_id", 1)
+        }
+        ("product", _) if s.len() >= 4 && s[2] == "model" && s[3] == "versions" => {
+            hit_path("iot_product_model_version", 4, "product_id", 1)
+        }
+        ("product", _) if s.len() >= 4 && s[2] == "model" && s[3] == "draft" => {
+            hit_path("iot_product_model_draft", 4, "product_id", 1)
+        }
+        ("ota", _) if s.len() >= 3 && s[2] == "execution" => {
+            hit_path("iot_ota_execution", 3, "task_id", 1)
+        }
+        ("industrial", _) if s.len() >= 3 && s[2] == "deadLetters" => {
+            hit("iot_industrial_dead_letter", 3)
+        }
+        ("industrial", _) if s.len() >= 3 && s[2] == "receipts" => hit("iot_compat_ingress", 3),
+        ("industrial", _) if s.len() >= 4 && s[2] == "events" && s[3] == "list" => {
+            hit("iot_device_event", 4)
+        }
+        ("alert", _) if s.len() >= 3 && s[2] == "notifyLog" => {
+            hit_path("iot_alert_notify_log", 3, "alert_id", 1)
+        }
+        _ => None,
+    }
+}
+
+fn ai_nested(s: &[&str]) -> Option<Hit> {
+    let a = *s.first()?;
+    match a {
+        "knowledge" => match s.get(1)? {
+            &"chunk" => match s.get(2)? {
+                &"list" => hit("ai_knowledge_chunk", 3),
+                &"listByDocument" if s.len() >= 4 => {
+                    hit_path("ai_knowledge_chunk", 4, "document_id", 3)
+                }
+                &"listByKnowledge" if s.len() >= 4 => {
+                    hit_path("ai_knowledge_chunk", 4, "knowledge_id", 3)
+                }
+                _ => None,
+            },
+            &"document" => match s.get(2)? {
+                &"list" => hit("ai_knowledge_document", 3),
+                &"listByKnowledge" if s.len() >= 4 => {
+                    hit_path("ai_knowledge_document", 4, "knowledge_id", 3)
+                }
+                _ => None,
+            },
+            &"graph" => match s.get(2)? {
+                &"entity" => hit("ai_kg_entity", 3),
+                &"relation" => hit("ai_kg_relation", 3),
+                &"community" => hit("ai_kg_community", 3),
+                _ => None,
+            },
+            _ => None,
+        },
+        "assistant" => match s.get(1)? {
+            &"presets" => {
+                if s.len() >= 4 && s[3] == "versions" {
+                    hit_path("ai_assistant_preset_version", 4, "application_id", 2)
+                } else if s.len() >= 4 && s[3] == "sessions" {
+                    hit_path("ai_assistant_preset_session", 4, "session_id", 3)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        "memory" => {
+            if s.len() >= 6
+                && s[1] == "me"
+                && s[2] == "workspace"
+                && s[3] == "notes"
+                && s[5] == "history"
+            {
+                hit_path("ai_memory_note_revision", 6, "note_id", 4)
+            } else {
+                None
+            }
+        }
+        "ab-test" => match s.get(1)? {
+            &"runs" => {
+                if s.len() >= 4 && s[3] == "items" {
+                    hit_path("ai_ab_test_result", 4, "test_id", 2)
+                } else {
+                    hit("ai_ab_test", 2)
+                }
+            }
+            _ => None,
+        },
+        "decision" => match s.get(1)? {
+            &"run" => match s.get(2)? {
+                &"list" => hit("ai_decision_run", 3),
+                id if is_id_like(id) && s.get(3) == Some(&"evidence") => {
+                    hit_path("ai_decision_evidence", 4, "run_id", 2)
+                }
+                _ => None,
+            },
+            _ => None,
+        },
+        "engineering" => match s.get(1)? {
+            &"devices" => hit("ai_engineering_device", 2),
+            &"tasks" => {
+                if s.len() >= 4 && s[3] == "manifest" {
+                    hit_path("ai_engineering_artifact", 4, "task_id", 2)
+                } else {
+                    hit("ai_engineering_task", 2)
+                }
+            }
+            _ => None,
+        },
+        "prompt" => {
+            if s.get(1) == Some(&"release") && s.get(2) == Some(&"list") {
+                hit("ai_prompt_publication", 3)
+            } else {
+                None
+            }
+        }
+        "mcp" => {
+            if s.len() >= 4 && s[1] == "market" && s[3] == "tools" {
+                hit_path("ai_mcp_market_tool", 4, "market_id", 2)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn system_nested(s: &[&str]) -> Option<Hit> {
+    let a = *s.first()?;
+    match a {
+        "area" if s.get(1) == Some(&"nextLevel") && s.len() >= 3 => {
+            hit_path("sys_dic_area", 3, "parent_area_id", 2)
+        }
+        "post" if s.get(1) == Some(&"optionselect") => hit("sys_post", 2),
+        "post" if s.get(1) == Some(&"deptTree") => hit("sys_dept", 2),
+        _ => None,
+    }
+}
+
+fn app_nested(s: &[&str]) -> Option<Hit> {
+    let a = *s.first()?;
+    match a {
+        "notice" if s.get(1) == Some(&"latest") => hit("sys_notice", 2),
+        "agreement" if s.get(1) == Some(&"agreed") => hit("app_user_agreement", 2),
+        "pda" => {
+            let b = *s.get(1)?;
+            if b != "mes" {
+                return None;
+            }
+            let c = *s.get(2)?;
+            match c {
+                "qc" => match s.get(3)? {
+                    &"ipqc" => hit("qc_ipqc", 4),
+                    &"iqc" => hit("qc_iqc", 4),
+                    &"oqc" => hit("qc_oqc", 4),
+                    _ => None,
+                },
+                "eq" => {
+                    if s.len() >= 5 && s[4] == "inspection" {
+                        hit_path("eq_inspection_record", 5, "equipment_id", 3)
+                    } else if s.get(3) == Some(&"maint") {
+                        hit("eq_maintenance_plan", 4)
+                    } else {
+                        hit("eq_equipment", 3)
+                    }
+                }
+                "report" => hit("pro_work_order", 3),
+                "schedule" if s.get(3) == Some(&"tasks") => hit("pro_work_order", 4),
+                "sn" if s.get(3) == Some(&"query") => hit("pro_sn", 4),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn resource_nested(s: &[&str]) -> Option<Hit> {
+    if s.first() == Some(&"oss") && s.get(1) == Some(&"listByIds") && s.len() >= 3 {
+        hit_in("sys_oss", 3, "oss_id", 2)
+    } else {
+        None
     }
 }
 
@@ -372,6 +699,8 @@ fn is_list_action(s: &str) -> bool {
             | "children"
             | "enabled"
             | "available"
+            | "listChildren"
+            | "todo"
     )
 }
 
@@ -402,9 +731,35 @@ pub async fn handle(
     if segs.len() < 2 {
         return None;
     }
+    let m = method.to_ascii_uppercase();
+    if m == "GET" {
+        if let Some(res) = aggregate(state, auth, path, query).await {
+            return Some(res);
+        }
+    }
+    if m == "POST" || m == "PUT" || m == "PATCH" || m == "DELETE" {
+        if let Some(res) = semantic_action(state, auth, &m, path, body).await {
+            return Some(res);
+        }
+    }
     let module = segs[0];
     let after_module = &segs[1..];
-    let hit = resolve(module, after_module)?;
+    let mut hit = nested_resolve(module, after_module)
+        .or_else(|| resolve(module, after_module))?;
+    if hit.filter.is_none() {
+        if let Some((col, idx)) = hit.filter_path {
+            if let Some(v) = after_module.get(idx) {
+                hit.filter = Some((col, v.to_string()));
+            }
+        }
+    }
+    if hit.filter_in.is_none() {
+        if let Some((col, idx)) = hit.filter_in_path {
+            if let Some(v) = after_module.get(idx) {
+                hit.filter_in = Some((col, v.to_string()));
+            }
+        }
+    }
     if after_module.len() < hit.consumed {
         return None;
     }
@@ -413,7 +768,6 @@ pub async fn handle(
     if tail.len() > 1 {
         return None;
     }
-    let m = method.to_ascii_uppercase();
     let op = if tail.is_empty() {
         match m.as_str() {
             "GET" => Op::List,
@@ -664,6 +1018,54 @@ async fn list(
             wheres.push(format!("\"{col}\" = {}", cast_expr(types, col, idx)));
         }
     }
+    if let Some((col, vals)) = &hit.filter_in {
+        if has_col(cols, col) {
+            let items: Vec<&str> = vals
+                .split(',')
+                .map(|x| x.trim())
+                .filter(|x| !x.is_empty())
+                .collect();
+            if !items.is_empty() {
+                let mut parts = Vec::new();
+                for v in items {
+                    binds.push(Some(v.to_string()));
+                    let idx = binds.len();
+                    parts.push(cast_expr(types, col, idx));
+                }
+                wheres.push(format!("\"{col}\" IN ({})", parts.join(", ")));
+            }
+        }
+    }
+    for (k, v) in &qp {
+        if v.is_empty()
+            || matches!(
+                k.as_str(),
+                "keyword"
+                    | "kw"
+                    | "searchValue"
+                    | "pageNum"
+                    | "pageSize"
+                    | "pageNo"
+                    | "page"
+                    | "current"
+                    | "size"
+                    | "limit"
+                    | "sort"
+                    | "order"
+                    | "orderBy"
+                    | "lang"
+                    | "locale"
+            )
+        {
+            continue;
+        }
+        let snake = camel_to_snake(k);
+        if has_col(cols, &snake) {
+            binds.push(Some(v.clone()));
+            let idx = binds.len();
+            wheres.push(format!("\"{snake}\" = {}", cast_expr(types, &snake, idx)));
+        }
+    }
     if let Some(k) = &kw {
         if !k.is_empty() {
             binds.push(Some(k.clone()));
@@ -846,6 +1248,7 @@ async fn update(
     };
     let id = match id_opt.or_else(|| obj.get(pk).and_then(scalar_text)) {
         Some(i) => i,
+        None if pk == "user_id" && auth.user_id > 0 => auth.user_id.to_string(),
         None => return Ok(None),
     };
     let mut sets: Vec<(String, Option<String>)> = Vec::new();
@@ -928,6 +1331,613 @@ async fn delete(
         util::exec(conn, &sql, &binds).await?
     };
     Ok(json!({ "deleted": affected, "id": id }))
+}
+
+fn camel_to_snake(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 4);
+    for (i, ch) in s.chars().enumerate() {
+        if ch.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else if ch == '-' {
+            out.push('_');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+async fn aggregate(
+    state: &AppState,
+    auth: &AuthContext,
+    path: &str,
+    query: &str,
+) -> Option<ApiResult<Value>> {
+    let rest = path.strip_prefix("/api/v1/")?;
+    if rest == "monitor/online" || rest == "monitor/online/list" {
+        return Some(online_list(state, auth, query).await);
+    }
+    if let Some(role_id) = rest.strip_prefix("system/menu/roleMenuTreeselect/") {
+        return Some(role_menu_tree(state, role_id).await);
+    }
+    if let Some(pkg_id) = rest.strip_prefix("system/menu/tenantPackageMenuTreeselect/") {
+        return Some(tenant_package_menu_tree(state, pkg_id).await);
+    }
+    if let Some(area_id) = rest.strip_prefix("system/area/subtreeIds/") {
+        return Some(area_subtree_ids(state, auth, area_id).await);
+    }
+    if let Some(area_id) = rest.strip_prefix("system/area/list/exclude/") {
+        return Some(area_list_exclude(state, auth, area_id).await);
+    }
+    let res: Option<Result<Value, ApiError>> = match rest {
+        "ai/token-usage/summary"
+        | "ai/token-usage/cost-summary"
+        | "ai/token-usage/cost-summary/cny" => Some(token_summary(state, auth, false).await),
+        "ai/token-usage/my-usage" => Some(token_summary(state, auth, true).await),
+        "ai/token-usage/trend" => Some(token_trend(state, auth).await),
+        "ai/token-usage/model-ranking" => Some(token_ranking(state, auth, true).await),
+        "ai/token-usage/user-ranking" => Some(token_ranking(state, auth, false).await),
+        "ai/token-usage/governance" => Some(token_governance(state, auth).await),
+        "mes/eq/oee/overview" => Some(oee_overview(state, auth).await),
+        "mes/eq/oee/trend" => Some(oee_trend(state, auth).await),
+        "mes/eq/equipment/summary" => {
+            Some(status_summary(state, auth, "eq_equipment", "status").await)
+        }
+        "mes/eq/repair/summary" | "mes/eq/repair/statistics" => {
+            Some(repair_summary(state, auth).await)
+        }
+        "mes/tg/tooling/summary" => Some(status_summary(state, auth, "tg_tooling", "status").await),
+        _ => None,
+    };
+    match res {
+        Some(Ok(v)) => Some(Ok(Json(ApiEnvelope::ok(v)))),
+        Some(Err(e)) => Some(Err(e)),
+        None => None,
+    }
+}
+
+async fn token_summary(
+    state: &AppState,
+    auth: &AuthContext,
+    mine: bool,
+) -> Result<Value, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let base = "SELECT row_to_json(t)::text FROM (SELECT COALESCE(SUM(total_tokens),0)::bigint AS \"totalTokens\", \
+        COALESCE(SUM(total_input_tokens),0)::bigint AS \"inputTokens\", \
+        COALESCE(SUM(total_output_tokens),0)::bigint AS \"outputTokens\", \
+        COALESCE(SUM(request_count),0)::bigint AS \"requestCount\", \
+        COALESCE(SUM(total_cost),0) AS \"totalCost\", \
+        COUNT(DISTINCT model_id)::bigint AS \"modelCount\", \
+        COUNT(DISTINCT user_id)::bigint AS \"userCount\" \
+        FROM ai_token_usage WHERE tenant_id = $1";
+    let (sql, binds) = if mine {
+        (
+            format!("{base} AND user_id = CAST($2 AS bigint)) t"),
+            vec![util::opt(&auth.tenant_id), util::opt(auth.user_id)],
+        )
+    } else {
+        (format!("{base}) t"), vec![util::opt(&auth.tenant_id)])
+    };
+    let row = util::one(&mut conn, &sql, &binds).await?;
+    Ok(row.unwrap_or_else(|| json!({})))
+}
+
+async fn token_trend(state: &AppState, auth: &AuthContext) -> Result<Value, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let sql = "SELECT row_to_json(t)::text FROM ( \
+        SELECT usage_date::text AS \"usageDate\", \
+               SUM(total_tokens)::bigint AS \"totalTokens\", \
+               SUM(total_input_tokens)::bigint AS \"inputTokens\", \
+               SUM(total_output_tokens)::bigint AS \"outputTokens\", \
+               SUM(request_count)::bigint AS \"requestCount\", \
+               SUM(total_cost) AS \"totalCost\" \
+        FROM ai_token_usage WHERE tenant_id = $1 \
+        GROUP BY usage_date ORDER BY usage_date DESC LIMIT 30) t";
+    let rows = util::rows(&mut conn, sql, &[util::opt(&auth.tenant_id)]).await?;
+    Ok(json!({ "items": rows }))
+}
+
+async fn token_ranking(
+    state: &AppState,
+    auth: &AuthContext,
+    by_model: bool,
+) -> Result<Value, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let sql = if by_model {
+        "SELECT row_to_json(t)::text FROM ( \
+            SELECT model_id::text AS \"modelId\", COALESCE(model_name, '') AS \"modelName\", \
+                   SUM(total_tokens)::bigint AS \"totalTokens\", \
+                   SUM(request_count)::bigint AS \"requestCount\", \
+                   SUM(total_cost) AS \"totalCost\" \
+            FROM ai_token_usage WHERE tenant_id = $1 \
+            GROUP BY model_id, model_name ORDER BY SUM(total_tokens) DESC NULLS LAST LIMIT 20) t"
+    } else {
+        "SELECT row_to_json(t)::text FROM ( \
+            SELECT user_id::text AS \"userId\", COALESCE(user_name, '') AS \"userName\", \
+                   SUM(total_tokens)::bigint AS \"totalTokens\", \
+                   SUM(request_count)::bigint AS \"requestCount\", \
+                   SUM(total_cost) AS \"totalCost\" \
+            FROM ai_token_usage WHERE tenant_id = $1 \
+            GROUP BY user_id, user_name ORDER BY SUM(total_tokens) DESC NULLS LAST LIMIT 20) t"
+    };
+    let rows = util::rows(&mut conn, sql, &[util::opt(&auth.tenant_id)]).await?;
+    Ok(json!({ "items": rows }))
+}
+
+async fn token_governance(state: &AppState, auth: &AuthContext) -> Result<Value, ApiError> {
+    let summary = token_summary(state, auth, false).await?;
+    let mut conn = state.pool.acquire().await?;
+    let budgets = util::rows(
+        &mut conn,
+        "SELECT row_to_json(x)::text FROM ai_budget x WHERE tenant_id = $1 LIMIT 100",
+        &[util::opt(&auth.tenant_id)],
+    )
+    .await
+    .unwrap_or_default();
+    Ok(json!({ "summary": summary, "budgets": budgets, "budgetCount": budgets.len() }))
+}
+
+async fn oee_overview(state: &AppState, auth: &AuthContext) -> Result<Value, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let sql = "SELECT row_to_json(t)::text FROM ( \
+        SELECT COUNT(*)::bigint AS \"recordCount\", \
+               COALESCE(ROUND(AVG(oee), 2), 0) AS \"avgOee\", \
+               COALESCE(ROUND(AVG(availability), 2), 0) AS \"avgAvailability\", \
+               COALESCE(ROUND(AVG(performance_rate), 2), 0) AS \"avgPerformance\", \
+               COALESCE(ROUND(AVG(quality_rate), 2), 0) AS \"avgQuality\", \
+               COALESCE(SUM(planned_minutes), 0)::bigint AS \"plannedMinutes\", \
+               COALESCE(SUM(downtime_minutes), 0)::bigint AS \"downtimeMinutes\", \
+               COALESCE(SUM(run_minutes), 0)::bigint AS \"runMinutes\" \
+        FROM eq_oee_record WHERE tenant_id = $1) t";
+    let row = util::one(&mut conn, sql, &[util::opt(&auth.tenant_id)]).await?;
+    Ok(row.unwrap_or_else(|| json!({})))
+}
+
+async fn oee_trend(state: &AppState, auth: &AuthContext) -> Result<Value, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let sql = "SELECT row_to_json(t)::text FROM ( \
+        SELECT stat_date::text AS \"statDate\", \
+               ROUND(AVG(oee), 2) AS \"avgOee\", \
+               SUM(downtime_minutes)::bigint AS \"downtimeMinutes\", \
+               SUM(run_minutes)::bigint AS \"runMinutes\", \
+               COUNT(*)::bigint AS \"recordCount\" \
+        FROM eq_oee_record WHERE tenant_id = $1 \
+        GROUP BY stat_date ORDER BY stat_date ASC LIMIT 90) t";
+    let rows = util::rows(&mut conn, sql, &[util::opt(&auth.tenant_id)]).await?;
+    Ok(json!({ "items": rows }))
+}
+
+async fn status_summary(
+    state: &AppState,
+    auth: &AuthContext,
+    table: &'static str,
+    col: &'static str,
+) -> Result<Value, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM ( \
+         SELECT COALESCE(\"{col}\"::text, 'UNKNOWN') AS \"status\", COUNT(*)::bigint AS \"count\" \
+         FROM \"{table}\" WHERE tenant_id = $1 GROUP BY \"{col}\" ORDER BY COUNT(*) DESC) t"
+    );
+    let rows = util::rows(&mut conn, &sql, &[util::opt(&auth.tenant_id)]).await?;
+    let total: i64 = rows
+        .iter()
+        .filter_map(|r| r.get("count").and_then(Value::as_i64))
+        .sum();
+    Ok(json!({ "items": rows, "total": total }))
+}
+
+async fn repair_summary(state: &AppState, auth: &AuthContext) -> Result<Value, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let sql = "SELECT row_to_json(t)::text FROM ( \
+        SELECT COALESCE(status::text, 'UNKNOWN') AS \"status\", COUNT(*)::bigint AS \"count\", \
+               COALESCE(SUM(repair_cost), 0) AS \"totalCost\", \
+               COALESCE(SUM(downtime_hours), 0) AS \"downtimeHours\" \
+        FROM eq_repair WHERE tenant_id = $1 GROUP BY status ORDER BY COUNT(*) DESC) t";
+    let rows = util::rows(&mut conn, sql, &[util::opt(&auth.tenant_id)]).await?;
+    let total: i64 = rows
+        .iter()
+        .filter_map(|r| r.get("count").and_then(Value::as_i64))
+        .sum();
+    Ok(json!({ "items": rows, "total": total }))
+}
+
+async fn semantic_action(
+    state: &AppState,
+    auth: &AuthContext,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> Option<ApiResult<Value>> {
+    if method == "DELETE" {
+        if let Some(rest) = path.strip_prefix("/api/v1/monitor/online/") {
+            let token_id = rest.strip_prefix("myself/").unwrap_or(rest);
+            if is_id_like(token_id) || (rest.starts_with("myself/") && !token_id.contains('/')) || (!token_id.is_empty() && !token_id.contains('/')) {
+                let res = online_kick(state, auth, token_id).await;
+                return Some(res);
+            }
+        }
+    }
+    // 记忆建议接受：写入 ai_user_memory 并删除建议
+    if method == "POST" {
+        if let Some(rest) = path.strip_prefix("/api/v1/ai/memory/me/suggestions/") {
+            if let Some(id) = rest.strip_suffix("/accept") {
+                if !is_id_like(id) {
+                    return None;
+                }
+                let res = accept_memory_suggestion(state, auth, id).await;
+                return Some(res);
+            }
+        }
+        if let Some(rest) = path.strip_prefix("/api/v1/ai/quality/trials/") {
+            if let Some((id, action)) = rest.split_once('/') {
+                if is_id_like(id) && matches!(action, "start" | "resume" | "cancel") {
+                    let status = if action == "cancel" { "CANCELLED" } else { "RUNNING" };
+                    let res = trial_set_status(state, auth, id, status).await;
+                    return Some(res);
+                }
+            }
+        }
+        if let Some(rest) = path.strip_prefix("/api/v1/ai/mcp/tool/") {
+            if let Some(id) = rest.strip_suffix("/status") {
+                if !is_id_like(id) {
+                    return None;
+                }
+                let enabled = body
+                    .get("enabled")
+                    .and_then(|v| match v {
+                        Value::Bool(b) => Some(*b),
+                        Value::String(s) => Some(matches!(s.as_str(), "true" | "1" | "ENABLED" | "ACTIVE")),
+                        Value::Number(n) => Some(n.as_i64().unwrap_or(0) != 0),
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        body.get("status").and_then(|v| v.as_str()).map(|s| {
+                            matches!(s, "ENABLED" | "ACTIVE" | "true" | "1")
+                        })
+                    })?;
+                let res = mcp_tool_set_enabled(state, id, enabled).await;
+                return Some(res);
+            }
+        }
+    }
+    None
+}
+
+async fn accept_memory_suggestion(
+    state: &AppState,
+    auth: &AuthContext,
+    id: &str,
+) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await.map_err(ApiError::from)?;
+    let sql = "SELECT row_to_json(t)::text FROM ( \
+        SELECT * FROM ai_memory_suggestion \
+        WHERE id::text = $1 AND user_id = CAST($2 AS bigint) AND tenant_id = $3 LIMIT 1) t";
+    let row = util::one(
+        &mut conn,
+        sql,
+        &[
+            Some(id.to_string()),
+            Some(auth.user_id.to_string()),
+            Some(auth.tenant_id.clone()),
+        ],
+    )
+    .await?;
+    let rec = match row {
+        Some(v) => v,
+        None => return Err(ApiError(AppError::NotFound("suggestion not found".into()))),
+    };
+    let key = rec.get("memory_key").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let value = rec.get("memory_value").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let exists = util::scalar(
+        &mut conn,
+        "SELECT COUNT(*)::text FROM ai_user_memory \
+         WHERE tenant_id = $1 AND user_id = CAST($2 AS bigint) AND memory_key = $3",
+        &[
+            Some(auth.tenant_id.clone()),
+            Some(auth.user_id.to_string()),
+            Some(key.clone()),
+        ],
+    )
+    .await?
+    .and_then(|s| s.parse::<i64>().ok())
+    .unwrap_or(0);
+    if exists > 0 {
+        util::exec(
+            &mut conn,
+            "UPDATE ai_user_memory SET memory_value = $1 \
+             WHERE tenant_id = $2 AND user_id = CAST($3 AS bigint) AND memory_key = $4",
+            &[
+                Some(value.clone()),
+                Some(auth.tenant_id.clone()),
+                Some(auth.user_id.to_string()),
+                Some(key.clone()),
+            ],
+        )
+        .await?;
+    } else {
+        util::exec(
+            &mut conn,
+            "INSERT INTO ai_user_memory (tenant_id, user_id, memory_key, memory_value) \
+             VALUES ($1, CAST($2 AS bigint), $3, $4)",
+            &[
+                Some(auth.tenant_id.clone()),
+                Some(auth.user_id.to_string()),
+                Some(key.clone()),
+                Some(value.clone()),
+            ],
+        )
+        .await?;
+    }
+    util::exec(
+        &mut conn,
+        "DELETE FROM ai_memory_suggestion \
+         WHERE id::text = $1 AND user_id = CAST($2 AS bigint) AND tenant_id = $3",
+        &[
+            Some(id.to_string()),
+            Some(auth.user_id.to_string()),
+            Some(auth.tenant_id.clone()),
+        ],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(
+        json!({ "accepted": true, "id": id, "memoryKey": key, "memoryValue": value }),
+    )))
+}
+
+async fn trial_set_status(
+    state: &AppState,
+    auth: &AuthContext,
+    id: &str,
+    status: &str,
+) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await.map_err(ApiError::from)?;
+    let sql = "UPDATE ai_quality_trial SET status = $1, updated_at = NOW() \
+               WHERE run_id::text = $2 AND tenant_id = $3 \
+               RETURNING row_to_json(ai_quality_trial)::text";
+    let row = util::one(
+        &mut conn,
+        sql,
+        &[
+            Some(status.to_string()),
+            Some(id.to_string()),
+            Some(auth.tenant_id.clone()),
+        ],
+    )
+    .await?;
+    match row {
+        Some(v) => Ok(Json(ApiEnvelope::ok(
+            json!({ "saved": true, "id": id, "status": status, "record": v }),
+        ))),
+        None => Err(ApiError(AppError::NotFound("trial not found".into()))),
+    }
+}
+
+async fn mcp_tool_set_enabled(
+    state: &AppState,
+    id: &str,
+    enabled: bool,
+) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await.map_err(ApiError::from)?;
+    let sql = "UPDATE int_mcp_tool SET enabled = CAST($1 AS boolean) \
+               WHERE id::text = $2 RETURNING row_to_json(int_mcp_tool)::text";
+    let row = util::one(
+        &mut conn,
+        sql,
+        &[Some(enabled.to_string()), Some(id.to_string())],
+    )
+    .await?;
+    match row {
+        Some(v) => Ok(Json(ApiEnvelope::ok(
+            json!({ "saved": true, "id": id, "enabled": enabled, "record": v }),
+        ))),
+        None => Err(ApiError(AppError::NotFound("tool not found".into()))),
+    }
+}
+
+async fn online_list(
+    state: &AppState,
+    auth: &AuthContext,
+    query: &str,
+) -> ApiResult<Value> {
+    let qp = parse_query(query);
+    let kw = qp
+        .get("keyword")
+        .or_else(|| qp.get("kw"))
+        .or_else(|| qp.get("userName"))
+        .map(|s| s.to_lowercase());
+    let page: i64 = qp
+        .get("pageNum")
+        .or_else(|| qp.get("current"))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1)
+        .max(1);
+    let size: i64 = qp
+        .get("pageSize")
+        .or_else(|| qp.get("size"))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(50)
+        .clamp(1, 500);
+    let mut sessions: Vec<Value> = state
+        .cache
+        .list_sessions()
+        .into_iter()
+        .filter(|item| item.tenant_id == auth.tenant_id)
+        .filter(|item| match &kw {
+            None => true,
+            Some(keyword) => {
+                item.username.to_lowercase().contains(keyword)
+                    || item.ip.to_lowercase().contains(keyword)
+                    || item.jti.to_lowercase().contains(keyword)
+            }
+        })
+        .map(|item| {
+            json!({
+                "session_id": item.jti,
+                "user_id": item.user_id,
+                "user_name": item.username,
+                "tenant_id": item.tenant_id,
+                "ipaddr": item.ip,
+                "login_time": item.login_time,
+                "last_seen": item.last_seen,
+                "expire_at": chrono::DateTime::from_timestamp(item.exp, 0)
+                    .map(|value| value.to_rfc3339())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect();
+    let total = sessions.len() as i64;
+    let offset = ((page - 1) * size) as usize;
+    sessions = sessions
+        .into_iter()
+        .skip(offset)
+        .take(size as usize)
+        .collect();
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": sessions,
+        "total": total,
+        "pageNum": page,
+        "pageSize": size,
+    }))))
+}
+
+async fn online_kick(state: &AppState, auth: &AuthContext, token_id: &str) -> ApiResult<Value> {
+    let session = state
+        .cache
+        .list_sessions()
+        .into_iter()
+        .find(|item| item.jti == token_id);
+    let session = match session {
+        Some(s) if s.tenant_id == auth.tenant_id => s,
+        _ => return Err(ApiError(AppError::NotFound("session not found".into()))),
+    };
+    state.cache.remove_session(token_id);
+    let ttl = (session.exp - chrono::Utc::now().timestamp()).max(1) as u64;
+    state.cache.revoke(token_id, ttl);
+    Ok(Json(ApiEnvelope::ok(
+        json!({ "deleted": 1, "sessionId": token_id }),
+    )))
+}
+
+async fn role_menu_tree(state: &AppState, role_id: &str) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await.map_err(ApiError::from)?;
+    let ids_rows = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT menu_id FROM sys_role_menu WHERE role_id::text = $1) t",
+        &[Some(role_id.to_string())],
+    )
+    .await?;
+    let checked: Vec<Value> = ids_rows
+        .iter()
+        .filter_map(|r| r.get("menu_id").cloned())
+        .collect();
+    let ids_csv = checked
+        .iter()
+        .map(|v| match v {
+            Value::Number(n) => n.to_string(),
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let menus = if ids_csv.is_empty() {
+        Vec::new()
+    } else {
+        util::rows(
+            &mut conn,
+            "SELECT row_to_json(x)::text FROM sys_menu x \
+             WHERE menu_id::text = ANY(string_to_array($1, ',')) ORDER BY parent_id, order_num",
+            &[Some(ids_csv)],
+        )
+        .await?
+    };
+    Ok(Json(ApiEnvelope::ok(
+        json!({ "menus": menus, "checkedKeys": checked }),
+    )))
+}
+
+async fn tenant_package_menu_tree(state: &AppState, pkg_id: &str) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await.map_err(ApiError::from)?;
+    let menu_ids = util::scalar(
+        &mut conn,
+        "SELECT COALESCE(menu_ids, '')::text FROM sys_tenant_package WHERE package_id::text = $1",
+        &[Some(pkg_id.to_string())],
+    )
+    .await?
+    .unwrap_or_default();
+    let cleaned: String = menu_ids
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == ',' || *c == ' ')
+        .collect();
+    let mut checked: Vec<Value> = Vec::new();
+    for part in cleaned.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        match p.parse::<i64>() {
+            Ok(n) => checked.push(json!(n)),
+            Err(_) => checked.push(json!(p)),
+        }
+    }
+    let menus = if cleaned.trim().is_empty() {
+        Vec::new()
+    } else {
+        util::rows(
+            &mut conn,
+            "SELECT row_to_json(x)::text FROM sys_menu x \
+             WHERE menu_id::text = ANY(string_to_array($1, ',')) ORDER BY parent_id, order_num",
+            &[Some(cleaned)],
+        )
+        .await?
+    };
+    Ok(Json(ApiEnvelope::ok(
+        json!({ "menus": menus, "checkedKeys": checked }),
+    )))
+}
+
+async fn area_subtree_ids(state: &AppState, auth: &AuthContext, area_id: &str) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await.map_err(ApiError::from)?;
+    let sql = "WITH RECURSIVE t(area_id) AS ( \
+        SELECT area_id FROM sys_dic_area WHERE tenant_id = $1 AND area_id::text = $2 \
+        UNION ALL \
+        SELECT c.area_id FROM sys_dic_area c JOIN t ON c.parent_area_id = t.area_id \
+        WHERE c.tenant_id = $1) \
+        SELECT COALESCE(json_agg(area_id), '[]'::json)::text FROM t";
+    let text = util::scalar(
+        &mut conn,
+        sql,
+        &[Some(auth.tenant_id.clone()), Some(area_id.to_string())],
+    )
+    .await?;
+    let arr: Value = text
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| json!([]));
+    Ok(Json(ApiEnvelope::ok(arr)))
+}
+
+async fn area_list_exclude(state: &AppState, auth: &AuthContext, area_id: &str) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await.map_err(ApiError::from)?;
+    let sql = "SELECT row_to_json(x)::text FROM sys_dic_area x \
+        WHERE x.tenant_id = $1 AND x.del_flag = '0' AND x.area_id NOT IN ( \
+            WITH RECURSIVE t(area_id) AS ( \
+                SELECT area_id FROM sys_dic_area WHERE tenant_id = $1 AND area_id::text = $2 \
+                UNION ALL \
+                SELECT c.area_id FROM sys_dic_area c JOIN t ON c.parent_area_id = t.area_id \
+                WHERE c.tenant_id = $1) \
+            SELECT area_id FROM t) \
+        ORDER BY x.pkid DESC LIMIT 1000";
+    let rows = util::rows(
+        &mut conn,
+        sql,
+        &[Some(auth.tenant_id.clone()), Some(area_id.to_string())],
+    )
+    .await?;
+    let total = rows.len();
+    Ok(Json(ApiEnvelope::ok(json!({ "items": rows, "total": total }))))
 }
 
 fn parse_query(q: &str) -> HashMap<String, String> {

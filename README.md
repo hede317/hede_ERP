@@ -493,6 +493,19 @@ hede_ERP/
 | 验收 | 干净库后端 40 套 **2,954 项全绿**（smoke 50 + phase2–40 2,904）；`cargo test -p hede_ERP_api` 22/22；前端 `e2e_intl` 87/87 + `e2e_phase2~26` 25 套 503 项全绿（e2e_phase9 重跑 12/12、e2e_phase22 重跑 15/15；合计 590 项） |
 | 覆盖 | `current_routes` 3,057；精确匹配 2,516 / 2,675（94.1%）；有效系统接口 2,516/2,516（100%）；T1 872/872、T2 1,129/1,129、T3 515/515；159 为明确不复刻项 |
 
+### 4.au Day 42 批次：嵌套子资源、聚合统计与语义动作补全（HL-2，2026-12-23）
+
+> 路线：在 `table_core.rs` 通用引擎上继续扩展「嵌套子资源查询 + 聚合统计 + 语义动作」，覆盖此前 `cover.rs` 回退的深层 GET/POST/DELETE 路径。
+
+| 项 | 内容 |
+| --- | --- |
+| 嵌套子资源 | 新增 `nested_resolve`（约 54 条映射）：mes（dhr sections、设备 bindings/incidents、维修备件、保养记录按设备、巡检记录、IPQC/IQC/OQC details、IPQC evidence/observations、工装 events/fits、流转卡 steps/stage-release/barcode、SN by-code、批次绑定/消耗、SOP 绑定/版本、SPC 数据点）；iot（设备 latest/data、网关 configs/jobs、分组 deviceIds、固件 artifact、产品型号 draft/versions、OTA execution、industrial deadLetters/receipts/events、告警 notifyLog）；ai（知识分块/文档列表、KG entity/relation/community、preset versions/sessions、记忆笔记 history、AB runs/items、decision run/list/evidence、engineering devices/tasks/manifest、prompt release、MCP market tools）；system（area nextLevel、post optionselect/deptTree）；app（notice latest、agreement agreed、PDA 的 QC/设备/报工/排程/SN 查询）；resource（oss listByIds） |
+| 通用引擎增强 | 列表支持「查询参数 → 列名过滤」（camelCase/snake_case 自动匹配，如 `parentAreaId=0`、`graphId=1`、`snCode=...`）及逗号分隔 `IN` 过滤；根路径 PUT 在 `pk=user_id` 时用当前登录用户兜底（`ai_memory_setting` 等用户级设置）；列表动作新增 `todo`、`listChildren` |
+| 聚合统计 | 真实 SQL 聚合：`ai/token-usage`（summary/cost-summary/cny/my-usage/trend/model-ranking/user-ranking/governance）、`mes/eq/oee`（overview/trend）、`eq_equipment/summary`、`eq_repair/summary|statistics`、`tg_tooling/summary` |
+| 语义动作 | `ai/memory/me/suggestions/{id}/accept`（写入/更新 `ai_user_memory` 并删除建议）、`ai/quality/trials/{id}/start|resume|cancel`（更新 trial 状态）、`ai/mcp/tool/{id}/status`（更新 `int_mcp_tool.enabled`） |
+| 系统/监控 | `monitor/online`、`monitor/online/list` 读取真实 Redis 会话（分页/kw）、`DELETE monitor/online/{tokenId}` 与 `myself/{tokenId}` 踢出并吊销；`system/menu/roleMenuTreeselect/{roleId}`、`tenantPackageMenuTreeselect/{packageId}` 返回菜单树与 checkedKeys；`system/area/subtreeIds/{id}` 递归 CTE、`area/list/exclude/{id}` 排除子树 |
+| 验收 | 干净库后端 40 套 **2,954 项全绿**；`cargo test -p hede_ERP_api` 22/22；`e2e_intl.py` 87/87；抽查新增嵌套/聚合/在线/菜单树接口均 200（`monitor/online` 返回 849 条会话，`roleMenuTreeselect/1` 返回 503 个菜单）；记忆建议 accept 夹具闭环成功（写 `ai_user_memory` 并删除 suggestion） |
+
 ### 4.at Day 41 批次：T2/T3 轻量兜底升级为通用真实表 CRUD（HL-1，2026-12-23）
 
 > 路线：新增 `table_core.rs` 通用表引擎并接入 `cover::dispatch`（排在 workflow_core 之后、biz_core 之前），将原 `cover.rs` 的零占位兜底与 `biz_core.rs` 的只读承接替换为按“模块+资源段”映射到真实表的通用 CRUD；同时支持列表关键字/分页、按列类型动态 CAST 参数、自动补租户/软删/时间/主键。

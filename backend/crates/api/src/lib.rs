@@ -3,6 +3,7 @@
 
 pub mod admin;
 pub mod ai_core;
+pub mod ai_ops;
 pub mod app_sch;
 pub mod auth;
 pub mod biz_core;

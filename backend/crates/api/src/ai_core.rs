@@ -1770,7 +1770,6 @@ pub async fn maybe(
         || rel.starts_with("decision/run/")
         || rel.starts_with("decision/action/")
         || rel.starts_with("knowledge/document/")
-        || rel.starts_with("knowledge/graph/build/")
         || rel.starts_with("token-usage/calls/")
         || rel.starts_with("image/")
         || is_ab_definition_runs(rel)
@@ -1795,5 +1794,5 @@ fn is_knowledge_id_action(rel: &str) -> bool {
     let segs: Vec<&str> = rel.split('/').collect();
     (segs.len() == 3 && segs[0] == "knowledge" && segs[1].parse::<i64>().is_ok()
         && (segs[2] == "rebuild-index" || segs[2] == "ocr-recovery"))
-        || (segs.len() == 4 && segs[0] == "knowledge" && segs[1] == "graph" && segs[2] == "build")
+
 }

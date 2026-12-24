@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
-use crate::rbac::AuthContext;
+use crate::rbac::{self, AuthContext};
 use crate::routes::AppState;
 
 use super::util::{self, ListQuery};
@@ -25,6 +25,7 @@ const WO_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
       AND (CAST($1 AS text) IS NULL OR w.wo_id = CAST(CAST($1 AS text) AS bigint)) \
       AND (CAST($2 AS text) IS NULL OR w.wo_status = $2) \
       AND (CAST($3 AS text) IS NULL OR w.wo_no ILIKE '%' || $3 || '%' OR w.material_code ILIKE '%' || $3 || '%' OR w.material_name ILIKE '%' || $3 || '%' OR w.workshop_name ILIKE '%' || $3 || '%') \
+      AND (CAST($6 AS bigint[]) IS NULL OR w.create_by = ANY(CAST($6 AS bigint[])) OR (CAST($7 AS bigint[]) IS NOT NULL AND w.create_dept = ANY(CAST($7 AS bigint[])))) \
     ORDER BY w.plan_start_date DESC NULLS LAST, w.wo_no DESC \
     LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t";
 
@@ -41,7 +42,7 @@ async fn detail(conn: &mut PgConnection, locale: Locale, wo_id: i64) -> Result<V
     let mut wo = util::one(
         conn,
         WO_SELECT,
-        &[util::opt(wo_id), None, None, util::opt(1), util::opt(0)],
+        &[util::opt(wo_id), None, None, util::opt(1), util::opt(0), None, None],
     )
     .await?
     .ok_or_else(|| util::not_found(locale, "prd.wo_not_found"))?;
@@ -147,6 +148,7 @@ async fn parse_input(conn: &mut PgConnection, locale: Locale, body: &Value) -> R
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
@@ -154,13 +156,17 @@ pub async fn list(
     let (page, page_size) = query.paging();
     let kw = query.kw();
     let status = query.status();
+    // Day 103：生产工单行级数据权限（资源 prd_work_order，归属 create_by / create_dept）
+    let (user_filter, dept_filter) = rbac::scoped_owners(&state.pool, &auth, "prd_work_order").await;
+    let (user_filter, dept_filter) = (rbac::ids_literal(user_filter), rbac::ids_literal(dept_filter));
     let mut conn = state.pool.acquire().await?;
     let total = util::scalar(
         &mut conn,
         "SELECT COUNT(*)::text FROM prd_work_order w WHERE w.del_flag = '0' \
          AND (CAST($1 AS text) IS NULL OR w.wo_status = $1) \
-         AND (CAST($2 AS text) IS NULL OR w.wo_no ILIKE '%' || $2 || '%' OR w.material_code ILIKE '%' || $2 || '%' OR w.material_name ILIKE '%' || $2 || '%' OR w.workshop_name ILIKE '%' || $2 || '%')",
-        &[status.clone(), kw.clone()],
+         AND (CAST($2 AS text) IS NULL OR w.wo_no ILIKE '%' || $2 || '%' OR w.material_code ILIKE '%' || $2 || '%' OR w.material_name ILIKE '%' || $2 || '%' OR w.workshop_name ILIKE '%' || $2 || '%') \
+         AND (CAST($3 AS bigint[]) IS NULL OR w.create_by = ANY(CAST($3 AS bigint[])) OR (CAST($4 AS bigint[]) IS NOT NULL AND w.create_dept = ANY(CAST($4 AS bigint[]))))",
+        &[status.clone(), kw.clone(), user_filter.clone(), dept_filter.clone()],
     )
     .await?
     .unwrap_or_else(|| "0".to_string())
@@ -169,7 +175,7 @@ pub async fn list(
     let items = util::rows(
         &mut conn,
         WO_SELECT,
-        &[None, status, kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+        &[None, status, kw, util::opt(page_size), util::opt((page - 1) * page_size), user_filter, dept_filter],
     )
     .await?;
     Ok(Json(ApiEnvelope::ok(json!({
@@ -218,7 +224,7 @@ pub async fn create(
           workshop_name, bom_id, bom_name, bom_version, priority, remark, create_dept, create_by, create_time, update_time, del_flag) \
          VALUES (CAST($1 AS bigint), $16, $2, CAST($3 AS bigint), $4, $5, $6, CAST($7 AS numeric), 0, 0, $8, \
           CAST($9 AS timestamptz), CAST($10 AS timestamptz), 'CREATED', $11, CAST($12 AS bigint), $13, $14, 0, $15, \
-          103, 1, now(), now(), '0')",
+          COALESCE((SELECT dept_id FROM sys_user WHERE user_id = CAST($17 AS bigint)), 103), CAST($17 AS bigint), now(), now(), '0')",
         &[
             util::opt(wo_id),
             util::opt(&wo_no),
@@ -236,6 +242,7 @@ pub async fn create(
             bom.and_then(|value| value.get("bom_version")).and_then(Value::as_str).map(str::to_string),
             util::opt(input.remark),
             util::opt(&auth.tenant_id),
+            util::opt(auth.user_id),
         ],
     )
     .await?;

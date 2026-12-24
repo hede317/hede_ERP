@@ -1530,6 +1530,27 @@ pub async fn resolve_data_scope(pool: &PgPool, auth: &AuthContext, resource: &st
     DataScope::Restricted { user_ids, dept_ids }
 }
 
+/// Day 103：把资源的数据作用域解析成列表查询用的 (归属用户ID列表, 部门ID列表)；
+/// None 表示不过滤，Restricted 时用于 SQL `owner_col = ANY($u) OR dept_col = ANY($d)`。
+pub async fn scoped_owners(
+    pool: &PgPool,
+    auth: &AuthContext,
+    resource: &str,
+) -> (Option<Vec<i64>>, Option<Vec<i64>>) {
+    match resolve_data_scope(pool, auth, resource).await {
+        DataScope::All => (None, None),
+        DataScope::Restricted { user_ids, dept_ids } => (
+            Some(user_ids),
+            if dept_ids.is_empty() { None } else { Some(dept_ids) },
+        ),
+    }
+}
+
+/// Day 103：把 ID 列表转成 PostgreSQL 数组字面量文本（`{1,2}`），用于 `CAST($n AS bigint[])` 绑定。
+pub fn ids_literal(ids: Option<Vec<i64>>) -> Option<String> {
+    ids.map(|list| format!("{{{}}}", list.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(",")))
+}
+
 /// 请求防重放 nonce 记录：同一 key 在有效期内只允许一次（纯逻辑单测保留；运行时走 CacheStore::set_nx）。
 #[cfg(test)]
 fn remember_nonce(map: &mut HashMap<String, i64>, key: &str, now: i64) -> bool {

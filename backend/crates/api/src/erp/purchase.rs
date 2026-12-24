@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
-use crate::rbac::AuthContext;
+use crate::rbac::{self, AuthContext};
 use crate::routes::AppState;
 
 use super::util::{self, ListQuery};
@@ -25,6 +25,19 @@ const ORDER_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
       AND (CAST($1 AS text) IS NULL OR o.order_id = CAST(CAST($1 AS text) AS bigint)) \
       AND (CAST($2 AS text) IS NULL OR o.status = $2) \
       AND (CAST($3 AS text) IS NULL OR o.order_no ILIKE '%' || $3 || '%' OR o.vendor_name ILIKE '%' || $3 || '%' OR o.remark ILIKE '%' || $3 || '%') \
+    ORDER BY o.order_date DESC NULLS LAST, o.order_no DESC \
+    LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t";
+
+const ORDER_LIST_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
+    SELECT o.order_id, o.order_no, o.vendor_id, o.vendor_code, o.vendor_name, o.order_date, o.expected_arrival_date, \
+           o.currency, o.total_amount, o.status, o.remark, o.create_time, \
+           (SELECT COUNT(*) FROM pu_purchase_order_line l WHERE l.order_id = o.order_id AND l.del_flag = '0') AS line_count \
+    FROM pu_purchase_order o \
+    WHERE o.del_flag = '0' AND o.tenant_id = $6 \
+      AND (CAST($1 AS text) IS NULL OR o.order_id = CAST(CAST($1 AS text) AS bigint)) \
+      AND (CAST($2 AS text) IS NULL OR o.status = $2) \
+      AND (CAST($3 AS text) IS NULL OR o.order_no ILIKE '%' || $3 || '%' OR o.vendor_name ILIKE '%' || $3 || '%' OR o.remark ILIKE '%' || $3 || '%') \
+      AND (CAST($7 AS bigint[]) IS NULL OR o.buyer_id = ANY(CAST($7 AS bigint[])) OR (CAST($8 AS bigint[]) IS NOT NULL AND o.dept_id = ANY(CAST($8 AS bigint[])))) \
     ORDER BY o.order_date DESC NULLS LAST, o.order_no DESC \
     LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t";
 
@@ -182,6 +195,7 @@ async fn vendor_row(conn: &mut PgConnection, locale: Locale, vendor_id: i64) -> 
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
@@ -189,13 +203,23 @@ pub async fn list(
     let (page, page_size) = query.paging();
     let kw = query.kw();
     let status = query.status();
+    // Day 103：采购订单行级数据权限（资源 pu_purchase_order：ALL / SELF / DEPT / CUSTOM，归属 buyer_id / dept_id）
+    let (user_filter, dept_filter) = rbac::scoped_owners(&state.pool, &auth, "pu_purchase_order").await;
+    let (user_filter, dept_filter) = (rbac::ids_literal(user_filter), rbac::ids_literal(dept_filter));
     let mut conn = state.pool.acquire().await?;
     let total = util::scalar(
         &mut conn,
-        "SELECT COUNT(*)::text FROM pu_purchase_order o WHERE o.del_flag = '0' \
+        "SELECT COUNT(*)::text FROM pu_purchase_order o WHERE o.del_flag = '0' AND o.tenant_id = $5 \
          AND (CAST($1 AS text) IS NULL OR o.status = $1) \
-         AND (CAST($2 AS text) IS NULL OR o.order_no ILIKE '%' || $2 || '%' OR o.vendor_name ILIKE '%' || $2 || '%' OR o.remark ILIKE '%' || $2 || '%')",
-        &[status.clone(), kw.clone()],
+         AND (CAST($2 AS text) IS NULL OR o.order_no ILIKE '%' || $2 || '%' OR o.vendor_name ILIKE '%' || $2 || '%' OR o.remark ILIKE '%' || $2 || '%') \
+         AND (CAST($3 AS bigint[]) IS NULL OR o.buyer_id = ANY(CAST($3 AS bigint[])) OR (CAST($4 AS bigint[]) IS NOT NULL AND o.dept_id = ANY(CAST($4 AS bigint[]))))",
+        &[
+            status.clone(),
+            kw.clone(),
+            user_filter.clone(),
+            dept_filter.clone(),
+            util::opt(&auth.tenant_id),
+        ],
     )
     .await?
     .unwrap_or_else(|| "0".to_string())
@@ -203,13 +227,16 @@ pub async fn list(
     .unwrap_or(0);
     let items = util::rows(
         &mut conn,
-        ORDER_SELECT,
+        ORDER_LIST_SELECT,
         &[
             None,
             status,
             kw,
             util::opt(page_size),
             util::opt((page - 1) * page_size),
+            util::opt(&auth.tenant_id),
+            user_filter,
+            dept_filter,
         ],
     )
     .await?;
@@ -242,7 +269,7 @@ pub async fn create(
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
-    let result = create_order_in_conn(conn, locale, &body, &auth.tenant_id).await?;
+    let result = create_order_in_conn(conn, locale, &body, &auth.tenant_id, auth.user_id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(result)))
 }
@@ -253,6 +280,7 @@ pub(crate) async fn create_order_in_conn(
     locale: Locale,
     body: &Value,
     tenant: &str,
+    user_id: i64,
 ) -> Result<Value, ApiError> {
     let vendor_id = body
         .get("vendorId")
@@ -280,9 +308,11 @@ pub(crate) async fn create_order_in_conn(
         "INSERT INTO pu_purchase_order \
          (order_id, order_no, vendor_id, vendor_code, vendor_name, order_date, expected_arrival_date, currency, exchange_rate, \
           total_amount, amount_excluding_tax, tax_amount, discount_amount, freight_amount, status, remark, \
-          tenant_id, create_dept, create_by, create_time, update_time, del_flag) \
+          tenant_id, create_dept, create_by, buyer_id, dept_id, create_time, update_time, del_flag) \
          VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, CAST($6 AS timestamptz), CAST($7 AS timestamptz), 'CNY', 1, \
-          CAST($8 AS numeric), CAST($8 AS numeric), 0, 0, 0, 'DRAFT', $9, $10, 103, 1, now(), now(), '0')",
+          CAST($8 AS numeric), CAST($8 AS numeric), 0, 0, 0, 'DRAFT', $9, $10, \
+          COALESCE((SELECT dept_id FROM sys_user WHERE user_id = CAST($11 AS bigint)), 103), CAST($11 AS bigint), CAST($11 AS bigint), \
+          (SELECT dept_id FROM sys_user WHERE user_id = CAST($11 AS bigint)), now(), now(), '0')",
         &[
             util::opt(order_id),
             util::opt(&order_no),
@@ -300,6 +330,7 @@ pub(crate) async fn create_order_in_conn(
             util::opt(util::cents_str(total_cents)),
             util::opt(remark),
             util::opt(tenant),
+            util::opt(user_id),
         ],
     )
     .await?;

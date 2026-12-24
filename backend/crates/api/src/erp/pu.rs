@@ -146,9 +146,10 @@ async fn transition_path(
 pub async fn pu_order_list(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
-    purchase::list(State(state), headers, Query(query)).await
+    purchase::list(State(state), headers, Extension(auth), Query(query)).await
 }
 
 pub async fn pu_order_get(
@@ -212,10 +213,13 @@ pub async fn pu_order_export(
     let kw = query.kw();
     let status = query.status();
     let mut conn = state.pool.acquire().await?;
+    // Day 103：导出同样应用采购订单行级数据作用域
+    let (user_filter, dept_filter) = crate::rbac::scoped_owners(&state.pool, &auth, "pu_purchase_order").await;
+    let (user_filter, dept_filter) = (crate::rbac::ids_literal(user_filter), crate::rbac::ids_literal(dept_filter));
     let rows = util::rows(
         &mut conn,
-        "SELECT row_to_json(t)::text FROM (SELECT o.order_no, o.vendor_code, o.vendor_name, o.order_date, o.expected_arrival_date, o.total_amount, o.status, o.remark, o.create_time FROM pu_purchase_order o WHERE o.del_flag = '0' AND o.tenant_id = $1 AND (CAST($2 AS text) IS NULL OR o.status = $2) AND (CAST($3 AS text) IS NULL OR o.order_no ILIKE '%' || $3 || '%' OR o.vendor_name ILIKE '%' || $3 || '%' OR o.remark ILIKE '%' || $3 || '%') ORDER BY o.order_id DESC LIMIT 5000) t",
-        &[util::opt(&auth.tenant_id), status, kw],
+        "SELECT row_to_json(t)::text FROM (SELECT o.order_no, o.vendor_code, o.vendor_name, o.order_date, o.expected_arrival_date, o.total_amount, o.status, o.remark, o.create_time FROM pu_purchase_order o WHERE o.del_flag = '0' AND o.tenant_id = $1 AND (CAST($2 AS text) IS NULL OR o.status = $2) AND (CAST($3 AS text) IS NULL OR o.order_no ILIKE '%' || $3 || '%' OR o.vendor_name ILIKE '%' || $3 || '%' OR o.remark ILIKE '%' || $3 || '%') AND (CAST($4 AS bigint[]) IS NULL OR o.buyer_id = ANY(CAST($4 AS bigint[])) OR (CAST($5 AS bigint[]) IS NOT NULL AND o.dept_id = ANY(CAST($5 AS bigint[])))) ORDER BY o.order_id DESC LIMIT 5000) t",
+        &[util::opt(&auth.tenant_id), status, kw, user_filter, dept_filter],
     )
     .await?;
     let cols = [
@@ -396,9 +400,10 @@ pub async fn pu_order_direct(
 pub async fn pu_requisition_list(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
-    requisition::list(State(state), headers, Query(query)).await
+    requisition::list(State(state), headers, Extension(auth), Query(query)).await
 }
 
 pub async fn pu_requisition_get(
@@ -653,7 +658,7 @@ pub async fn pu_contract_create_order(
             "remark": line.get("remark"),
         })).collect::<Vec<_>>(),
     });
-    let order = purchase::create_order_in_conn(conn, locale::resolve(&HeaderMap::new(), None), &body, &auth.tenant_id).await?;
+    let order = purchase::create_order_in_conn(conn, locale::resolve(&HeaderMap::new(), None), &body, &auth.tenant_id, auth.user_id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(order)))
 }

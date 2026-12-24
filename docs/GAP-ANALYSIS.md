@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 103 / 行级数据作用域扩表（2026-12-24）：
+> 1）`api/src/rbac.rs`：`scoped_owners` / `ids_literal`；
+> 2）`api/src/erp/purchase.rs`（`ORDER_LIST_SELECT` + 列表/计数/导出作用域、创建归属取 auth）、`pu.rs`（路由转发、导出、转订单传 user_id）、`requisition.rs`（列表/计数/创建归属）、`production.rs`（工单列表/计数/创建归属）；
+> 3）新增 `backend/tools/phase104_test.py`（31 项：SELF/DEPT/CUSTOM/ALL × 采购订单/采购申请/生产工单、别名、导出、admin、创建归属），回归 95–104 231/0；`run_all_phase_tests.py` 默认 `--to` 更新为 104。
+> 仍待深化：BPMN 定时事件、报表 PDF、OpenAPI 扩展、预留超时释放、出库过账核销预留、数据作用域第二轮。
+
 > Day 102 / 成本结转跨期间与跨科目（2026-12-24）：
 > 1）迁移 `083_day102_cost_rule.sql`：`fin_cost_account_rule`；
 > 2）`api/src/erp/finance_day8.rs`：`cost_carryover` 支持 `period` 单期间 / `periods` 多期间 / `splitByPeriod` 自动分组（每期独立凭证、原子回滚、关账与缺期间校验），按仓库规则（专属→默认→6401/1405，仅 enabled）汇总多科目借贷行并重算余额；新增 `cost_account_rule_list/create/remove`（upsert、科目校验、软删）；`api/src/erp/mod.rs` 注册 `/fin/cost-account-rules` 路由；

@@ -12,7 +12,7 @@ use sqlx::PgConnection;
 
 use crate::error::{ApiError, ApiResult};
 use crate::locale;
-use crate::rbac::AuthContext;
+use crate::rbac::{self, AuthContext};
 use crate::routes::AppState;
 
 use super::purchase;
@@ -27,6 +27,7 @@ const REQ_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
       AND (CAST($1 AS text) IS NULL OR r.requisition_id = CAST(CAST($1 AS text) AS bigint)) \
       AND (CAST($2 AS text) IS NULL OR r.status = $2) \
       AND (CAST($3 AS text) IS NULL OR r.requisition_no ILIKE '%' || $3 || '%' OR r.requisition_name ILIKE '%' || $3 || '%' OR r.applicant_name ILIKE '%' || $3 || '%' OR r.remark ILIKE '%' || $3 || '%') \
+      AND (CAST($6 AS bigint[]) IS NULL OR r.create_by = ANY(CAST($6 AS bigint[])) OR (CAST($7 AS bigint[]) IS NOT NULL AND r.dept_id = ANY(CAST($7 AS bigint[])))) \
     ORDER BY r.requisition_date DESC NULLS LAST, r.requisition_no DESC \
     LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t";
 
@@ -48,7 +49,7 @@ async fn detail(conn: &mut PgConnection, locale: Locale, req_id: i64) -> Result<
     let mut row = util::one(
         conn,
         REQ_SELECT,
-        &[util::opt(req_id), None, None, util::opt(1), util::opt(0)],
+        &[util::opt(req_id), None, None, util::opt(1), util::opt(0), None, None],
     )
     .await?
     .ok_or_else(|| util::not_found(locale, "pu.req_not_found"))?;
@@ -160,19 +161,24 @@ fn parse_input(locale: Locale, body: &Value) -> Result<ReqInput, ApiError> {
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let _ = locale::resolve(&headers, query.lang.as_deref());
     let (page, page_size) = query.paging();
     let kw = query.kw();
     let status = query.status();
+    // Day 103：采购申请行级数据权限（资源 pu_purchase_requisition，归属 create_by / dept_id）
+    let (user_filter, dept_filter) = rbac::scoped_owners(&state.pool, &auth, "pu_purchase_requisition").await;
+    let (user_filter, dept_filter) = (rbac::ids_literal(user_filter), rbac::ids_literal(dept_filter));
     let mut conn = state.pool.acquire().await?;
     let total = util::scalar(
         &mut conn,
         "SELECT COUNT(*)::text FROM pu_purchase_requisition r WHERE r.del_flag = '0' \
          AND (CAST($1 AS text) IS NULL OR r.status = $1) \
-         AND (CAST($2 AS text) IS NULL OR r.requisition_no ILIKE '%' || $2 || '%' OR r.requisition_name ILIKE '%' || $2 || '%' OR r.applicant_name ILIKE '%' || $2 || '%' OR r.remark ILIKE '%' || $2 || '%')",
-        &[status.clone(), kw.clone()],
+         AND (CAST($2 AS text) IS NULL OR r.requisition_no ILIKE '%' || $2 || '%' OR r.requisition_name ILIKE '%' || $2 || '%' OR r.applicant_name ILIKE '%' || $2 || '%' OR r.remark ILIKE '%' || $2 || '%') \
+         AND (CAST($3 AS bigint[]) IS NULL OR r.create_by = ANY(CAST($3 AS bigint[])) OR (CAST($4 AS bigint[]) IS NOT NULL AND r.dept_id = ANY(CAST($4 AS bigint[]))))",
+        &[status.clone(), kw.clone(), user_filter.clone(), dept_filter.clone()],
     )
     .await?
     .unwrap_or_else(|| "0".to_string())
@@ -181,7 +187,7 @@ pub async fn list(
     let items = util::rows(
         &mut conn,
         REQ_SELECT,
-        &[None, status, kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+        &[None, status, kw, util::opt(page_size), util::opt((page - 1) * page_size), user_filter, dept_filter],
     )
     .await?;
     Ok(Json(ApiEnvelope::ok(json!({
@@ -223,9 +229,9 @@ pub async fn create(
         conn,
         "INSERT INTO pu_purchase_requisition \
          (requisition_id, requisition_no, requisition_name, applicant_name, requisition_date, required_date, source_type, status, remark, \
-          tenant_id, create_dept, create_by, create_time, update_time, del_flag) \
+          tenant_id, create_dept, create_by, dept_id, create_time, update_time, del_flag) \
          VALUES (CAST($1 AS bigint), $2, $3, $4, CAST($5 AS timestamptz), CAST($6 AS timestamptz), 'MANUAL', 'DRAFT', $7, \
-          $8, 103, 1, now(), now(), '0')",
+          $8, COALESCE((SELECT dept_id FROM sys_user WHERE user_id = CAST($9 AS bigint)), 103), CAST($9 AS bigint), (SELECT dept_id FROM sys_user WHERE user_id = CAST($9 AS bigint)), now(), now(), '0')",
         &[
             util::opt(req_id),
             util::opt(&req_no),
@@ -235,6 +241,7 @@ pub async fn create(
             input.required_date,
             util::opt(input.remark),
             util::opt(&auth.tenant_id),
+            util::opt(auth.user_id),
         ],
     )
     .await?;
@@ -529,7 +536,7 @@ pub async fn convert(
     if let Some(date) = expected {
         order_body["expectedArrivalDate"] = json!(date);
     }
-    let order = purchase::create_order_in_conn(conn, locale, &order_body, &auth.tenant_id).await?;
+    let order = purchase::create_order_in_conn(conn, locale, &order_body, &auth.tenant_id, auth.user_id).await?;
     let order_id = order.get("order_id").and_then(util::value_as_i64).unwrap_or(0);
     let order_no = order.get("order_no").and_then(Value::as_str).unwrap_or("").to_string();
     util::exec(

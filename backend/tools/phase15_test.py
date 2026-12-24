@@ -94,7 +94,7 @@ check("table bd_bom_alternative localized zh", tent.get("bd_bom_alternative") ==
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("routers still 26 groups / 532 pages; BOM page en localized actions are perms not menu", st == 200 and len(data) == 26 and leaf == 532, (len(data), leaf))
+check("routers still 27 groups / 572 pages; BOM page en localized actions are perms not menu", st == 200 and len(data) == 27 and leaf == 572, (len(data), leaf))
 
 # ============ ② 物料接口错误文案六语言 + 字段权限 + 租户隔离 ============
 print("== 物料接口多语言 / 字段权限 / 租户隔离 ==")

@@ -1,5 +1,7 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 135 / 流程模型与部署生命周期（2026-12-25）：模型保存/部署/历史/最新版/XML/导出与发布状态切换真实化，查询串透传修复，`phase136_test.py` 24/0。
+
 > Day 134 / 工作流任务动作与流程启动（2026-12-25）：补齐 task 九种动作、process 启动、instance 状态/停止/删除真实落库与 404/400 校验，`phase135_test.py` 26/0。
 
 > Day 133 / 流程执行与实例真实化（2026-12-25）：`flow.rs` 运行/测试/Webhook 统一走 `execute_instance` 写实例与 `ai_flow_node_run`，补齐停止/重试/版本恢复/实例详情的 404 与状态校验；`phase134_test.py` 18/0。

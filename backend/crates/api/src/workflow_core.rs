@@ -205,7 +205,9 @@ async fn delete_row(conn: &mut sqlx::PgConnection, table: &str, pk: &str, id: i6
 }
 
 pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &str, body: &Value) -> Option<ApiResult<Value>> {
-    let rel = path.trim_start_matches("/api/v1").trim_start_matches("/workflow/");
+    let query_str = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let path_only = path.split_once('?').map(|(p, _)| p).unwrap_or(path);
+    let rel = path_only.trim_start_matches("/api/v1").trim_start_matches("/workflow/");
     let first = rel.split('/').next().unwrap_or("");
     if first == "identity" {
         return Some(identity(state, auth, rel).await);
@@ -215,6 +217,104 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
     let segments: Vec<&str> = rel.split('/').collect();
     let last = *segments.last().unwrap_or(&"");
     let cols = load_columns(&mut conn, table).await.ok()?;
+    if method == "GET" && (first == "model" || first == "deploy") {
+        if (first == "model" && segments.get(1).copied() == Some("bpmnXml")) || (first == "deploy" && segments.get(1).copied() == Some("bpmnXml")) {
+            let id: i64 = last.parse().unwrap_or(0);
+            let row = match fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+            let xml = row.get("bpmn_json").and_then(Value::as_str).unwrap_or("").to_string();
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "definitionId": id, "defId": id, "defKey": row.get("def_key"), "name": row.get("name"), "version": row.get("version"), "status": row.get("status"), "bpmnXml": xml, "bpmnJson": xml })))));
+        }
+        if first == "model" && segments.get(1).copied() == Some("historyList") {
+            let key = query_str.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == "defKey" || *k == "def_key").map(|(_, v)| v.replace("%20", " ")).unwrap_or_default();
+            let rows: Vec<Value> = if key.is_empty() {
+                util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_bpmn_definition WHERE tenant_id = $1 AND COALESCE(del_flag,'0') = '0' ORDER BY def_key, version DESC LIMIT 500) t", &[util::opt(&auth.tenant_id)]).await.unwrap_or_default()
+            } else {
+                util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_bpmn_definition WHERE tenant_id = $1 AND COALESCE(del_flag,'0') = '0' AND def_key = $2 ORDER BY version DESC LIMIT 500) t", &[util::opt(&auth.tenant_id), util::opt(&key)]).await.unwrap_or_default()
+            };
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "items": rows, "total": rows.len() })))));
+        }
+        if first == "deploy" && (last == "list" || last == "publishList") {
+            let sql = if last == "publishList" {
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_bpmn_definition WHERE tenant_id = $1 AND COALESCE(del_flag,'0') = '0' AND status = 'ACTIVE' ORDER BY def_id DESC LIMIT 500) t"
+            } else {
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_bpmn_definition WHERE tenant_id = $1 AND COALESCE(del_flag,'0') = '0' ORDER BY def_id DESC LIMIT 500) t"
+            };
+            let rows = util::rows(&mut conn, sql, &[util::opt(&auth.tenant_id)]).await.unwrap_or_default();
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "items": rows, "total": rows.len() })))));
+        }
+    }
+    if method == "POST" && first == "model" {
+        let action = segments.get(1).copied().unwrap_or("");
+        if action == "save" || action == "deploy" || action == "latest" || action == "export" {
+            if action == "save" {
+                let id = body_id(body, "def_id").unwrap_or(0);
+                if let Some(v) = body.get("bpmnJson").or_else(|| body.get("bpmn_json")) {
+                    let s = if v.is_string() { v.as_str().unwrap().to_string() } else { v.to_string() };
+                    if serde_json::from_str::<Value>(&s).is_err() { return Some(Err(util::bad(Locale::Zh, "workflow.invalid_json"))); }
+                }
+                if id > 0 {
+                    if fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+                    return Some(update_row(&mut conn, auth, table, pk, id, &cols, body).await.map(|v| Json(ApiEnvelope::ok(v))));
+                }
+                if body.get("defKey").or_else(|| body.get("def_key")).and_then(Value::as_str).unwrap_or("").is_empty() || body.get("name").and_then(Value::as_str).unwrap_or("").is_empty() {
+                    return Some(Err(util::bad(Locale::Zh, "workflow.required_missing")));
+                }
+                let mut b2 = body.clone();
+                if let Some(o) = b2.as_object_mut() {
+                    if !o.contains_key("status") { o.insert("status".into(), json!("DRAFT")); }
+                    if !o.contains_key("bpmnJson") && !o.contains_key("bpmn_json") { o.insert("bpmnJson".into(), json!("{\"nodes\":[],\"edges\":[]}")); }
+                }
+                return Some(insert_row(&mut conn, auth, table, pk, &cols, &b2).await.map(|v| Json(ApiEnvelope::ok(v))));
+            }
+            if action == "deploy" {
+                let id = body_id(body, "model_id").or_else(|| body_id(body, "def_id")).unwrap_or(0);
+                let mut row = match fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+                if row.get("del_flag").and_then(Value::as_str) == Some("1") { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+                let xml = row.get("bpmn_json").and_then(Value::as_str).unwrap_or("");
+                if serde_json::from_str::<Value>(xml).is_err() { return Some(Err(util::bad(Locale::Zh, "workflow.invalid_json"))); }
+                let key = row.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
+                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_definition SET status = 'SUSPENDED', update_time = now() WHERE tenant_id = $1 AND def_key = $2 AND def_id <> CAST($3 AS bigint) AND status = 'ACTIVE' AND COALESCE(del_flag,'0') = '0'", &[util::opt(&auth.tenant_id), util::opt(&key), util::opt(id)]).await;
+                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_definition SET status = 'ACTIVE', update_time = now() WHERE tenant_id = $1 AND def_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(id)]).await;
+                row = fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten().unwrap_or(Value::Null);
+                if let Some(o) = row.as_object_mut() { o.insert("deployed".into(), json!(true)); }
+                return Some(Ok(Json(ApiEnvelope::ok(row))));
+            }
+            if action == "latest" {
+                let id = body_id(body, "model_id").or_else(|| body_id(body, "def_id")).unwrap_or(0);
+                let key = body.get("defKey").or_else(|| body.get("def_key")).and_then(Value::as_str).unwrap_or("").to_string();
+                let row = if id > 0 {
+                    let first = fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten();
+                    if let Some(r) = first {
+                        if key.is_empty() {
+                            let k = r.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
+                            util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_bpmn_definition WHERE tenant_id = $1 AND def_key = $2 AND COALESCE(del_flag,'0') = '0' ORDER BY version DESC, def_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&k)]).await.ok().flatten()
+                        } else { Some(r) }
+                    } else { None }
+                } else if !key.is_empty() {
+                    util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_bpmn_definition WHERE tenant_id = $1 AND def_key = $2 AND COALESCE(del_flag,'0') = '0' ORDER BY version DESC, def_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&key)]).await.ok().flatten()
+                } else { None };
+                return Some(match row { Some(r) => Ok(Json(ApiEnvelope::ok(r))), None => Err(util::not_found(Locale::Zh, "bill.not_found")) });
+            }
+            // export
+            let id = body_id(body, "model_id").or_else(|| body_id(body, "def_id")).unwrap_or(0);
+            let row = match fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "fileName": format!("{}-v{}.bpmn.json", row.get("def_key").and_then(Value::as_str).unwrap_or("process"), row.get("version").and_then(util::value_as_i64).unwrap_or(1)), "definition": row })))));
+        }
+    }
+    if method == "PUT" && first == "deploy" && segments.get(1).copied() == Some("changeState") {
+        let id = body_id(body, "definition_id").or_else(|| body_id(body, "def_id")).unwrap_or(0);
+        let status = body.get("status").or_else(|| body.get("state")).and_then(Value::as_str).unwrap_or("").to_uppercase();
+        if !["ACTIVE", "SUSPENDED", "DRAFT", "INACTIVE"].contains(&status.as_str()) { return Some(Err(util::bad(Locale::Zh, "workflow.invalid_status"))); }
+        let row = match fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+        if row.get("del_flag").and_then(Value::as_str) == Some("1") { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+        if status == "ACTIVE" {
+            let key = row.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
+            let _ = util::exec(&mut conn, "UPDATE wf_bpmn_definition SET status = 'SUSPENDED', update_time = now() WHERE tenant_id = $1 AND def_key = $2 AND def_id <> CAST($3 AS bigint) AND status = 'ACTIVE'", &[util::opt(&auth.tenant_id), util::opt(&key), util::opt(id)]).await;
+        }
+        let _ = util::exec(&mut conn, "UPDATE wf_bpmn_definition SET status = $2, update_time = now() WHERE tenant_id = $1 AND def_id = CAST($3 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(&status), util::opt(id)]).await;
+        let out = fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten().unwrap_or(Value::Null);
+        return Some(Ok(Json(ApiEnvelope::ok(out))));
+    }
     if method == "GET" {
         if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() {
             let id: i64 = last.parse().unwrap_or(0);
@@ -225,8 +325,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
             let rows = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT task_id, instance_id, node_id, task_name, status FROM wf_bpmn_task WHERE tenant_id = $1 ORDER BY task_id DESC LIMIT 200) t", &[util::opt(&auth.tenant_id)]).await.unwrap_or_default();
             return Some(Ok(Json(ApiEnvelope::ok(json!({ "nodes": rows, "edges": [] })))));
         }
-        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
-        return Some(list_rows(&mut conn, &auth.tenant_id, table, &cols, query).await.map(|v| Json(ApiEnvelope::ok(v))));
+        return Some(list_rows(&mut conn, &auth.tenant_id, table, &cols, query_str).await.map(|v| Json(ApiEnvelope::ok(v))));
     }
     if method == "DELETE" {
         if first == "task" && last == "delete" {

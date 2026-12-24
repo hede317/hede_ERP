@@ -23,7 +23,8 @@ pub async fn dispatch(
     let body = to_bytes(req.into_body(), 1_048_576).await.unwrap_or_default();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if path.starts_with("/api/v1/workflow/") {
-        if let Some(result) = crate::workflow_core::handle(&state, &auth, method.as_str(), &path, &body).await {
+        let core_path = if query.is_empty() { path.clone() } else { format!("{}?{}", path, query) };
+        if let Some(result) = crate::workflow_core::handle(&state, &auth, method.as_str(), &core_path, &body).await {
             return result;
         }
     }

@@ -114,6 +114,11 @@ async fn status_of(conn: &mut PgConnection, table: &str, pk: &str, id: i64, tena
     .unwrap_or_default())
 }
 
+
+async fn ensure_so_doc(state: &AppState, auth: &AuthContext, table: &str, pk: &str, id: i64, owner: &str) -> Result<(), ApiError> {
+    bill::ensure_doc_action_scoped(state, auth, locale::resolve(&HeaderMap::new(), None), table, table, pk, id, owner, "create_dept").await
+}
+
 // ---------------------------------------------------------------------------
 // 报价 / 合同 / 价格表 / 退货 / 发票（BillSpec）
 // ---------------------------------------------------------------------------
@@ -268,6 +273,7 @@ pub async fn so_quotation_confirm(
     Path(quotation_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_quotation", "quotation_id", quotation_id, "sales_rep_id").await?;
     let mut conn = state.pool.acquire().await?;
     set_status(&mut conn, "so_quotation", "quotation_id", quotation_id, &auth.tenant_id, "CONFIRMED").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "quotationId": quotation_id, "status": "CONFIRMED" }))))
@@ -279,6 +285,7 @@ pub async fn so_quotation_convert(
     Extension(auth): Extension<AuthContext>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_quotation", "quotation_id", quotation_id, "sales_rep_id").await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let quote = util::one(
@@ -330,17 +337,20 @@ pub async fn so_quotation_convert(
 
 pub async fn so_contract_submit(State(state): State<AppState>, Extension(auth): Extension<AuthContext>, Json(body): Json<Value>) -> ApiResult<Value> {
     let id = body_id(&body, &["contractId", "contract_id"]).unwrap_or(0);
+    ensure_so_doc(&state, &auth, "so_contract", "contract_id", id, "sales_rep_id").await?;
     let mut conn = state.pool.acquire().await?;
     set_status(&mut conn, "so_contract", "contract_id", id, &auth.tenant_id, "APPROVING").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "contractId": id, "status": "APPROVING" }))))
 }
 pub async fn so_contract_terminate(State(state): State<AppState>, Extension(auth): Extension<AuthContext>, Json(body): Json<Value>) -> ApiResult<Value> {
     let id = body_id(&body, &["contractId", "contract_id"]).unwrap_or(0);
+    ensure_so_doc(&state, &auth, "so_contract", "contract_id", id, "sales_rep_id").await?;
     let mut conn = state.pool.acquire().await?;
     set_status(&mut conn, "so_contract", "contract_id", id, &auth.tenant_id, "TERMINATED").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "contractId": id, "status": "TERMINATED" }))))
 }
-pub async fn so_contract_proc(State(state): State<AppState>, Path(contract_id): Path<i64>) -> ApiResult<Value> {
+pub async fn so_contract_proc(State(state): State<AppState>, Path(contract_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_contract", "contract_id", contract_id, "sales_rep_id").await?;
     let mut conn = state.pool.acquire().await?;
     let row = util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT $1::bigint AS business_id, NULL::text AS proc_ins_id) t", &[util::opt(contract_id)]).await?;
     let _ = state;
@@ -352,26 +362,31 @@ pub async fn so_contract_proc(State(state): State<AppState>, Path(contract_id): 
 // ---------------------------------------------------------------------------
 
 pub async fn so_invoice_cancel(State(state): State<AppState>, Path(invoice_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_invoice", "invoice_id", invoice_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     set_status(&mut conn, "so_invoice", "invoice_id", invoice_id, &auth.tenant_id, "CANCELLED").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "invoiceId": invoice_id, "status": "CANCELLED" }))))
 }
 pub async fn so_invoice_verify(State(state): State<AppState>, Path(invoice_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_invoice", "invoice_id", invoice_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     set_status(&mut conn, "so_invoice", "invoice_id", invoice_id, &auth.tenant_id, "VERIFIED").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "invoiceId": invoice_id, "status": "VERIFIED" }))))
 }
 pub async fn so_invoice_red_flush(State(state): State<AppState>, Path(invoice_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_invoice", "invoice_id", invoice_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     set_status(&mut conn, "so_invoice", "invoice_id", invoice_id, &auth.tenant_id, "RED_FLUSHED").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "invoiceId": invoice_id, "status": "RED_FLUSHED" }))))
 }
 pub async fn so_invoice_submit(State(state): State<AppState>, Path(invoice_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_invoice", "invoice_id", invoice_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     set_status(&mut conn, "so_invoice", "invoice_id", invoice_id, &auth.tenant_id, "APPROVING").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "invoiceId": invoice_id, "status": "APPROVING" }))))
 }
-pub async fn so_invoice_proc(State(state): State<AppState>, Path(invoice_id): Path<i64>) -> ApiResult<Value> {
+pub async fn so_invoice_proc(State(state): State<AppState>, Path(invoice_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_invoice", "invoice_id", invoice_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     let row = util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT $1::bigint AS business_id, NULL::text AS proc_ins_id) t", &[util::opt(invoice_id)]).await?;
     let _ = state;
@@ -403,17 +418,21 @@ pub async fn so_invoice_draft_from_order(State(state): State<AppState>, Path(so_
 // ---------------------------------------------------------------------------
 
 pub async fn so_return_confirm(State(state): State<AppState>, Path(return_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_return", "return_id", return_id, "sales_rep_id").await?;
     bill::action(State(state), HeaderMap::new(), Query(ListQuery::default()), return_id, "confirm", &SRETURN, &auth.tenant_id).await
 }
 pub async fn so_return_execute(State(state): State<AppState>, Path(return_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_return", "return_id", return_id, "sales_rep_id").await?;
     bill::action(State(state), HeaderMap::new(), Query(ListQuery::default()), return_id, "complete", &SRETURN, &auth.tenant_id).await
 }
 pub async fn so_return_submit(State(state): State<AppState>, Path(return_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_return", "return_id", return_id, "sales_rep_id").await?;
     let mut conn = state.pool.acquire().await?;
     set_status(&mut conn, "so_return", "return_id", return_id, &auth.tenant_id, "SUBMITTED").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "returnId": return_id, "status": "SUBMITTED" }))))
 }
-pub async fn so_return_proc(State(state): State<AppState>, Path(return_id): Path<i64>) -> ApiResult<Value> {
+pub async fn so_return_proc(State(state): State<AppState>, Path(return_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
+    ensure_so_doc(&state, &auth, "so_return", "return_id", return_id, "sales_rep_id").await?;
     let mut conn = state.pool.acquire().await?;
     let row = util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT $1::bigint AS business_id, NULL::text AS proc_ins_id) t", &[util::opt(return_id)]).await?;
     let _ = state;

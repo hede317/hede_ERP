@@ -1,5 +1,10 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 121 / 销售/采购单据动作数据作用域（2026-12-24）：
+> 1）新增 `bill::ensure_doc_action_scoped`；7 类销售/采购单据的确认、提交、审批/核验、取消/终止、转换/生成订单、执行及流程查询接口统一接入数据作用域校验；
+> 2）隐藏记录全部动作 403 且状态不变；admin/ALL 正常；采购退货来源明细接入采购订单作用域；
+> 3）`phase122_test.py` 49/0，`run_all` 默认 `--to 122`。
+
 > Day 120 / 数据作用域全链路扩展（2026-12-24）：
 > 1）新增 `bill::ensure_table_scoped_access` 通用单据级作用域校验，支持任意业务表（表/主键/资源/归属列/部门列参数化），返回 404/403 一致；
 > 2）采购订单（buyer_id/dept_id）、采购申请（create_by/dept_id）、生产工单（create_by/create_dept）的详情、修改、删除及全部状态动作/认证流包装路由接入校验；

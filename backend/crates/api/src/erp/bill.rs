@@ -1437,6 +1437,25 @@ pub(crate) async fn ensure_scoped_access(
     Ok(())
 }
 
+/// Day 121：单据动作/流程查询的作用域校验（表单独立路由复用）。
+pub(crate) async fn ensure_doc_action_scoped(
+    state: &crate::routes::AppState,
+    auth: &crate::rbac::AuthContext,
+    locale: Locale,
+    resource: &str,
+    table: &str,
+    pk: &str,
+    id: i64,
+    owner_col: &str,
+    dept_col: &str,
+) -> Result<(), ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    ensure_table_scoped_access(
+        &mut conn, &state.pool, locale, table, pk, id, &auth.tenant_id, auth,
+        resource, owner_col, dept_col,
+    ).await
+}
+
 /// Day 120：任意业务表的单据级数据作用域校验（表/列名由调用方以内部常量传入）。
 pub(crate) async fn ensure_table_scoped_access(
     conn: &mut PgConnection,

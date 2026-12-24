@@ -662,6 +662,11 @@ pub async fn pu_requisition_proc(
     Ok(Json(ApiEnvelope::ok(row.unwrap_or(Value::Null))))
 }
 
+
+async fn ensure_pu_doc(state: &AppState, auth: &AuthContext, resource: &str, table: &str, pk: &str, id: i64, owner: &str) -> Result<(), ApiError> {
+    super::bill::ensure_doc_action_scoped(state, auth, locale::resolve(&HeaderMap::new(), None), resource, table, pk, id, owner, "create_dept").await
+}
+
 // ---------------------------------------------------------------------------
 // 采购合同业务动作
 // ---------------------------------------------------------------------------
@@ -674,6 +679,8 @@ pub async fn pu_contract_submit(
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let _ = (headers, query);
+    let cid = body_id(&body, &["contractId", "contract_id"]).unwrap_or(0);
+    ensure_pu_doc(&state, &auth, "pu_contract", "pu_contract", "contract_id", cid, "create_by").await?;
     Ok(Json(ApiEnvelope::ok(
         transition_root(&state, &body, "pu_contract", "contract_id", &["contractId", "contract_id"], &["DRAFT"], "APPROVING", &auth.tenant_id).await?,
     )))
@@ -699,6 +706,7 @@ pub async fn pu_contract_create_order(
     Extension(auth): Extension<AuthContext>,
     Path(contract_id): Path<i64>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_contract", "pu_contract", "contract_id", contract_id, "create_by").await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let contract = util::one(
@@ -733,7 +741,9 @@ pub async fn pu_contract_create_order(
 pub async fn pu_contract_proc(
     State(state): State<AppState>,
     Path(contract_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_contract", "pu_contract", "contract_id", contract_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     let row = util::one(
         &mut conn,
@@ -754,6 +764,7 @@ pub async fn pu_invoice_cancel(
     Path(invoice_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_invoice", "pu_invoice", "invoice_id", invoice_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     let current = doc_status(&mut conn, "pu_invoice", "invoice_id", invoice_id, &auth.tenant_id).await?;
     if !["DRAFT", "VERIFIED"].contains(&current.as_str()) {
@@ -768,6 +779,7 @@ pub async fn pu_invoice_certify(
     Path(invoice_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_invoice", "pu_invoice", "invoice_id", invoice_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     set_doc_status(&mut conn, "pu_invoice", "invoice_id", invoice_id, &auth.tenant_id, "VERIFIED").await?;
     util::exec(
@@ -784,6 +796,7 @@ pub async fn pu_invoice_deduct(
     Path(invoice_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_invoice", "pu_invoice", "invoice_id", invoice_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     set_doc_status(&mut conn, "pu_invoice", "invoice_id", invoice_id, &auth.tenant_id, "DEDUCTED").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "invoiceId": invoice_id, "status": "DEDUCTED" }))))
@@ -794,6 +807,7 @@ pub async fn pu_invoice_receive(
     Path(invoice_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_invoice", "pu_invoice", "invoice_id", invoice_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     set_doc_status(&mut conn, "pu_invoice", "invoice_id", invoice_id, &auth.tenant_id, "RECEIVED").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "invoiceId": invoice_id, "status": "RECEIVED" }))))
@@ -804,6 +818,7 @@ pub async fn pu_invoice_red_flush(
     Path(invoice_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_invoice", "pu_invoice", "invoice_id", invoice_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     set_doc_status(&mut conn, "pu_invoice", "invoice_id", invoice_id, &auth.tenant_id, "RED_FLUSHED").await?;
     Ok(Json(ApiEnvelope::ok(json!({ "invoiceId": invoice_id, "status": "RED_FLUSHED" }))))
@@ -981,6 +996,7 @@ pub async fn pu_return_confirm(
     Path(return_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_purchase_return", "pu_purchase_return", "return_id", return_id, "create_by").await?;
     bill::action(State(state), HeaderMap::new(), Query(ListQuery::default()), return_id, "confirm", &PURCHASE_RETURN, &auth.tenant_id).await
 }
 
@@ -989,6 +1005,7 @@ pub async fn pu_return_execute(
     Path(return_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_purchase_return", "pu_purchase_return", "return_id", return_id, "create_by").await?;
     bill::action(State(state), HeaderMap::new(), Query(ListQuery::default()), return_id, "complete", &PURCHASE_RETURN, &auth.tenant_id).await
 }
 
@@ -997,6 +1014,7 @@ pub async fn pu_return_submit(
     Path(return_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_purchase_return", "pu_purchase_return", "return_id", return_id, "create_by").await?;
     Ok(Json(ApiEnvelope::ok(
         transition_path(&state, return_id, "pu_purchase_return", "return_id", &["DRAFT"], "SUBMITTED", &auth.tenant_id).await?,
     )))
@@ -1005,7 +1023,9 @@ pub async fn pu_return_submit(
 pub async fn pu_return_proc(
     State(state): State<AppState>,
     Path(return_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    ensure_pu_doc(&state, &auth, "pu_purchase_return", "pu_purchase_return", "return_id", return_id, "create_by").await?;
     let mut conn = state.pool.acquire().await?;
     let row = util::one(
         &mut conn,
@@ -1036,6 +1056,7 @@ pub async fn pu_return_sources_detail(
     Path(order_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    purchase::check_order_scope(&state, &auth, locale::resolve(&HeaderMap::new(), None), order_id).await?;
     pu_order_lines(State(state), Path(order_id), Extension(auth)).await
 }
 

@@ -186,7 +186,7 @@ check("i18n coverage 1048 keys / 6288 entries x 6 zero missing",
 check("menu namespace keys 417", (ns.get("menu") or {}).get("keys", 0) >= 417, (ns.get("menu") or {}).get("keys"))
 st, r = call("/getRouters?lang=zh", token=admin)
 az = router_paths(r.get("data") or [])
-check("admin routers include 2 new wm pages (372 leaf)", "/wm/receive" in az and "/wm/pda" in az and len(az) == 372, (len(az), az.get("/wm/receive"), az.get("/wm/pda")))
+check("admin routers include 2 new wm pages (410 leaf)", "/wm/receive" in az and "/wm/pda" in az and len(az) == 410, (len(az), az.get("/wm/receive"), az.get("/wm/pda")))
 check("admin zh titles localized", az.get("/wm/receive") == "收货入库" and az.get("/wm/pda") == "PDA 作业台", (az.get("/wm/receive"), az.get("/wm/pda")))
 st, r = call("/getRouters?lang=en", token=admin)
 ae = router_paths(r.get("data") or [])

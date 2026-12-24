@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 97 / 预留手工指定批次与改派（2026-12-24）：
+> 1）`api/src/erp/warehouse_day8.rs`：`reservation_create` 支持 `batch_id`/`batch_code`，只在指定批次可用行占用并落 `batch_id/batch_code/expire_date`；新增 `POST /wm/reservations/{id}/reassign`（整单/部分拆分/跨仓改派，原批次释放与目标占用同事务，失败回滚，历史无批次预留回退仓库汇总 FIFO）；
+> 2）`infra/repositories/stock_reservation.rs`：新增 `reserve_in_specific_batch` / `release_from_specific_batch` / `BatchAllocation`；`common/i18n.rs` 新增 `wm.batch_not_found`、`wm.reservation_same_batch` 六语言；`api/Cargo.toml` 增加 `rust_decimal`；
+> 3）新增 `backend/tools/phase98_test.py`（27 项：指定批次创建、批次内不足/未知/冻结校验、整单跨仓改派、部分改派拆分、目标不足回滚、非 ACTIVE 拒绝、历史无批次改派、释放回零），`run_all_phase_tests.py` 默认 `--to` 更新为 98。
+> 仍待深化：事件订阅 tag 前缀通配与投递重放/批量重试、handler 插件化+HTTP_WEBHOOK、AQL×IQC/IPQC/OQC 联动、成本结转跨期间/科目、报表拖拽设计器与 PDF、OpenAPI 扩展（销售/仓储/采购）、预留超时自动释放、出库过账核销预留、数据作用域扩表。
+
 > Day 96 / BPMN 审批通过自动预留联动（2026-12-24）：
 > 1）`api/src/erp/bpmn.rs`：`sync_business_document` 的 COMPLETED 分支查询 `prev_status`，SO 由 `DRAFT→APPROVED` 时在同一事务内 `SAVEPOINT so_approve_reserve` 调用 `stock_reservation::reserve_for_sales_order` 按 FEFO 自动预留，`Ok` 释放保存点，`Err` 回滚到保存点并 `warn!` 不阻断审批；仅 DRAFT 首次完成触发，重复/终止不重复占库；
 > 2）新增迁移 `080_day96_unfreeze_seed_stock.sql`：解冻 2026-12-24 前创建、数量 > 0 且 `frozen_flag=1` 的历史种子库存行，修复 Day 95 严格过滤后的 phase19 连带回归；

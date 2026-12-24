@@ -764,6 +764,7 @@ pub fn router() -> Router<AppState> {
         .route("/wm/reservations", get(warehouse_day8::reservation_list).post(warehouse_day8::reservation_create))
         .route("/wm/reservations/auto-reserve", post(warehouse_day8::reservation_auto_reserve))
         .route("/wm/reservations/{id}", get(warehouse_day8::reservation_get).delete(warehouse_day8::reservation_remove))
+        .route("/wm/reservations/{id}/reassign", post(warehouse_day8::reservation_reassign))
         .route("/wm/reservations/{id}/actions/{action}", post(warehouse_day8::reservation_action))
         .route("/wm/sn-rules", get(warehouse_day8::snrule_list).post(warehouse_day8::snrule_create))
         .route(

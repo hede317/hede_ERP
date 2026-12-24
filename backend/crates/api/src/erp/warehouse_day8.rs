@@ -272,23 +272,79 @@ pub async fn reservation_create(
     };
     let material_code = material.get("material_code").and_then(Value::as_str).unwrap_or("").to_string();
     let material_name = material.get("material_name").and_then(Value::as_str).unwrap_or("").to_string();
-    let available_text = util::scalar(
-        conn,
-        "SELECT COALESCE(SUM(stock_quantity - COALESCE(reserved_quantity, 0)), 0)::text \
-         FROM wm_material_stock WHERE del_flag = '0' AND material_id = CAST($1 AS bigint) AND warehouse_id = CAST($2 AS bigint)",
-        &[util::opt(material_id), util::opt(warehouse_id)],
-    )
-    .await?
-    .unwrap_or_else(|| "0".to_string());
-    let available = util::parse_scaled(&available_text, 6).unwrap_or(0);
-    if available < qty_micro {
-        return Err(util::bad_msg(
-            locale,
-            "wm.stock_insufficient",
-            &format!("{material_code} {material_name}"),
-        ));
+    let batch_id = parse_i64_of(&body, "batch_id");
+    let batch_code = text_of(&body, "batch_code");
+    let mut taken_batch_id: Option<i64> = None;
+    let mut taken_batch_code: Option<String> = None;
+    let mut taken_expire_date: Option<String> = None;
+    if batch_id.is_some() || batch_code.is_some() {
+        // Day 97：手工指定批次预留——只在指定批次（batch_id 优先，其次 batch_code）的可用库存行上占用。
+        let batch_rows = util::scalar(
+            conn,
+            "SELECT COUNT(*)::text FROM wm_material_stock WHERE del_flag = '0' AND tenant_id = $3 \
+               AND material_id = CAST($1 AS bigint) AND warehouse_id = CAST($2 AS bigint) \
+               AND ((CAST($4 AS bigint) IS NOT NULL AND batch_id = CAST($4 AS bigint)) \
+                 OR (CAST($4 AS bigint) IS NULL AND batch_code = $5))",
+            &[
+                util::opt(material_id),
+                util::opt(warehouse_id),
+                util::opt(&auth.tenant_id),
+                batch_id.map(|v| v.to_string()),
+                batch_code.clone(),
+            ],
+        )
+        .await?
+        .and_then(|text| text.parse::<i64>().ok())
+        .unwrap_or(0);
+        if batch_rows == 0 {
+            return Err(util::bad_msg(
+                locale,
+                "wm.batch_not_found",
+                &format!("{material_code} {material_name}"),
+            ));
+        }
+        let qty_dec: rust_decimal::Decimal = util::format_scaled(qty_micro, 6)
+            .parse()
+            .unwrap_or_default();
+        let Some(alloc) = hede_ERP_infra::repositories::stock_reservation::reserve_in_specific_batch(
+            conn,
+            &auth.tenant_id,
+            material_id,
+            warehouse_id,
+            batch_id,
+            batch_code.as_deref(),
+            qty_dec,
+        )
+        .await?
+        else {
+            return Err(util::bad_msg(
+                locale,
+                "wm.stock_insufficient",
+                &format!("{material_code} {material_name}"),
+            ));
+        };
+        taken_batch_id = alloc.batch_id;
+        taken_batch_code = alloc.batch_code;
+        taken_expire_date = alloc.expire_date.map(|d| d.to_rfc3339());
+    } else {
+        let available_text = util::scalar(
+            conn,
+            "SELECT COALESCE(SUM(stock_quantity - COALESCE(reserved_quantity, 0)), 0)::text \
+             FROM wm_material_stock WHERE del_flag = '0' AND material_id = CAST($1 AS bigint) AND warehouse_id = CAST($2 AS bigint)",
+            &[util::opt(material_id), util::opt(warehouse_id)],
+        )
+        .await?
+        .unwrap_or_else(|| "0".to_string());
+        let available = util::parse_scaled(&available_text, 6).unwrap_or(0);
+        if available < qty_micro {
+            return Err(util::bad_msg(
+                locale,
+                "wm.stock_insufficient",
+                &format!("{material_code} {material_name}"),
+            ));
+        }
+        reserve_stock(conn, material_id, warehouse_id, qty_micro).await?;
     }
-    reserve_stock(conn, material_id, warehouse_id, qty_micro).await?;
     let reservation_id = util::next_id(conn, "wm_stock_reservation", "reservation_id").await?;
     let prefix = format!("RSV{}", chrono::Utc::now().format("%Y%m%d"));
     let reservation_no = util::next_doc_no(conn, "wm_stock_reservation", "reservation_no", &prefix).await?;
@@ -296,9 +352,10 @@ pub async fn reservation_create(
         conn,
         "INSERT INTO wm_stock_reservation (reservation_id, tenant_id, reservation_no, material_id, material_code, material_name, \
              material_spec, base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, \
-             remark, create_dept, create_by, create_time, update_time, del_flag) \
+             remark, create_dept, create_by, create_time, update_time, del_flag, batch_id, batch_code, expire_date) \
          VALUES (CAST($1 AS bigint), $15, $2, CAST($3 AS bigint), $4, $5, $6, $7, CAST($8 AS bigint), $9, $10, \
-             CAST($11 AS numeric), 'ACTIVE', $12, $13, $14, 103, 1, now(), now(), '0')",
+             CAST($11 AS numeric), 'ACTIVE', $12, $13, $14, 103, 1, now(), now(), '0', \
+             CAST($16 AS bigint), $17, CAST($18 AS timestamptz))",
         &[
             util::opt(reservation_id),
             util::opt(&reservation_no),
@@ -315,6 +372,9 @@ pub async fn reservation_create(
             text_of(&body, "source_doc_no"),
             text_of(&body, "remark"),
             util::opt(&auth.tenant_id),
+            taken_batch_id.map(|v| v.to_string()),
+            taken_batch_code.clone(),
+            taken_expire_date.clone(),
         ],
     )
     .await?;
@@ -717,6 +777,244 @@ pub async fn reservation_action(
     let updated = reservation_row(conn, locale, id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(updated)))
+}
+
+/// Day 97：预留改派——把 ACTIVE 预留从当前批次（或未指定批次的仓库汇总预留）改派到目标批次的可用库存上；
+/// 支持整单改派与部分改派（`quantity` < 预留数量时拆分出一条新预留）；支持跨仓改派（`warehouse_id`）。
+/// 原批次释放与目标批次占用在同一事务内完成，目标批次库存不足时整体回滚。
+pub async fn reservation_reassign(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let batch_id = parse_i64_of(&body, "batch_id");
+    let batch_code = text_of(&body, "batch_code");
+    if batch_id.is_none() && batch_code.is_none() {
+        return Err(util::bad(locale, "bill.required"));
+    }
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM ( \
+            SELECT reservation_id, reservation_no, material_id, material_code, material_name, material_spec, base_uom_name, \
+                   warehouse_id, warehouse_code, warehouse_name, quantity::text AS quantity, status, source_doc_type, \
+                   source_doc_no, remark, batch_id, batch_code \
+            FROM wm_stock_reservation WHERE reservation_id = CAST($1 AS bigint) AND del_flag = '0') t",
+        &[util::opt(id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    if row.get("status").and_then(Value::as_str) != Some("ACTIVE") {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    let material_id = row.get("material_id").and_then(util::value_as_i64).unwrap_or(0);
+    let material_code = row.get("material_code").and_then(Value::as_str).unwrap_or("").to_string();
+    let material_name = row.get("material_name").and_then(Value::as_str).unwrap_or("").to_string();
+    let old_warehouse_id = row.get("warehouse_id").and_then(util::value_as_i64).unwrap_or(0);
+    let old_batch_id = row.get("batch_id").and_then(util::value_as_i64);
+    let old_batch_code = row
+        .get("batch_code")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .filter(|v| !v.trim().is_empty());
+    let qty_text = row.get("quantity").and_then(Value::as_str).unwrap_or("0");
+    let qty_micro = util::parse_scaled(qty_text, 6).unwrap_or(0);
+    if qty_micro <= 0 {
+        return Err(util::bad(locale, "bill.line_invalid"));
+    }
+    let move_micro = match body.get("quantity").and_then(util::parse_qty) {
+        Some(v) => v,
+        None => qty_micro,
+    };
+    if move_micro <= 0 || move_micro > qty_micro {
+        return Err(util::bad(locale, "bill.line_invalid"));
+    }
+    let partial = move_micro < qty_micro;
+
+    let new_warehouse_id = parse_i64_of(&body, "warehouse_id").unwrap_or(old_warehouse_id);
+    let (new_wh_code, new_wh_name) = if new_warehouse_id != old_warehouse_id {
+        match util::one(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT warehouse_code, warehouse_name FROM wm_warehouse \
+             WHERE warehouse_id = CAST($1 AS bigint)) t",
+            &[util::opt(new_warehouse_id)],
+        )
+        .await?
+        {
+            Some(wh) => (
+                wh.get("warehouse_code").and_then(Value::as_str).unwrap_or("").to_string(),
+                wh.get("warehouse_name").and_then(Value::as_str).unwrap_or("").to_string(),
+            ),
+            None => return Err(util::bad(locale, "wm.warehouse_not_found")),
+        }
+    } else {
+        (
+            row.get("warehouse_code").and_then(Value::as_str).unwrap_or("").to_string(),
+            row.get("warehouse_name").and_then(Value::as_str).unwrap_or("").to_string(),
+        )
+    };
+
+    // 目标批次必须与当前批次不同（同仓同批次改派无意义）。
+    let same_batch = new_warehouse_id == old_warehouse_id
+        && ((batch_id.is_some() && batch_id == old_batch_id)
+            || (batch_id.is_none() && batch_code.is_some() && batch_code == old_batch_code));
+    if same_batch {
+        return Err(util::bad(locale, "wm.reservation_same_batch"));
+    }
+
+    // 目标批次在该物料+目标仓库下是否存在库存行。
+    let target_rows = util::scalar(
+        conn,
+        "SELECT COUNT(*)::text FROM wm_material_stock WHERE del_flag = '0' AND tenant_id = $4 \
+           AND material_id = CAST($1 AS bigint) AND warehouse_id = CAST($2 AS bigint) \
+           AND ((CAST($3 AS bigint) IS NOT NULL AND batch_id = CAST($3 AS bigint)) \
+             OR (CAST($3 AS bigint) IS NULL AND batch_code = $5))",
+        &[
+            util::opt(material_id),
+            util::opt(new_warehouse_id),
+            batch_id.map(|v| v.to_string()),
+            util::opt(&auth.tenant_id),
+            batch_code.clone(),
+        ],
+    )
+    .await?
+    .and_then(|text| text.parse::<i64>().ok())
+    .unwrap_or(0);
+    if target_rows == 0 {
+        return Err(util::bad_msg(
+            locale,
+            "wm.batch_not_found",
+            &format!("{material_code} {material_name}"),
+        ));
+    }
+
+    let move_text = util::format_scaled(move_micro, 6);
+    let move_dec: rust_decimal::Decimal = move_text.parse().unwrap_or_default();
+
+    // 1) 释放原批次（无批次信息的历史预留回退按仓库汇总释放）。
+    let has_old_batch = old_batch_id.is_some() || old_batch_code.is_some();
+    let mut released = false;
+    if has_old_batch {
+        released = hede_ERP_infra::repositories::stock_reservation::release_from_specific_batch(
+            conn,
+            &auth.tenant_id,
+            material_id,
+            old_warehouse_id,
+            old_batch_id,
+            old_batch_code.as_deref(),
+            move_dec,
+        )
+        .await?;
+    }
+    if !released {
+        release_reserved(conn, material_id, old_warehouse_id, move_micro).await?;
+    }
+
+    // 2) 在目标批次占用；可用量不足时返回错误，整事务回滚（原批次释放一并撤销）。
+    let Some(alloc) = hede_ERP_infra::repositories::stock_reservation::reserve_in_specific_batch(
+        conn,
+        &auth.tenant_id,
+        material_id,
+        new_warehouse_id,
+        batch_id,
+        batch_code.as_deref(),
+        move_dec,
+    )
+    .await?
+    else {
+        return Err(util::bad_msg(
+            locale,
+            "wm.stock_insufficient",
+            &format!("{material_code} {material_name}"),
+        ));
+    };
+    let new_batch_id_text = alloc.batch_id.map(|v| v.to_string());
+    let new_expire_text = alloc.expire_date.map(|d| d.to_rfc3339());
+
+    if !partial {
+        util::exec(
+            conn,
+            "UPDATE wm_stock_reservation SET batch_id = CAST($2 AS bigint), batch_code = $3, expire_date = CAST($4 AS timestamptz), \
+                 warehouse_id = CAST($5 AS bigint), warehouse_code = $6, warehouse_name = $7, update_time = now() \
+             WHERE reservation_id = CAST($1 AS bigint)",
+            &[
+                util::opt(id),
+                new_batch_id_text.clone(),
+                alloc.batch_code.clone(),
+                new_expire_text.clone(),
+                util::opt(new_warehouse_id),
+                util::opt(&new_wh_code),
+                util::opt(&new_wh_name),
+            ],
+        )
+        .await?;
+        let updated = reservation_row(conn, locale, id).await?;
+        tx.commit().await?;
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "reservation": updated,
+            "newReservation": Value::Null,
+            "movedQuantity": move_text,
+            "partial": false
+        }))));
+    }
+
+    // 部分改派：原预留扣减数量，拆分出的数量生成一条新预留（沿用原预留的物料/来源单据）。
+    let stay_micro = qty_micro - move_micro;
+    util::exec(
+        conn,
+        "UPDATE wm_stock_reservation SET quantity = CAST($2 AS numeric), update_time = now() WHERE reservation_id = CAST($1 AS bigint)",
+        &[util::opt(id), util::opt(util::format_scaled(stay_micro, 6))],
+    )
+    .await?;
+    let new_reservation_id = util::next_id(conn, "wm_stock_reservation", "reservation_id").await?;
+    let prefix = format!("RSV{}", chrono::Utc::now().format("%Y%m%d"));
+    let new_reservation_no = util::next_doc_no(conn, "wm_stock_reservation", "reservation_no", &prefix).await?;
+    util::exec(
+        conn,
+        "INSERT INTO wm_stock_reservation (reservation_id, tenant_id, reservation_no, material_id, material_code, material_name, \
+             material_spec, base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, \
+             remark, create_dept, create_by, create_time, update_time, del_flag, batch_id, batch_code, expire_date) \
+         VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, $6, $7, $8, CAST($9 AS bigint), $10, $11, \
+             CAST($12 AS numeric), 'ACTIVE', $13, $14, $15, 103, 1, now(), now(), '0', \
+             CAST($16 AS bigint), $17, CAST($18 AS timestamptz))",
+        &[
+            util::opt(new_reservation_id),
+            util::opt(&auth.tenant_id),
+            util::opt(&new_reservation_no),
+            util::opt(material_id),
+            util::opt(&material_code),
+            util::opt(&material_name),
+            row.get("material_spec").and_then(Value::as_str).map(str::to_string),
+            row.get("base_uom_name").and_then(Value::as_str).map(str::to_string),
+            util::opt(new_warehouse_id),
+            util::opt(&new_wh_code),
+            util::opt(&new_wh_name),
+            util::opt(&move_text),
+            row.get("source_doc_type").and_then(Value::as_str).map(str::to_string),
+            row.get("source_doc_no").and_then(Value::as_str).map(str::to_string),
+            Some("REASSIGN".to_string()),
+            new_batch_id_text.clone(),
+            alloc.batch_code.clone(),
+            new_expire_text.clone(),
+        ],
+    )
+    .await?;
+    let updated = reservation_row(conn, locale, id).await?;
+    let created = reservation_row(conn, locale, new_reservation_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "reservation": updated,
+        "newReservation": created,
+        "movedQuantity": move_text,
+        "partial": true
+    }))))
 }
 
 // ---------------------------------------------------------------------------

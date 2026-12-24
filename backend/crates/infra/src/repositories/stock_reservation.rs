@@ -464,3 +464,106 @@ pub async fn release_for_sales_order(
     }
     Ok(released.len() as u64)
 }
+
+// ---------------------------------------------------------------------------
+// Day 97：手工指定批次预留 / 改派（仓库指定批次占用与回退）
+// ---------------------------------------------------------------------------
+
+/// Day 97：指定批次预留的结果（批次元信息 + 本次占用数量）。
+#[derive(Debug, Clone)]
+pub struct BatchAllocation {
+    pub batch_id: Option<i64>,
+    pub batch_code: Option<String>,
+    pub expire_date: Option<chrono::DateTime<Utc>>,
+    pub quantity: Decimal,
+}
+
+/// Day 97：在指定仓库的指定批次（`batch_id` 优先，其次 `batch_code`）内按 FEFO 顺序锁定库存行；
+/// 过滤规则与自动预留一致（未冻结、未过期、可用量 > 0）。批次不存在或无可用量时返回 `None`。
+pub async fn reserve_in_specific_batch(
+    conn: &mut PgConnection,
+    tenant_id: &str,
+    material_id: i64,
+    warehouse_id: i64,
+    batch_id: Option<i64>,
+    batch_code: Option<&str>,
+    quantity: Decimal,
+) -> Result<Option<BatchAllocation>, sqlx::Error> {
+    if quantity <= Decimal::ZERO || (batch_id.is_none() && batch_code.map(str::trim).unwrap_or("").is_empty()) {
+        return Ok(None);
+    }
+    let batch_code = batch_code.map(str::trim).filter(|v| !v.is_empty());
+    let stocks = sqlx::query_as::<_, StockRow>(
+        "SELECT stock_id, COALESCE(stock_quantity, 0) AS stock_quantity, \
+                COALESCE(reserved_quantity, 0) AS reserved_quantity, \
+                batch_id, batch_code, expire_date \
+         FROM wm_material_stock \
+         WHERE del_flag = '0' AND tenant_id = $1 AND material_id = $2 AND warehouse_id = $3 \
+           AND COALESCE(frozen_flag, 0) = 0 \
+           AND (expire_date IS NULL OR expire_date >= now()) \
+           AND COALESCE(stock_quantity, 0) - COALESCE(reserved_quantity, 0) > 0 \
+           AND ((CAST($4 AS bigint) IS NOT NULL AND batch_id = CAST($4 AS bigint)) \
+             OR (CAST($4 AS bigint) IS NULL AND batch_code = $5)) \
+         ORDER BY expire_date ASC NULLS LAST, production_date ASC NULLS LAST, recpt_date ASC NULLS LAST, stock_id ASC FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(material_id)
+    .bind(warehouse_id)
+    .bind(batch_id)
+    .bind(batch_code)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let total: Decimal = stocks
+        .iter()
+        .map(|s| s.stock_quantity - s.reserved_quantity)
+        .filter(|q| *q > Decimal::ZERO)
+        .sum();
+    if total < quantity {
+        return Ok(None);
+    }
+
+    let mut remaining = quantity;
+    let mut result: Option<BatchAllocation> = None;
+    for stock in &stocks {
+        if remaining <= Decimal::ZERO {
+            break;
+        }
+        let usable = stock.stock_quantity - stock.reserved_quantity;
+        if usable <= Decimal::ZERO {
+            continue;
+        }
+        let take = if usable < remaining { usable } else { remaining };
+        let after = stock.reserved_quantity + take;
+        sqlx::query(
+            "UPDATE wm_material_stock SET reserved_quantity = $2, update_time = now() WHERE stock_id = $1",
+        )
+        .bind(stock.stock_id)
+        .bind(after)
+        .execute(&mut *conn)
+        .await?;
+        if result.is_none() {
+            result = Some(BatchAllocation {
+                batch_id: stock.batch_id,
+                batch_code: stock.batch_code.clone(),
+                expire_date: stock.expire_date,
+                quantity,
+            });
+        }
+        remaining -= take;
+    }
+    Ok(result)
+}
+
+/// Day 97：按指定批次回退 reserved_quantity；找不到该批次已预留行时返回 `false` 供调用方回退旧逻辑。
+pub async fn release_from_specific_batch(
+    conn: &mut PgConnection,
+    tenant_id: &str,
+    material_id: i64,
+    warehouse_id: i64,
+    batch_id: Option<i64>,
+    batch_code: Option<&str>,
+    quantity: Decimal,
+) -> Result<bool, sqlx::Error> {
+    release_in_batch(conn, tenant_id, material_id, warehouse_id, batch_id, batch_code, quantity).await
+}

@@ -276,7 +276,7 @@ def main():
     st, ra = call("/getRouters", token=ADMIN_TOKEN, lang="en")
     data = ra.get("data") or []
     leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-    check("admin routers 18 groups / 310 pages", st == 200 and len(data) == 18 and leaf == 310, (len(data), leaf))
+    check("admin routers 19 groups / 326 pages", st == 200 and len(data) == 19 and leaf == 326, (len(data), leaf))
     atxt = json.dumps(data, ensure_ascii=False)
     check("routers localized (Sales Quotations / Credit Limits)", "Sales Quotations" in atxt and "Credit Limits" in atxt, atxt[:120])
     st, cov = call("/api/v1/system/i18n/coverage", token=ADMIN_TOKEN)

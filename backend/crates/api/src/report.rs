@@ -170,6 +170,9 @@ async fn handle_report(
     if first == "runtime" {
         return runtime_response(state, auth, method, rel, query, body).await;
     }
+    if first == "batches" && method == "GET" && rel.ends_with("/pdf") {
+        return batch_pdf_response(state, auth, rel).await;
+    }
     if first == "lookups" {
         return Ok(Json(ApiEnvelope::ok(json!({ "items": [], "path": rel }))));
     }
@@ -348,6 +351,10 @@ fn build_export_file(
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string(),
             )
         }
+        "pdf" => {
+            let bytes = crate::pdf::build_table_pdf(report_code, columns, rows);
+            (bytes, format!("{safe_name}.pdf"), "application/pdf".to_string())
+        }
         _ => {
             let mut out = String::from("\u{feff}");
             out.push_str(&columns.iter().map(|column| csv_escape(column)).collect::<Vec<_>>().join(","));
@@ -459,7 +466,7 @@ async fn runtime_create_export(
         .unwrap_or("csv")
         .to_lowercase();
     let format = match format.as_str() {
-        "csv" | "excel" | "xlsx" | "html" | "print" => format,
+        "csv" | "excel" | "xlsx" | "html" | "print" | "pdf" => format,
         _ => "csv".to_string(),
     };
     let columns: Vec<String> = run
@@ -534,6 +541,94 @@ async fn runtime_create_export(
         "fileSize": bytes.len(),
         "rowCount": rows.len(),
     }))))
+}
+
+/// Day 105：批次 PDF 导出（GET /api/v1/report/batches/{id}/pdf）。
+/// 读取 rpt_batch + rpt_batch_item（report_version_id → rpt_version.report_id），
+/// 逐个报表加载数据集并合并为一份 PDF，返回 JSON 信封（contentBase64 / fileName / pageCount 等）。
+async fn batch_pdf_response(state: &AppState, auth: &AuthContext, rel: &str) -> ApiResult<Value> {
+    use base64::Engine;
+    let segments: Vec<&str> = rel.split('/').collect();
+    let Some(batch_id) = path_id(&segments, 1) else {
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    };
+    let mut conn = state.pool.acquire().await?;
+    let Some(batch) = util::one(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT batch_id, code, name, definition_json, status FROM rpt_batch \
+         WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint)) t",
+        &[util::opt(&auth.tenant_id), util::opt(batch_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    };
+    let batch_code = batch.get("code").and_then(Value::as_str).unwrap_or("").to_string();
+    let batch_name = batch.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT item_no, report_version_id, parameters_json, state, job_id \
+         FROM rpt_batch_item WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint) ORDER BY item_no) t",
+        &[util::opt(&auth.tenant_id), util::opt(batch_id)],
+    )
+    .await?;
+    let mut sections: Vec<(String, Vec<String>, Vec<Value>)> = Vec::new();
+    for item in &items {
+        let version_id = item.get("report_version_id").and_then(util::value_as_i64).unwrap_or(0);
+        let report_id: Option<i64> = sqlx::query_scalar(
+            "SELECT report_id FROM rpt_version WHERE tenant_id = $1 AND version_id = CAST($2 AS bigint) LIMIT 1",
+        )
+        .bind(&auth.tenant_id)
+        .bind(version_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(report_id) = report_id else { continue; };
+        if let Ok((code, mut columns, mut rows)) = load_report_dataset(&mut conn, Locale::Zh, report_id).await {
+            apply_report_perms(state, auth, &mut columns, &mut rows).await;
+            let mut display_rows: Vec<Value> = Vec::new();
+            for row in rows.iter() {
+                let mut obj = serde_json::Map::new();
+                for column in &columns {
+                    obj.insert(column.clone(), row.get(column).cloned().unwrap_or(Value::Null));
+                }
+                display_rows.push(Value::Object(obj));
+            }
+            sections.push((format!("{} - {}", item_key(item.get("item_no")), code), columns, display_rows));
+        }
+    }
+    if sections.is_empty() {
+        sections.push((
+            batch_name.clone(),
+            vec!["批次编号".to_string(), "状态".to_string()],
+            vec![json!({"批次编号": batch_code, "状态": "暂无报表明细"})],
+        ));
+    }
+    let title = if batch_name.trim().is_empty() { batch_code.clone() } else { format!("{} ({})", batch_name, batch_code) };
+    let (bytes, page_count) = crate::pdf::build_sections_pdf(&title, &sections);
+    let safe_code: String = batch_code
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+        .collect();
+    let file_name = if safe_code.is_empty() { format!("batch-{batch_id}.pdf") } else { format!("{safe_code}.pdf") };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(Json(ApiEnvelope::ok(json!({
+        "batchId": batch_id,
+        "batchCode": batch_code,
+        "sectionCount": sections.len(),
+        "pageCount": page_count,
+        "fileName": file_name,
+        "contentType": "application/pdf",
+        "fileSize": bytes.len(),
+        "contentBase64": encoded,
+    }))))
+}
+
+fn item_key(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Number(number)) => format!("第 {} 项", number),
+        Some(Value::String(text)) => text.clone(),
+        _ => "报表".to_string(),
+    }
 }
 
 async fn runtime_response(
@@ -614,7 +709,7 @@ async fn runtime_response(
             };
         }
     }
-    if method == "POST" && rel.contains("/exports") {
+    if method == "POST" && rel == "runtime/exports" {
         // 兼容旧路径：POST /report/runtime/exports 通过 body.runId 导出
         let run_id = body_i64(body, &["runId", "run_id"])
             .ok_or_else(|| util::bad(Locale::Zh, "bill.required"))?;

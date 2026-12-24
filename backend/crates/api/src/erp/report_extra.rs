@@ -139,8 +139,21 @@ pub async fn report_run(
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut conn = state.pool.acquire().await?;
-    let (_code, mut columns, mut rows) = load_report_dataset(&mut conn, locale, report_id).await?;
+    let (code, mut columns, mut rows) = load_report_dataset(&mut conn, locale, report_id).await?;
     apply_report_perms(&state, &auth, &mut columns, &mut rows).await;
+    if query.format.as_deref() == Some("pdf") {
+        use base64::Engine;
+        let bytes = crate::pdf::build_table_pdf(&code, &columns, &rows);
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "code": code,
+            "columns": columns,
+            "rowCount": rows.len(),
+            "fileName": format!("{}.pdf", if code.trim().is_empty() { format!("report-{report_id}") } else { code.clone() }),
+            "contentType": "application/pdf",
+            "fileSize": bytes.len(),
+            "contentBase64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+        }))));
+    }
     if query.format.as_deref() == Some("csv") {
         let mut out = String::new();
         out.push_str(&columns.iter().map(|c| csv_escape(c)).collect::<Vec<_>>().join(","));

@@ -469,6 +469,14 @@ call(f"/api/v1/erp/prd/boms/{bom_id}", "DELETE", token=admin)
 
 # ==================== ⑯ 报工/领料驱动工单状态流转 ====================
 print("== 工单状态流转（报工/领料触发器） ==")
+# 夹具自给：历史运行会消耗种子 RELEASED 工单，不足 2 条时本测试自行创建并下达（保证可重复全量回归）
+st, r = call("/api/v1/erp/prd/work-orders?page=1&pageSize=100&status=RELEASED", token=keeper)
+wos = [x for x in ((r.get("data") or {}).get("items") or []) if x.get("wo_status") == "RELEASED" and float(x.get("planned_qty") or 0) > 0]
+for i in range(max(0, 2 - len(wos))):
+    _, cr = call("/api/v1/erp/prd/work-orders", "POST", {"materialId": "1", "plannedQty": "5", "planStartDate": TODAY, "planEndDate": TODAY, "workshopName": "T16车间", "remark": "T16触发器夹具-" + SUF}, token=admin)
+    new_wo = cr.get("data") or {}
+    if new_wo.get("wo_id"):
+        call(f"/api/v1/erp/prd/work-orders/{new_wo['wo_id']}/release", "POST", token=admin)
 st, r = call("/api/v1/erp/prd/work-orders?page=1&pageSize=100&status=RELEASED", token=keeper)
 wos = [x for x in ((r.get("data") or {}).get("items") or []) if x.get("wo_status") == "RELEASED" and float(x.get("planned_qty") or 0) > 0]
 check("find released work orders for trigger test", st == 200 and len(wos) >= 2, len(wos))

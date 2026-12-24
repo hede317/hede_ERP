@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 114 / Day 95–114 二十批次收尾总览（2026-12-24）：
+> 1）修复 `phase16_test.py` 工单触发器夹具（不足 2 条 RELEASED 时自行创建并下达），全量回归 `run_all --from 2 --to 114` 108 suites / 6,186 passed / 0 failed（603.2s），冒烟 `smoke_test.py` 50/50；
+> 2）汇总 Day 95–114 共 20 批次：迁移 080–087、新增 `report_dashboard.rs`/`openapi_sales.rs`/`openapi_wm_pu.rs`、`bill.rs` 作用域函数与 7 类单据接入、AQL IPQC/OQC、预留超时/核销、事件重试统计等；
+> 3）新增 `backend/tools/phase115_test.py`（31 项）并更新 `run_all` 默认 `--to 115`，回归 95–115 21 suites / 630 passed 全绿；
+> 4）README/GAP-ANALYSIS 增加 Day 114 总览与 Day 95–114 小节校验，回归注册 109 套测试齐全，进度清单 95–114 全部勾选。
+> 仍待深化：行级数据作用域继续扩表、前端按钮权限后端强制覆盖其余模块、移动端/a11y 深度打磨等长期项。
+
 > Day 113 / 数据作用域扩表第二轮（2026-12-24）：
 > 1）`bill.rs` 新增 `list_scoped`/`export_scoped`/`create_scoped`，`insert_header` 支持写入当前用户 `create_by`/`create_dept` 与归属人列；
 > 2）`so.rs` 销售报价/销售合同/销售退货（`sales_rep_id`）与销售发票（`create_by`）接入行级作用域；

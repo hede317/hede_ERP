@@ -235,7 +235,7 @@ pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, St
     });
     let is_en = matches!(loc, Locale::En);
     if let Some(paths) = doc.get_mut("paths").and_then(Value::as_object_mut) {
-        for source in [extended_paths(), crate::openapi_sales::sales_paths(), crate::openapi_wm_pu::wm_pu_paths(is_en), crate::openapi_report_sys::report_sys_paths(is_en)] {
+        for source in [extended_paths(), crate::openapi_sales::sales_paths(), crate::openapi_wm_pu::wm_pu_paths(is_en), crate::openapi_report_sys::report_sys_paths(is_en), crate::openapi_erp_core::erp_core_paths(is_en)] {
             if let Some(extra) = source.as_object() {
                 for (path, item) in extra {
                     paths.insert(path.clone(), item.clone());

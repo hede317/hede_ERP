@@ -83,6 +83,16 @@ async fn fetch_by_pk(conn: &mut sqlx::PgConnection, table: &str, pk: &str, id: i
     util::one(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT * FROM {} WHERE {} = CAST($1 AS bigint)) t", table, pk), &[util::opt(id)]).await.map_err(ApiError::from)
 }
 
+async fn fetch_scoped(conn: &mut sqlx::PgConnection, table: &str, pk: &str, id: i64, tenant: &str) -> Result<Option<Value>, ApiError> {
+    let row = fetch_by_pk(conn, table, pk, id).await?;
+    Ok(match row {
+        Some(r) => {
+            if let Some(t) = r.get("tenant_id").and_then(Value::as_str) { if !t.is_empty() && t != tenant { None } else { Some(r) } } else { Some(r) }
+        }
+        None => None,
+    })
+}
+
 async fn next_id(conn: &mut sqlx::PgConnection, table: &str, pk: &str) -> Result<i64, ApiError> {
     let sql = format!("SELECT COALESCE(MAX({}), 0) + 1 FROM {}", pk, table);
     let id: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.clone())).fetch_one(&mut *conn).await?;
@@ -168,7 +178,7 @@ async fn insert_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, table: &s
 }
 
 async fn update_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, table: &str, pk: &str, id: i64, cols: &[(String, String)], body: &Value) -> Result<Value, ApiError> {
-    let existing = fetch_by_pk(conn, table, pk, id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let existing = fetch_scoped(conn, table, pk, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
     let obj = body.as_object();
     let mut sets = Vec::new(); let mut types = Vec::new(); let mut binds: Vec<Option<String>> = Vec::new(); let mut idx = 1;
     for (c, t) in cols {
@@ -184,22 +194,28 @@ async fn update_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, table: &s
     if has_col(cols, "update_by") { sets.push(format!("update_by = CAST(${} AS {})", idx, col_type(cols, "update_by"))); binds.push(Some(auth.user_id.to_string())); idx += 1; }
     if has_col(cols, "update_time") { sets.push("update_time = now()".to_string()); }
     binds.push(Some(id.to_string()));
-    let sql = format!("UPDATE {} SET {} WHERE {} = CAST(${} AS {})", table, sets.join(", "), pk, idx, col_type(cols, pk));
+    let tenant_clause = if has_col(cols, "tenant_id") { let n = idx + 1; binds.push(Some(auth.tenant_id.clone())); format!(" AND tenant_id = CAST(${} AS varchar)", n) } else { String::new() };
+    let sql = format!("UPDATE {} SET {} WHERE {} = CAST(${} AS {}){}", table, sets.join(", "), pk, idx, col_type(cols, pk), tenant_clause);
     let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.clone()));
     for b in &binds { q = q.bind(b.clone()); }
     q.execute(&mut *conn).await?;
     fetch_by_pk(conn, table, pk, id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
 }
 
-async fn delete_row(conn: &mut sqlx::PgConnection, table: &str, pk: &str, id: i64, cols: &[(String, String)]) -> Result<Value, ApiError> {
-    let _ = fetch_by_pk(conn, table, pk, id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+async fn delete_row(conn: &mut sqlx::PgConnection, table: &str, pk: &str, id: i64, cols: &[(String, String)], tenant: &str) -> Result<Value, ApiError> {
+    let _ = fetch_scoped(conn, table, pk, id, tenant).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let has_tenant = has_col(cols, "tenant_id");
     if has_col(cols, "del_flag") {
         let sets = if has_col(cols, "update_time") { "del_flag = '1', update_time = now()" } else { "del_flag = '1'" };
-        let sql = format!("UPDATE {} SET {} WHERE {} = CAST($1 AS bigint)", table, sets, pk);
-        sqlx::query(sqlx::AssertSqlSafe(sql.clone())).bind(id).execute(&mut *conn).await?;
+        let sql = if has_tenant { format!("UPDATE {} SET {} WHERE {} = CAST($1 AS bigint) AND tenant_id = $2", table, sets, pk) } else { format!("UPDATE {} SET {} WHERE {} = CAST($1 AS bigint)", table, sets, pk) };
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.clone())).bind(id);
+        if has_tenant { q = q.bind(tenant.to_string()); }
+        q.execute(&mut *conn).await?;
     } else {
-        let sql = format!("DELETE FROM {} WHERE {} = CAST($1 AS bigint)", table, pk);
-        sqlx::query(sqlx::AssertSqlSafe(sql.clone())).bind(id).execute(&mut *conn).await?;
+        let sql = if has_tenant { format!("DELETE FROM {} WHERE {} = CAST($1 AS bigint) AND tenant_id = $2", table, pk) } else { format!("DELETE FROM {} WHERE {} = CAST($1 AS bigint)", table, pk) };
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.clone())).bind(id);
+        if has_tenant { q = q.bind(tenant.to_string()); }
+        q.execute(&mut *conn).await?;
     }
     Ok(json!({ "deleted": 1, "id": id }))
 }
@@ -221,7 +237,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         let action = segments.get(1).copied().unwrap_or("");
         if action == "bpmnXml" {
             let id: i64 = last.parse().unwrap_or(0);
-            let row = match fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+            let row = match fetch_scoped(&mut conn, table, pk, id, &auth.tenant_id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
             let xml = row.get("bpmn_json").and_then(Value::as_str).unwrap_or("").to_string();
             return Some(Ok(Json(ApiEnvelope::ok(json!({ "definitionId": id, "defKey": row.get("def_key"), "name": row.get("name"), "version": row.get("version"), "status": row.get("status"), "bpmnXml": xml, "bpmnJson": xml })))));
         }
@@ -265,7 +281,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
     if method == "GET" && first == "task" {
         if segments.get(1).copied() == Some("processVariables") {
             let tid: i64 = last.parse().unwrap_or(0);
-            let task = match fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+            let task = match fetch_scoped(&mut conn, table, pk, tid, &auth.tenant_id).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
             let iid = task.get("instance_id").and_then(util::value_as_i64).unwrap_or(0);
             let inst = fetch_instance(&mut conn, &auth.tenant_id, iid).await.ok().flatten();
             if inst.is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
@@ -274,7 +290,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         }
         if segments.get(2).is_some_and(|x| *x == "action-history") {
             let tid: i64 = segments.get(1).and_then(|x| x.parse().ok()).unwrap_or(0);
-            let task = match fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+            let task = match fetch_scoped(&mut conn, table, pk, tid, &auth.tenant_id).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
             let items = vec![json!({
                 "taskId": tid,
                 "taskName": task.get("task_name"),
@@ -318,7 +334,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         if action == "getConfigRule" {
             let cid: i64 = qp(query_str, "configId").parse().ok().or_else(|| qp(query_str, "id").parse().ok()).unwrap_or(0);
             if cid <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
-            if fetch_by_pk(&mut conn, "wf_flow_config", "id", cid).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+            if fetch_scoped(&mut conn, "wf_flow_config", "id", cid, &auth.tenant_id).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
             return Some(Ok(Json(ApiEnvelope::ok(flow_config_rules_json(&mut conn, cid).await))));
         }
     }
@@ -346,7 +362,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
     if method == "GET" && (first == "model" || first == "deploy") {
         if (first == "model" && segments.get(1).copied() == Some("bpmnXml")) || (first == "deploy" && segments.get(1).copied() == Some("bpmnXml")) {
             let id: i64 = last.parse().unwrap_or(0);
-            let row = match fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+            let row = match fetch_scoped(&mut conn, table, pk, id, &auth.tenant_id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
             let xml = row.get("bpmn_json").and_then(Value::as_str).unwrap_or("").to_string();
             return Some(Ok(Json(ApiEnvelope::ok(json!({ "definitionId": id, "defId": id, "defKey": row.get("def_key"), "name": row.get("name"), "version": row.get("version"), "status": row.get("status"), "bpmnXml": xml, "bpmnJson": xml })))));
         }
@@ -379,7 +395,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
                     if serde_json::from_str::<Value>(&s).is_err() { return Some(Err(util::bad(Locale::Zh, "workflow.invalid_json"))); }
                 }
                 if id > 0 {
-                    if fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+                    if fetch_scoped(&mut conn, table, pk, id, &auth.tenant_id).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
                     return Some(update_row(&mut conn, auth, table, pk, id, &cols, body).await.map(|v| Json(ApiEnvelope::ok(v))));
                 }
                 if body.get("defKey").or_else(|| body.get("def_key")).and_then(Value::as_str).unwrap_or("").is_empty() || body.get("name").and_then(Value::as_str).unwrap_or("").is_empty() {
@@ -394,14 +410,14 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
             }
             if action == "deploy" {
                 let id = body_id(body, "model_id").or_else(|| body_id(body, "def_id")).unwrap_or(0);
-                let mut row = match fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+                let mut row = match fetch_scoped(&mut conn, table, pk, id, &auth.tenant_id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
                 if row.get("del_flag").and_then(Value::as_str) == Some("1") { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
                 let xml = row.get("bpmn_json").and_then(Value::as_str).unwrap_or("");
                 if serde_json::from_str::<Value>(xml).is_err() { return Some(Err(util::bad(Locale::Zh, "workflow.invalid_json"))); }
                 let key = row.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
                 let _ = util::exec(&mut conn, "UPDATE wf_bpmn_definition SET status = 'SUSPENDED', update_time = now() WHERE tenant_id = $1 AND def_key = $2 AND def_id <> CAST($3 AS bigint) AND status = 'ACTIVE' AND COALESCE(del_flag,'0') = '0'", &[util::opt(&auth.tenant_id), util::opt(&key), util::opt(id)]).await;
                 let _ = util::exec(&mut conn, "UPDATE wf_bpmn_definition SET status = 'ACTIVE', update_time = now() WHERE tenant_id = $1 AND def_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(id)]).await;
-                row = fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten().unwrap_or(Value::Null);
+                row = fetch_scoped(&mut conn, table, pk, id, &auth.tenant_id).await.ok().flatten().unwrap_or(Value::Null);
                 if let Some(o) = row.as_object_mut() { o.insert("deployed".into(), json!(true)); }
                 return Some(Ok(Json(ApiEnvelope::ok(row))));
             }
@@ -409,7 +425,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
                 let id = body_id(body, "model_id").or_else(|| body_id(body, "def_id")).unwrap_or(0);
                 let key = body.get("defKey").or_else(|| body.get("def_key")).and_then(Value::as_str).unwrap_or("").to_string();
                 let row = if id > 0 {
-                    let first = fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten();
+                    let first = fetch_scoped(&mut conn, table, pk, id, &auth.tenant_id).await.ok().flatten();
                     if let Some(r) = first {
                         if key.is_empty() {
                             let k = r.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
@@ -423,7 +439,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
             }
             // export
             let id = body_id(body, "model_id").or_else(|| body_id(body, "def_id")).unwrap_or(0);
-            let row = match fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+            let row = match fetch_scoped(&mut conn, table, pk, id, &auth.tenant_id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
             return Some(Ok(Json(ApiEnvelope::ok(json!({ "fileName": format!("{}-v{}.bpmn.json", row.get("def_key").and_then(Value::as_str).unwrap_or("process"), row.get("version").and_then(util::value_as_i64).unwrap_or(1)), "definition": row })))));
         }
     }
@@ -431,20 +447,20 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         let id = body_id(body, "definition_id").or_else(|| body_id(body, "def_id")).unwrap_or(0);
         let status = body.get("status").or_else(|| body.get("state")).and_then(Value::as_str).unwrap_or("").to_uppercase();
         if !["ACTIVE", "SUSPENDED", "DRAFT", "INACTIVE"].contains(&status.as_str()) { return Some(Err(util::bad(Locale::Zh, "workflow.invalid_status"))); }
-        let row = match fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+        let row = match fetch_scoped(&mut conn, table, pk, id, &auth.tenant_id).await.ok().flatten() { Some(r) => r, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
         if row.get("del_flag").and_then(Value::as_str) == Some("1") { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
         if status == "ACTIVE" {
             let key = row.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
             let _ = util::exec(&mut conn, "UPDATE wf_bpmn_definition SET status = 'SUSPENDED', update_time = now() WHERE tenant_id = $1 AND def_key = $2 AND def_id <> CAST($3 AS bigint) AND status = 'ACTIVE'", &[util::opt(&auth.tenant_id), util::opt(&key), util::opt(id)]).await;
         }
         let _ = util::exec(&mut conn, "UPDATE wf_bpmn_definition SET status = $2, update_time = now() WHERE tenant_id = $1 AND def_id = CAST($3 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(&status), util::opt(id)]).await;
-        let out = fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten().unwrap_or(Value::Null);
+        let out = fetch_scoped(&mut conn, table, pk, id, &auth.tenant_id).await.ok().flatten().unwrap_or(Value::Null);
         return Some(Ok(Json(ApiEnvelope::ok(out))));
     }
     if method == "GET" {
         if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() {
             let id: i64 = last.parse().unwrap_or(0);
-            let row = fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"));
+            let row = fetch_scoped(&mut conn, table, pk, id, &auth.tenant_id).await.ok().flatten().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"));
             return Some(row.map(|r| Json(ApiEnvelope::ok(r))));
         }
         if first == "task" && rel == "task/diagram" {
@@ -456,7 +472,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
     if method == "DELETE" {
         if first == "flowConfig" {
             let id: i64 = if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() { last.parse().unwrap_or(0) } else { body_id(body, "id").unwrap_or(0) };
-            if id <= 0 || fetch_by_pk(&mut conn, "wf_flow_config", "id", id).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+            if id <= 0 || fetch_scoped(&mut conn, "wf_flow_config", "id", id, &auth.tenant_id).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
             let _ = util::exec(&mut conn, "DELETE FROM wf_operate_rule WHERE config_id = CAST($1 AS bigint)", &[util::opt(id)]).await;
             let _ = util::exec(&mut conn, "DELETE FROM wf_custom_rule WHERE config_id = CAST($1 AS bigint)", &[util::opt(id)]).await;
             let _ = util::exec(&mut conn, "DELETE FROM wf_flow_config WHERE id = CAST($1 AS bigint)", &[util::opt(id)]).await;
@@ -464,8 +480,14 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         }
         if first == "task" && last == "delete" {
             let ids: Vec<i64> = body.get("taskIds").or_else(|| body.get("task_ids")).and_then(Value::as_array).map(|a| a.iter().filter_map(util::value_as_i64).collect()).unwrap_or_else(|| body_id(body, "task_id").into_iter().collect());
-            for id in &ids { let _ = util::exec(&mut conn, "DELETE FROM wf_bpmn_task WHERE tenant_id = $1 AND task_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(id)]).await; }
-            return Some(Ok(Json(ApiEnvelope::ok(json!({ "deleted": ids.len(), "taskIds": ids })))));
+            let mut deleted = 0usize;
+            for id in &ids {
+                if fetch_scoped(&mut conn, "wf_bpmn_task", "task_id", *id, &auth.tenant_id).await.ok().flatten().is_some() {
+                    let _ = util::exec(&mut conn, "DELETE FROM wf_bpmn_task WHERE tenant_id = $1 AND task_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(id)]).await;
+                    deleted += 1;
+                }
+            }
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "deleted": deleted, "taskIds": ids })))));
         }
         if first == "instance" && (last == "delete" || segments.get(1) == Some(&"delete")) {
             let ids: Vec<i64> = body.get("instanceIds").or_else(|| body.get("instance_ids")).and_then(Value::as_array).map(|a| a.iter().filter_map(util::value_as_i64).collect()).unwrap_or_else(|| body_id(body, "instance_id").into_iter().collect());
@@ -484,18 +506,18 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
             return Some(Ok(Json(ApiEnvelope::ok(json!({ "deleted": ids.len(), "instanceIds": ids })))));
         }
         let id = if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() { last.parse::<i64>().unwrap_or(0) } else if last.contains(',') && last.split(',').all(|x| x.chars().all(|c| c.is_ascii_digit()) && !x.is_empty()) {
-            let mut n = 0; for x in last.split(',') { if let Ok(v) = x.parse::<i64>() { let _ = delete_row(&mut conn, table, pk, v, &cols).await; n += 1; } }
+            let mut n = 0; for x in last.split(',') { if let Ok(v) = x.parse::<i64>() { let _ = delete_row(&mut conn, table, pk, v, &cols, &auth.tenant_id).await; n += 1; } }
             return Some(Ok(Json(ApiEnvelope::ok(json!({ "deleted": n })))));
         } else { body_id(body, pk).unwrap_or(0) };
         if id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
-        return Some(delete_row(&mut conn, table, pk, id, &cols).await.map(|v| Json(ApiEnvelope::ok(v))));
+        return Some(delete_row(&mut conn, table, pk, id, &cols, &auth.tenant_id).await.map(|v| Json(ApiEnvelope::ok(v))));
     }
     if method == "POST" && first == "flowConfig" {
         let action = segments.get(1).copied().unwrap_or("");
         if action == "editConfigRule" {
             let cid = body_id(body, "config_id").unwrap_or(0);
             if cid <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
-            if fetch_by_pk(&mut conn, "wf_flow_config", "id", cid).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+            if fetch_scoped(&mut conn, "wf_flow_config", "id", cid, &auth.tenant_id).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
             let operate = body.get("operateRules").or_else(|| body.get("operate_rules")).and_then(Value::as_array).cloned().unwrap_or_default();
             let custom = body.get("customRules").or_else(|| body.get("custom_rules")).and_then(Value::as_array).cloned().unwrap_or_default();
             for (i, r) in operate.iter().enumerate() {
@@ -586,7 +608,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         if action == "addSign" || action == "multiInstanceAddSign" || action == "jump" || action == "userTask" || action == "returnList" || action == "isFirstInitiator" || action == "deleteActivityAndJoin" {
             if action == "addSign" || action == "multiInstanceAddSign" {
                 let tid = body_id(body, "task_id").unwrap_or(0);
-                let task = match fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+                let task = match fetch_scoped(&mut conn, table, pk, tid, &auth.tenant_id).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
                 let iid = task.get("instance_id").and_then(util::value_as_i64).unwrap_or(0);
                 let node = body.get("nodeId").or_else(|| body.get("node_id")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("{}_add", task.get("node_id").and_then(Value::as_str).unwrap_or("task")));
                 let tname = format!("{}-加签", task.get("task_name").and_then(Value::as_str).unwrap_or("任务"));
@@ -607,11 +629,11 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
             }
             if action == "jump" {
                 let tid = body_id(body, "task_id").unwrap_or(0);
-                let _task = match fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+                let _task = match fetch_scoped(&mut conn, table, pk, tid, &auth.tenant_id).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
                 let target = body.get("targetNodeId").or_else(|| body.get("target_node_id")).or_else(|| body.get("nodeId")).or_else(|| body.get("node_id")).and_then(Value::as_str).unwrap_or("").to_string();
                 if target.is_empty() { return Some(Err(util::bad(Locale::Zh, "workflow.required_missing"))); }
                 let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET node_id = $2, status = 'PENDING', decision = NULL, comment = NULL, complete_time = NULL, complete_by = NULL WHERE tenant_id = $1 AND task_id = CAST($3 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(&target), util::opt(tid)]).await;
-                let row = fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten().unwrap_or(Value::Null);
+                let row = fetch_scoped(&mut conn, table, pk, tid, &auth.tenant_id).await.ok().flatten().unwrap_or(Value::Null);
                 return Some(Ok(Json(ApiEnvelope::ok(row))));
             }
             if action == "userTask" {
@@ -627,7 +649,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
             if action == "returnList" {
                 let tid = body_id(body, "task_id").unwrap_or(0);
                 let iid = if tid > 0 {
-                    let task = match fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+                    let task = match fetch_scoped(&mut conn, table, pk, tid, &auth.tenant_id).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
                     task.get("instance_id").and_then(util::value_as_i64).unwrap_or(0)
                 } else { body_id(body, "instance_id").unwrap_or(0) };
                 if iid <= 0 || fetch_instance(&mut conn, &auth.tenant_id, iid).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
@@ -655,7 +677,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         }).unwrap_or(0);
         if ["complete", "claim", "reject", "refuse", "return", "resubmit", "unClaim", "transfer", "delegate"].contains(&action) {
             if task_id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
-            let task = match fetch_by_pk(&mut conn, table, pk, task_id).await { Ok(Some(r)) => r, _ => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+            let task = match fetch_scoped(&mut conn, table, pk, task_id, &auth.tenant_id).await { Ok(Some(r)) => r, _ => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
             let comment = body.get("comment").and_then(Value::as_str).unwrap_or("").to_string();
             let decision = body.get("decision").and_then(Value::as_str).unwrap_or("").to_string();
             match action {
@@ -676,14 +698,14 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
                 }
                 _ => {}
             }
-            let row = fetch_by_pk(&mut conn, table, pk, task_id).await.ok().flatten().unwrap_or(Value::Null);
+            let row = fetch_scoped(&mut conn, table, pk, task_id, &auth.tenant_id).await.ok().flatten().unwrap_or(Value::Null);
             return Some(Ok(Json(ApiEnvelope::ok(row))));
         }
         if ["stopProcess", "recallProcess", "revokeProcess"].contains(&action) {
             let inst_id = body_id(body, "instance_id").or_else(|| task_id_opt(&task_id)).unwrap_or(0);
             let inst_id = if inst_id > 0 { inst_id } else {
                 let tid = body_id(body, "task_id").unwrap_or(0);
-                if tid > 0 { fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten().and_then(|r| r.get("instance_id").and_then(util::value_as_i64)).unwrap_or(0) } else { 0 }
+                if tid > 0 { fetch_scoped(&mut conn, table, pk, tid, &auth.tenant_id).await.ok().flatten().and_then(|r| r.get("instance_id").and_then(util::value_as_i64)).unwrap_or(0) } else { 0 }
             };
             if inst_id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
             let _ = fetch_instance(&mut conn, &auth.tenant_id, inst_id).await.ok().flatten().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"));
@@ -696,7 +718,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
     }
     if method == "POST" && first == "process" && segments.get(1).copied() == Some("start") {
         let def_id = segments.get(2).and_then(|s| s.parse::<i64>().ok()).or_else(|| body_id(body, "def_id")).unwrap_or(0);
-        let def = match fetch_by_pk(&mut conn, "wf_bpmn_definition", "def_id", def_id).await { Ok(Some(r)) => r, _ => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+        let def = match fetch_scoped(&mut conn, "wf_bpmn_definition", "def_id", def_id, &auth.tenant_id).await { Ok(Some(r)) => r, _ => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
         if def.get("del_flag").and_then(Value::as_str) == Some("1") { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
         let def_key = def.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
         let inst_id = next_id(&mut conn, "wf_bpmn_instance", "instance_id").await.ok()?;
@@ -729,7 +751,7 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
             let mut iid = inst_id;
             if iid <= 0 {
                 let tid = body_id(body, "task_id").unwrap_or(0);
-                if tid > 0 { iid = fetch_by_pk(&mut conn, "wf_bpmn_task", "task_id", tid).await.ok().flatten().and_then(|r| r.get("instance_id").and_then(util::value_as_i64)).unwrap_or(0); }
+                if tid > 0 { iid = fetch_scoped(&mut conn, "wf_bpmn_task", "task_id", tid, &auth.tenant_id).await.ok().flatten().and_then(|r| r.get("instance_id").and_then(util::value_as_i64)).unwrap_or(0); }
             }
             if iid <= 0 || fetch_instance(&mut conn, &auth.tenant_id, iid).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
             let _ = util::exec(&mut conn, "UPDATE wf_bpmn_instance SET status = 'STOPPED', end_time = now() WHERE tenant_id = $1 AND instance_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(iid)]).await;

@@ -1,5 +1,7 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 131 / 报表批次真实化（2026-12-24）：`batches_response` 读写 `rpt_batch`/`rpt_batch_version`/`rpt_batch_item`，覆盖批次 CRUD、版本发布、条目新增与列表、启动入队、状态机、运行期写保护与级联删除；`phase132_test.py` 22/0。
+
 > Day 130 / 报表资产真实化（2026-12-24）：`assets_response` 读写 `rpt_asset`/`rpt_asset_version`，覆盖资产 CRUD、版本发布、版本详情/元数据/文件内容、状态机、删除与引用校验；`phase131_test.py` 18/0。
 
 > Day 129 / 报表目录与 ACL 真实化（2026-12-24）：`catalogs_response` 读写 `rpt_catalog`（CRUD、防环、删除保护）；`acl_response` 读写 `rpt_acl`（授权清单读取与整表替换、输入校验）；`phase130_test.py` 23/0。

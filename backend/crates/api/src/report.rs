@@ -35,7 +35,12 @@ pub fn router() -> Router<AppState> {
         .route("/report/audit", get(dispatch))
         .route("/report/batches", get(dispatch))
         .route("/report/batches", post(dispatch))
+        .route("/report/batches/{id}", get(dispatch))
+        .route("/report/batches/{id}", put(dispatch))
+        .route("/report/batches/{id}", delete(dispatch))
         .route("/report/batches/{id}/items", get(dispatch))
+        .route("/report/batches/{id}/items", post(dispatch))
+        .route("/report/batches/{id}/versions", post(dispatch))
         .route("/report/batches/{id}/pdf", get(dispatch))
         .route("/report/batches/{id}/start", post(dispatch))
         .route("/report/batches/{id}/state", post(dispatch))
@@ -208,6 +213,9 @@ async fn handle_report(
     }
     if first == "batches" && method == "GET" && rel.ends_with("/pdf") {
         return batch_pdf_response(state, auth, rel).await;
+    }
+    if first == "batches" {
+        return batches_response(state, auth, method, rel, query, body).await;
     }
     if first == "lookups" {
         return Ok(Json(ApiEnvelope::ok(json!({ "items": [], "path": rel }))));
@@ -1789,6 +1797,144 @@ async fn assets_response(
         sqlx::query("UPDATE rpt_asset SET status = $2, update_time = now() WHERE tenant_id = $1 AND asset_id = CAST($3 AS bigint)")
             .bind(&auth.tenant_id).bind(&status).bind(asset_id).execute(&mut *conn).await?;
         return Ok(Json(ApiEnvelope::ok(fetch_asset_row(&mut conn, &auth.tenant_id, asset_id).await?.unwrap_or(Value::Null))));
+    }
+    Err(util::bad(Locale::Zh, "report.route_not_supported"))
+}
+
+// ==================== Day 131：报表批次真实 CRUD / 发布 / 条目 / 启动 / 状态 ====================
+
+const BATCH_STATES: &[&str] = &["DRAFT", "PUBLISHED", "ACTIVE", "PAUSED", "RUNNING", "COMPLETED", "ARCHIVED", "DISABLED"];
+
+async fn fetch_batch_row(conn: &mut sqlx::PgConnection, tenant: &str, batch_id: i64) -> Result<Option<Value>, ApiError> {
+    util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_batch WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint)) t",
+        &[util::opt(tenant), util::opt(batch_id)]).await.map_err(ApiError::from)
+}
+
+async fn fetch_batch_items(conn: &mut sqlx::PgConnection, tenant: &str, batch_id: i64) -> Result<Value, ApiError> {
+    util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_batch_item WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint) ORDER BY item_no ASC) t",
+        &[util::opt(tenant), util::opt(batch_id)]).await.map(|v| json!(v)).map_err(ApiError::from)
+}
+
+async fn batches_response(
+    state: &AppState,
+    auth: &AuthContext,
+    method: &str,
+    rel: &str,
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await?;
+    let segments: Vec<&str> = rel.split('/').collect();
+    let get_q = |key: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v.to_string()).unwrap_or_default();
+    if segments.len() == 1 && method == "GET" {
+        let page = query_i64(query, "page", 1).max(1);
+        let page_size = query_i64(query, "pageSize", 10).clamp(1, 500);
+        let offset = (page - 1) * page_size;
+        let status = get_q("status"); let keyword = get_q("keyword");
+        let items = util::rows(&mut conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_batch WHERE tenant_id = $1 \
+             AND ($2 = '' OR status = $2) AND ($3 = '' OR code ILIKE '%' || $3 || '%' OR name ILIKE '%' || $3 || '%') \
+             ORDER BY batch_id DESC LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t",
+            &[util::opt(&auth.tenant_id), util::opt(&status), util::opt(&keyword), util::opt(page_size), util::opt(offset)]).await?;
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rpt_batch WHERE tenant_id = $1 AND ($2 = '' OR status = $2) AND ($3 = '' OR code ILIKE '%' || $3 || '%' OR name ILIKE '%' || $3 || '%')")
+            .bind(&auth.tenant_id).bind(&status).bind(&keyword).fetch_one(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "page": page, "pageSize": page_size}))));
+    }
+    if segments.len() == 1 && method == "POST" {
+        let code = body_text(body, &["code"]).unwrap_or_default();
+        let name = body_text(body, &["name"]).unwrap_or_default();
+        if code.trim().is_empty() || name.trim().is_empty() { return Err(util::bad(Locale::Zh, "report.batch.code_name_required")); }
+        let definition = body_text(body, &["definitionJson", "definition_json", "definition"]).unwrap_or_else(|| "{}".to_string());
+        if serde_json::from_str::<Value>(&definition).is_err() { return Err(util::bad(Locale::Zh, "report.invalid_definition")); }
+        let status = body_text(body, &["status"]).unwrap_or_else(|| "DRAFT".to_string());
+        if !BATCH_STATES.contains(&status.as_str()) { return Err(util::bad(Locale::Zh, "report.invalid_status")); }
+        let id = next_table_id(&mut conn, "SELECT COALESCE(MAX(batch_id), 0) + 1 FROM rpt_batch").await?;
+        sqlx::query("INSERT INTO rpt_batch (batch_id, tenant_id, code, name, definition_json, revision, published_version_id, status, create_dept, create_by, update_time) \
+            VALUES (CAST($1 AS bigint), $2, $3, $4, $5, 1, NULL, $6, CAST($7 AS bigint), CAST($7 AS bigint), now())")
+            .bind(id).bind(&auth.tenant_id).bind(&code).bind(&name).bind(&definition).bind(&status).bind(&auth.user_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(fetch_batch_row(&mut conn, &auth.tenant_id, id).await?.unwrap_or(Value::Null))));
+    }
+    let Some(batch_id) = path_id(&segments, 1) else { return Err(util::not_found(Locale::Zh, "bill.not_found")); };
+    let existing = fetch_batch_row(&mut conn, &auth.tenant_id, batch_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let cur_status = existing.get("status").and_then(Value::as_str).unwrap_or("DRAFT").to_string();
+    if segments.len() == 2 && method == "GET" {
+        let versions = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT version_id, version_no, checksum, create_time FROM rpt_batch_version WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint) ORDER BY version_no DESC) t",
+            &[util::opt(&auth.tenant_id), util::opt(batch_id)]).await?;
+        let items = fetch_batch_items(&mut conn, &auth.tenant_id, batch_id).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"batch": existing, "versions": versions, "items": items}))));
+    }
+    if segments.len() == 2 && method == "PUT" {
+        if cur_status == "RUNNING" { return Err(util::bad(Locale::Zh, "report.batch.running_readonly")); }
+        let code = body_text(body, &["code"]).unwrap_or_else(|| existing.get("code").and_then(Value::as_str).unwrap_or("").to_string());
+        let name = body_text(body, &["name"]).unwrap_or_else(|| existing.get("name").and_then(Value::as_str).unwrap_or("").to_string());
+        let definition = body_text(body, &["definitionJson", "definition_json", "definition"]).unwrap_or_else(|| existing.get("definition_json").and_then(Value::as_str).unwrap_or("{}").to_string());
+        if serde_json::from_str::<Value>(&definition).is_err() { return Err(util::bad(Locale::Zh, "report.invalid_definition")); }
+        sqlx::query("UPDATE rpt_batch SET code = $2, name = $3, definition_json = $4, revision = revision + 1, update_time = now() WHERE tenant_id = $1 AND batch_id = CAST($5 AS bigint)")
+            .bind(&auth.tenant_id).bind(&code).bind(&name).bind(&definition).bind(batch_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(fetch_batch_row(&mut conn, &auth.tenant_id, batch_id).await?.unwrap_or(Value::Null))));
+    }
+    if segments.len() == 2 && method == "DELETE" {
+        if cur_status == "RUNNING" { return Err(util::bad(Locale::Zh, "report.batch.running_readonly")); }
+        sqlx::query("DELETE FROM rpt_batch_item WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint)").bind(&auth.tenant_id).bind(batch_id).execute(&mut *conn).await?;
+        sqlx::query("DELETE FROM rpt_batch_version WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint)").bind(&auth.tenant_id).bind(batch_id).execute(&mut *conn).await?;
+        sqlx::query("DELETE FROM rpt_batch WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint)").bind(&auth.tenant_id).bind(batch_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"deleted": 1, "batchId": batch_id}))));
+    }
+    if segments.len() == 3 && segments[2] == "versions" && method == "POST" {
+        let definition = existing.get("definition_json").and_then(Value::as_str).unwrap_or("{}").to_string();
+        if serde_json::from_str::<Value>(&definition).is_err() { return Err(util::bad(Locale::Zh, "report.invalid_definition")); }
+        let next_no: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(version_no), 0) + 1 FROM rpt_batch_version WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint)")
+            .bind(&auth.tenant_id).bind(batch_id).fetch_one(&mut *conn).await?;
+        let version_id = next_table_id(&mut conn, "SELECT COALESCE(MAX(version_id), 0) + 1 FROM rpt_batch_version").await?;
+        let checksum: String = sqlx::query_scalar("SELECT md5($1)").bind(&definition).fetch_one(&mut *conn).await.unwrap_or_default();
+        sqlx::query("INSERT INTO rpt_batch_version (version_id, batch_id, tenant_id, version_no, definition_json, dependency_json, checksum, create_by, create_time) \
+            VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, $7, CAST($8 AS bigint), now())")
+            .bind(version_id).bind(batch_id).bind(&auth.tenant_id).bind(next_no).bind(&definition).bind("[]").bind(&checksum).bind(&auth.user_id).execute(&mut *conn).await?;
+        sqlx::query("UPDATE rpt_batch SET published_version_id = CAST($3 AS bigint), status = 'PUBLISHED', update_time = now() WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint)")
+            .bind(&auth.tenant_id).bind(batch_id).bind(version_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"versionId": version_id, "versionNo": next_no, "checksum": checksum, "batch": fetch_batch_row(&mut conn, &auth.tenant_id, batch_id).await?.unwrap_or(Value::Null)}))));
+    }
+    if segments.len() == 3 && segments[2] == "items" {
+        if method == "GET" {
+            let items = fetch_batch_items(&mut conn, &auth.tenant_id, batch_id).await?;
+            let total = items.as_array().map(|a| a.len()).unwrap_or(0);
+            return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total}))));
+        }
+        if method == "POST" {
+            if ["ARCHIVED", "DISABLED", "COMPLETED"].contains(&cur_status.as_str()) { return Err(util::bad(Locale::Zh, "report.batch.not_editable")); }
+            let rv = body_i64(body, &["reportVersionId", "report_version_id"]).unwrap_or(0);
+            if rv <= 0 { return Err(util::bad(Locale::Zh, "report.batch.report_version_required")); }
+            let params = body_text(body, &["parametersJson", "parameters_json", "parameters"]).unwrap_or_else(|| "{}".to_string());
+            if serde_json::from_str::<Value>(&params).is_err() { return Err(util::bad(Locale::Zh, "report.batch.invalid_parameters")); }
+            let item_no: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(item_no), 0) + 1 FROM rpt_batch_item WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint)")
+                .bind(&auth.tenant_id).bind(batch_id).fetch_one(&mut *conn).await?;
+            sqlx::query("INSERT INTO rpt_batch_item (batch_id, tenant_id, item_no, report_version_id, parameters_json, job_id, state, error_code) \
+                VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, NULL, 'PENDING', NULL)")
+                .bind(batch_id).bind(&auth.tenant_id).bind(item_no).bind(rv).bind(&params).execute(&mut *conn).await?;
+            let item = util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_batch_item WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint) AND item_no = CAST($3 AS bigint)) t",
+                &[util::opt(&auth.tenant_id), util::opt(batch_id), util::opt(item_no)]).await.map_err(ApiError::from)?.unwrap_or(Value::Null);
+            return Ok(Json(ApiEnvelope::ok(item)));
+        }
+    }
+    if segments.len() == 3 && segments[2] == "start" && method == "POST" {
+        if ["ARCHIVED", "DISABLED", "RUNNING"].contains(&cur_status.as_str()) { return Err(util::bad(Locale::Zh, "report.batch.not_startable")); }
+        let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rpt_batch_item WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint) AND state = 'PENDING'")
+            .bind(&auth.tenant_id).bind(batch_id).fetch_one(&mut *conn).await?;
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rpt_batch_item WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint)")
+            .bind(&auth.tenant_id).bind(batch_id).fetch_one(&mut *conn).await?;
+        if total == 0 { return Err(util::bad(Locale::Zh, "report.batch.no_items")); }
+        sqlx::query("UPDATE rpt_batch_item SET state = 'QUEUED', error_code = NULL WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint) AND state = 'PENDING'")
+            .bind(&auth.tenant_id).bind(batch_id).execute(&mut *conn).await?;
+        sqlx::query("UPDATE rpt_batch SET status = 'RUNNING', update_time = now() WHERE tenant_id = $1 AND batch_id = CAST($2 AS bigint)")
+            .bind(&auth.tenant_id).bind(batch_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"batchId": batch_id, "state": "RUNNING", "items": total, "queued": pending, "batch": fetch_batch_row(&mut conn, &auth.tenant_id, batch_id).await?.unwrap_or(Value::Null)}))));
+    }
+    if segments.len() == 3 && segments[2] == "state" && method == "POST" {
+        let status = body_text(body, &["status"]).unwrap_or_default().to_uppercase();
+        if !BATCH_STATES.contains(&status.as_str()) { return Err(util::bad(Locale::Zh, "report.invalid_status")); }
+        sqlx::query("UPDATE rpt_batch SET status = $2, update_time = now() WHERE tenant_id = $1 AND batch_id = CAST($3 AS bigint)")
+            .bind(&auth.tenant_id).bind(&status).bind(batch_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(fetch_batch_row(&mut conn, &auth.tenant_id, batch_id).await?.unwrap_or(Value::Null))));
     }
     Err(util::bad(Locale::Zh, "report.route_not_supported"))
 }

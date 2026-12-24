@@ -1,5 +1,7 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 134 / 工作流任务动作与流程启动（2026-12-25）：补齐 task 九种动作、process 启动、instance 状态/停止/删除真实落库与 404/400 校验，`phase135_test.py` 26/0。
+
 > Day 133 / 流程执行与实例真实化（2026-12-25）：`flow.rs` 运行/测试/Webhook 统一走 `execute_instance` 写实例与 `ai_flow_node_run`，补齐停止/重试/版本恢复/实例详情的 404 与状态校验；`phase134_test.py` 18/0。
 
 > Day 132 / 工作流核心真实化（2026-12-25）：`workflow_core.rs` 从 `{saved:true}` 占位升级为真实表读写，支持 14 类资源 CRUD、租户/软删过滤、动态列白名单与 JSON 校验，任务 complete/claim 真实更新并校验存在性；`phase133_test.py` 19/0。

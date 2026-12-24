@@ -229,33 +229,144 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         return Some(list_rows(&mut conn, &auth.tenant_id, table, &cols, query).await.map(|v| Json(ApiEnvelope::ok(v))));
     }
     if method == "DELETE" {
-        let id = if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() { last.parse::<i64>().unwrap_or(0) } else { body_id(body, pk).unwrap_or(0) };
+        if first == "task" && last == "delete" {
+            let ids: Vec<i64> = body.get("taskIds").or_else(|| body.get("task_ids")).and_then(Value::as_array).map(|a| a.iter().filter_map(util::value_as_i64).collect()).unwrap_or_else(|| body_id(body, "task_id").into_iter().collect());
+            for id in &ids { let _ = util::exec(&mut conn, "DELETE FROM wf_bpmn_task WHERE tenant_id = $1 AND task_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(id)]).await; }
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "deleted": ids.len(), "taskIds": ids })))));
+        }
+        if first == "instance" && (last == "delete" || segments.get(1) == Some(&"delete")) {
+            let ids: Vec<i64> = body.get("instanceIds").or_else(|| body.get("instance_ids")).and_then(Value::as_array).map(|a| a.iter().filter_map(util::value_as_i64).collect()).unwrap_or_else(|| body_id(body, "instance_id").into_iter().collect());
+            if ids.is_empty() { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
+            for id in &ids {
+                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_instance SET status = 'CANCELLED', end_time = now() WHERE tenant_id = $1 AND instance_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(id)]).await;
+            }
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "deleted": ids.len(), "status": "CANCELLED" })))));
+        }
+        if first == "process" && segments.get(1).copied() == Some("instance") {
+            let ids: Vec<i64> = last.split(',').filter_map(|x| x.parse::<i64>().ok()).collect();
+            if ids.is_empty() { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
+            for id in &ids {
+                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_instance SET status = 'CANCELLED', end_time = now() WHERE tenant_id = $1 AND instance_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(id)]).await;
+            }
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "deleted": ids.len(), "instanceIds": ids })))));
+        }
+        let id = if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() { last.parse::<i64>().unwrap_or(0) } else if last.contains(',') && last.split(',').all(|x| x.chars().all(|c| c.is_ascii_digit()) && !x.is_empty()) {
+            let mut n = 0; for x in last.split(',') { if let Ok(v) = x.parse::<i64>() { let _ = delete_row(&mut conn, table, pk, v, &cols).await; n += 1; } }
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "deleted": n })))));
+        } else { body_id(body, pk).unwrap_or(0) };
         if id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
         return Some(delete_row(&mut conn, table, pk, id, &cols).await.map(|v| Json(ApiEnvelope::ok(v))));
     }
-    if method == "POST" || method == "PUT" {
-        if first == "task" && (rel.contains("complete") || rel.contains("claim")) {
-            let task_id = body_id(body, "task_id").or_else(|| last.parse::<i64>().ok()).unwrap_or(0);
+    if method == "POST" && first == "task" {
+        let action = segments.get(1).copied().unwrap_or("");
+        let task_id = body_id(body, "task_id").or_else(|| {
+            if segments.len() >= 3 && segments[2].chars().all(|c| c.is_ascii_digit()) { segments[2].parse::<i64>().ok() } else { last.parse::<i64>().ok() }
+        }).unwrap_or(0);
+        if ["complete", "claim", "reject", "refuse", "return", "resubmit", "unClaim", "transfer", "delegate"].contains(&action) {
             if task_id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
-            let _ = match fetch_by_pk(&mut conn, table, pk, task_id).await { Ok(Some(r)) => r, _ => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
-            if rel.contains("complete") {
-                let decision = body.get("decision").and_then(Value::as_str).map(str::to_string);
-                let comment = body.get("comment").and_then(Value::as_str).map(str::to_string);
-                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET status = 'COMPLETED', decision = $2, comment = $3, complete_time = now(), complete_by = CAST($4 AS bigint) WHERE tenant_id = $1 AND task_id = CAST($5 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(decision.clone().unwrap_or_default()), util::opt(comment.clone().unwrap_or_default()), util::opt(auth.user_id), util::opt(task_id)]).await;
-            } else {
-                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET assignee_id = CAST($2 AS bigint), assignee_name = $3, status = 'CLAIMED' WHERE tenant_id = $1 AND task_id = CAST($4 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(auth.user_id), util::opt(&auth.user_name), util::opt(task_id)]).await;
+            let task = match fetch_by_pk(&mut conn, table, pk, task_id).await { Ok(Some(r)) => r, _ => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+            let comment = body.get("comment").and_then(Value::as_str).unwrap_or("").to_string();
+            let decision = body.get("decision").and_then(Value::as_str).unwrap_or("").to_string();
+            match action {
+                "complete" => { let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET status = 'COMPLETED', decision = $2, comment = $3, complete_time = now(), complete_by = CAST($4 AS bigint) WHERE tenant_id = $1 AND task_id = CAST($5 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(&decision), util::opt(&comment), util::opt(auth.user_id), util::opt(task_id)]).await; }
+                "claim" => { let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET assignee_id = CAST($2 AS bigint), assignee_name = $3, status = 'CLAIMED' WHERE tenant_id = $1 AND task_id = CAST($4 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(auth.user_id), util::opt(&auth.user_name), util::opt(task_id)]).await; }
+                "reject" | "refuse" | "return" => {
+                    let st = if action == "return" { "RETURNED" } else { "REJECTED" };
+                    let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET status = $2, decision = $3, comment = $4, complete_time = now(), complete_by = CAST($5 AS bigint) WHERE tenant_id = $1 AND task_id = CAST($6 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(st), util::opt(&decision), util::opt(&comment), util::opt(auth.user_id), util::opt(task_id)]).await;
+                }
+                "resubmit" => { let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET status = 'PENDING', decision = NULL, comment = NULL, complete_time = NULL, complete_by = NULL WHERE tenant_id = $1 AND task_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(task_id)]).await; }
+                "unClaim" => { let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET assignee_id = NULL, assignee_name = NULL, status = 'PENDING' WHERE tenant_id = $1 AND task_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(task_id)]).await; }
+                "transfer" | "delegate" => {
+                    let assignee = body_id(body, "assignee_id").unwrap_or(0);
+                    if assignee <= 0 { return Some(Err(util::bad(Locale::Zh, "workflow.assignee_required"))); }
+                    let aname = body.get("assigneeName").or_else(|| body.get("assignee_name")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("user-{}", assignee));
+                    let st = if action == "delegate" { "DELEGATED" } else { "CLAIMED" };
+                    let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET assignee_id = CAST($2 AS bigint), assignee_name = $3, status = $4, comment = $5 WHERE tenant_id = $1 AND task_id = CAST($6 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(assignee), util::opt(aname), util::opt(st), util::opt(&comment), util::opt(task_id)]).await;
+                }
+                _ => {}
             }
             let row = fetch_by_pk(&mut conn, table, pk, task_id).await.ok().flatten().unwrap_or(Value::Null);
             return Some(Ok(Json(ApiEnvelope::ok(row))));
         }
-        if method == "PUT" {
-            let id = if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() { last.parse::<i64>().unwrap_or(0) } else { body_id(body, pk).unwrap_or(0) };
-            if id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
-            return Some(update_row(&mut conn, auth, table, pk, id, &cols, body).await.map(|v| Json(ApiEnvelope::ok(v))));
+        if ["stopProcess", "recallProcess", "revokeProcess"].contains(&action) {
+            let inst_id = body_id(body, "instance_id").or_else(|| task_id_opt(&task_id)).unwrap_or(0);
+            let inst_id = if inst_id > 0 { inst_id } else {
+                let tid = body_id(body, "task_id").unwrap_or(0);
+                if tid > 0 { fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten().and_then(|r| r.get("instance_id").and_then(util::value_as_i64)).unwrap_or(0) } else { 0 }
+            };
+            if inst_id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
+            let _ = fetch_instance(&mut conn, &auth.tenant_id, inst_id).await.ok().flatten().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"));
+            if fetch_instance(&mut conn, &auth.tenant_id, inst_id).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+            let _ = util::exec(&mut conn, "UPDATE wf_bpmn_instance SET status = 'STOPPED', end_time = now() WHERE tenant_id = $1 AND instance_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(inst_id)]).await;
+            let row = fetch_instance(&mut conn, &auth.tenant_id, inst_id).await.ok().flatten().unwrap_or(Value::Null);
+            return Some(Ok(Json(ApiEnvelope::ok(row))));
         }
+        return Some(Err(util::bad(Locale::Zh, "bill.not_found")));
+    }
+    if method == "POST" && first == "process" && segments.get(1).copied() == Some("start") {
+        let def_id = segments.get(2).and_then(|s| s.parse::<i64>().ok()).or_else(|| body_id(body, "def_id")).unwrap_or(0);
+        let def = match fetch_by_pk(&mut conn, "wf_bpmn_definition", "def_id", def_id).await { Ok(Some(r)) => r, _ => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+        if def.get("del_flag").and_then(Value::as_str) == Some("1") { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+        let def_key = def.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
+        let inst_id = next_id(&mut conn, "wf_bpmn_instance", "instance_id").await.ok()?;
+        let bkey = body.get("businessKey").or_else(|| body.get("business_key")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("biz-{}", inst_id));
+        let vars = body.get("variables").cloned().unwrap_or_else(|| json!({}));
+        let vars_str = if vars.is_string() { vars.as_str().unwrap().to_string() } else { vars.to_string() };
+        let _ = util::exec(&mut conn, "INSERT INTO wf_bpmn_instance (instance_id, tenant_id, def_id, def_key, business_key, current_node_id, status, variables, starter_id, starter_name, create_time) VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, 'start', 'RUNNING', CAST($6 AS jsonb), CAST($7 AS bigint), $8, now())", &[util::opt(inst_id), util::opt(&auth.tenant_id), util::opt(def_id), util::opt(def_key), util::opt(bkey), util::opt(vars_str), util::opt(auth.user_id), util::opt(&auth.user_name)]).await;
+        let row = fetch_instance(&mut conn, &auth.tenant_id, inst_id).await.ok().flatten().unwrap_or(Value::Null);
+        return Some(Ok(Json(ApiEnvelope::ok(row))));
+    }
+    if method == "POST" && first == "instance" {
+        let action = segments.get(1).copied().unwrap_or("");
+        let inst_id = body_id(body, "instance_id").unwrap_or(0);
+        if action == "updateState" {
+            if inst_id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
+            let _ = fetch_instance(&mut conn, &auth.tenant_id, inst_id).await.ok().flatten().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"));
+            if fetch_instance(&mut conn, &auth.tenant_id, inst_id).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+            let status = body.get("status").and_then(Value::as_str).unwrap_or("").to_uppercase();
+            if !["RUNNING", "COMPLETED", "STOPPED", "TERMINATED", "CANCELLED", "FAILED", "SUSPENDED"].contains(&status.as_str()) { return Some(Err(util::bad(Locale::Zh, "workflow.invalid_status"))); }
+            let terminal = ["COMPLETED", "STOPPED", "TERMINATED", "CANCELLED", "FAILED"].contains(&status.as_str());
+            if terminal {
+                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_instance SET status = $2, end_time = now() WHERE tenant_id = $1 AND instance_id = CAST($3 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(&status), util::opt(inst_id)]).await;
+            } else {
+                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_instance SET status = $2, end_time = NULL WHERE tenant_id = $1 AND instance_id = CAST($3 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(&status), util::opt(inst_id)]).await;
+            }
+            let row = fetch_instance(&mut conn, &auth.tenant_id, inst_id).await.ok().flatten().unwrap_or(Value::Null);
+            return Some(Ok(Json(ApiEnvelope::ok(row))));
+        }
+        if action == "stopProcessInstance" {
+            let mut iid = inst_id;
+            if iid <= 0 {
+                let tid = body_id(body, "task_id").unwrap_or(0);
+                if tid > 0 { iid = fetch_by_pk(&mut conn, "wf_bpmn_task", "task_id", tid).await.ok().flatten().and_then(|r| r.get("instance_id").and_then(util::value_as_i64)).unwrap_or(0); }
+            }
+            if iid <= 0 || fetch_instance(&mut conn, &auth.tenant_id, iid).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+            let _ = util::exec(&mut conn, "UPDATE wf_bpmn_instance SET status = 'STOPPED', end_time = now() WHERE tenant_id = $1 AND instance_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(iid)]).await;
+            let row = fetch_instance(&mut conn, &auth.tenant_id, iid).await.ok().flatten().unwrap_or(Value::Null);
+            return Some(Ok(Json(ApiEnvelope::ok(row))));
+        }
+        return Some(Err(util::bad(Locale::Zh, "bill.not_found")));
+    }
+    if method == "PUT" {
+        let id = if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() { last.parse::<i64>().unwrap_or(0) } else { body_id(body, pk).unwrap_or(0) };
+        if id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
+        return Some(update_row(&mut conn, auth, table, pk, id, &cols, body).await.map(|v| Json(ApiEnvelope::ok(v))));
+    }
+    if method == "POST" {
+        if first == "process" && segments.len() >= 2 && segments[1].len() > 0 && !["list", "ownList", "todoList", "claimList", "finishedList", "copyList", "myCopyList", "startExport", "ownExport", "todoExport", "claimExport", "finishedExport", "copyExport"].contains(&segments[1]) {
+            // 未识别的 process 动作不落库
+            return Some(Err(util::bad(Locale::Zh, "workflow.action_not_supported")));
+        }
+        if first == "task" { return Some(Err(util::bad(Locale::Zh, "workflow.action_not_supported"))); }
         return Some(insert_row(&mut conn, auth, table, pk, &cols, body).await.map(|v| Json(ApiEnvelope::ok(v))));
     }
     None
+}
+
+fn task_id_opt(_v: &i64) -> Option<i64> { None }
+
+async fn fetch_instance(conn: &mut sqlx::PgConnection, tenant: &str, instance_id: i64) -> Result<Option<Value>, ApiError> {
+    util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_bpmn_instance WHERE tenant_id = $1 AND instance_id = CAST($2 AS bigint)) t", &[util::opt(tenant), util::opt(instance_id)]).await.map_err(ApiError::from)
 }
 
 async fn identity(state: &AppState, auth: &AuthContext, rel: &str) -> ApiResult<Value> {

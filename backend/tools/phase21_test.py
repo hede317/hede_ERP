@@ -130,9 +130,9 @@ check("menu namespace keys 417", (ns.get("menu") or {}).get("keys", 0) >= 417, {
 
 st, r = call("/getRouters?lang=zh", token=admin)
 az = router_paths(r.get("data") or [])
-check("admin routers include 9 new wm pages (410 leaf)", all(p in az for p in [
+check("admin routers include 9 new wm pages (448 leaf)", all(p in az for p in [
     "/wm/warehouse", "/wm/storage-area", "/wm/storage-location", "/wm/arrival-notice", "/wm/putaway-rule",
-    "/wm/picking-rule", "/wm/barcode", "/wm/sn-archive", "/wm/report"]) and len(az) == 410, (len(az), sorted(az.keys())[-12:]))
+    "/wm/picking-rule", "/wm/barcode", "/wm/sn-archive", "/wm/report"]) and len(az) == 448, (len(az), sorted(az.keys())[-12:]))
 check("admin zh titles localized", az.get("/wm/warehouse") == "仓库设置" and az.get("/wm/arrival-notice") == "到货通知" and az.get("/wm/report") == "库存报表", {k: az.get(k) for k in ["/wm/warehouse", "/wm/arrival-notice", "/wm/report"]})
 st, r = call("/getRouters?lang=en", token=admin)
 ae = router_paths(r.get("data") or [])

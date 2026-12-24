@@ -170,7 +170,7 @@ def main():
     check("menu namespace keys 417", (ns.get("menu") or {}).get("keys", 0) >= 417, (ns.get("menu") or {}).get("keys"))
     st, r = call("/getRouters?lang=zh", token=admin)
     az = router_paths(r.get("data") or [])
-    check("admin routers include 3 new wm pages (717 leaf)", "/wm/production-issue" in az and "/wm/production-receipt" in az and "/wm/batch-ledger" in az and len(az) == 717, (len(az), az.get("/wm/production-issue"), az.get("/wm/production-receipt"), az.get("/wm/batch-ledger")))
+    check("admin routers include 3 new wm pages (725 leaf)", "/wm/production-issue" in az and "/wm/production-receipt" in az and "/wm/batch-ledger" in az and len(az) == 725, (len(az), az.get("/wm/production-issue"), az.get("/wm/production-receipt"), az.get("/wm/batch-ledger")))
     check("admin zh titles localized", az.get("/wm/production-issue") == "生产发料" and az.get("/wm/production-receipt") == "生产入库" and az.get("/wm/batch-ledger") == "批次台账", (az.get("/wm/production-issue"), az.get("/wm/production-receipt"), az.get("/wm/batch-ledger")))
     st, r = call("/getRouters?lang=en", token=admin)
     ae = router_paths(r.get("data") or [])

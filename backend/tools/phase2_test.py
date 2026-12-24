@@ -76,7 +76,7 @@ def main():
     check("buyer roles & perms", info_b["data"]["roles"] == ["buyer"] and "pu:order:list" in info_b["data"]["permissions"] and "fin:voucher:list" not in info_b["data"]["permissions"], info_b["data"])
     _, ra = call("/getRouters?lang=zh", token=admin)
     groups = [r["path"] for r in ra["data"]]
-    check("admin routers 27 top / 572 pages", len(ra["data"]) == 27 and page_count(ra["data"]) == 572, (groups, page_count(ra["data"])))
+    check("admin routers 28 top / 581 pages", len(ra["data"]) == 28 and page_count(ra["data"]) == 581, (groups, page_count(ra["data"])))
     check("admin routers have pu/prd/system-users", "/pu" in groups and "/prd" in groups and any(c["path"] == "/system/users" for r in ra["data"] for c in r.get("children", [])), groups)
     _, rb = call("/getRouters?lang=en", token=buyer)
     b_groups = [r["path"] for r in rb["data"]]

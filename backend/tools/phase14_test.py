@@ -397,7 +397,7 @@ check("admin routers zh include 字段权限 / 在线用户 / 缓存监控", all
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 27 groups / 572 pages", st == 200 and len(data) == 27 and leaf == 572, (len(data), leaf))
+check("admin routers 28 groups / 581 pages", st == 200 and len(data) == 28 and leaf == 581, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("admin routers en localized (Field Permissions / Online Users / Cache Monitor)", all(x in atxt for x in ["Field Permissions", "Online Users", "Cache Monitor"]), atxt[:160])
 st, r = call("/getRouters", token=finance, lang="zh")

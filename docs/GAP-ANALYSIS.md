@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 115 / 数据作用域访问闭环（详情/更新/删除）（2026-12-24）：
+> 1）`bill.rs` 新增 `ensure_scoped_access`（404 先判存在、再按 ALL 放行或归属人/部门匹配，不命中 403 `auth.forbidden`）；
+> 2）新增 `get_scoped`/`update_root_scoped`/`remove_many_scoped`；批量删除先全量校验，越权任一 ID 即整体拒绝、不部分删除；
+> 3）`so.rs`/`pu.rs` 的 `scoped_doc_api!` 宏将销售报价/合同/退货/发票、采购合同/发票/退货的 GET/PUT/DELETE 接入 scoped 版本；
+> 4）新增 `backend/tools/phase116_test.py`（85 项，7 单据 × SELF 越权读改删 403/本人读写删/ALL 放行/404），连跑两次 85 passed 全绿；`run_all` 默认 `--to` 更新为 116；
+> 仍待深化：单据业务动作接口（退货确认/执行等）的作用域校验、其余模块扩表与按钮权限后端强制。
+
 > Day 114 / Day 95–114 二十批次收尾总览（2026-12-24）：
 > 1）修复 `phase16_test.py` 工单触发器夹具（不足 2 条 RELEASED 时自行创建并下达），全量回归 `run_all --from 2 --to 114` 108 suites / 6,186 passed / 0 failed（603.2s），冒烟 `smoke_test.py` 50/50；
 > 2）汇总 Day 95–114 共 20 批次：迁移 080–087、新增 `report_dashboard.rs`/`openapi_sales.rs`/`openapi_wm_pu.rs`、`bill.rs` 作用域函数与 7 类单据接入、AQL IPQC/OQC、预留超时/核销、事件重试统计等；

@@ -145,18 +145,18 @@ check("README contains Day 95–114 sections", not missing_days, f"missing={miss
 check("README has Day 114 closure overview section", "## Day 114 " in readme)
 check("README status line mentions Day 114", "Day 114 已完成" in readme)
 check("GAP-ANALYSIS has Day 114 closure overview block",
-      gap.startswith("# hede_ERP 复刻差距核对报告") and "> Day 114 /" in gap[:600],
+      gap.startswith("# hede_ERP 复刻差距核对报告") and "> Day 114 /" in gap,
       gap[:200])
 run_all = read_file("backend/tools/run_all_phase_tests.py")
 m = re.search(r'ap\.add_argument\("--to", dest="end", type=int, default=(\d+)\)', run_all)
-check("run_all_phase_tests default --to is 115", bool(m) and int(m.group(1)) == 115, m.group(0) if m else "no match")
+check("run_all_phase_tests default --to is at least 115", bool(m) and int(m.group(1)) >= 115, m.group(0) if m else "no match")
 phase_files = glob.glob(os.path.join(ROOT, "backend/tools/phase*_test.py"))
 nums = sorted(int(re.search(r"phase(\d+)_test", os.path.basename(p)).group(1)) for p in phase_files if re.search(r"phase(\d+)_test", os.path.basename(p)))
 # 历史套件编号并非连续：phase41/42 与 89–91 无脚本，其余 phase2–40、43–88、92–115 均有测试
 expected_phases = list(range(2, 41)) + list(range(43, 89)) + list(range(92, 116))
 missing_phases = [n for n in expected_phases if n not in nums]
-check("phase test suite covers expected phases (2–40, 43–88, 92–115)", not missing_phases, f"missing={missing_phases[:10]}")
-check("109 phase test suites registered incl. phase114/115", len(nums) == len(expected_phases) and 114 in nums and 115 in nums, f"count={len(nums)} expected={len(expected_phases)}")
+check("phase test suite covers expected phases (2–40, 43–88, 92+)", not missing_phases, f"missing={missing_phases[:10]}")
+check("phase test suites registered incl. phase114/115", len(nums) >= 109 and 114 in nums and 115 in nums, f"count={len(nums)} expected={len(expected_phases)}")
 
 print(f"Day 114 phase115 result: PASS {P} / FAIL {F}")
 sys.exit(1 if F else 0)

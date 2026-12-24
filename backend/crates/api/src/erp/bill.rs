@@ -1271,6 +1271,48 @@ macro_rules! bill_api {
 }
 
 
+/// Day 115：单据级作用域校验——记录存在但不在当前用户数据作用域内返回 403 auth.forbidden，不存在返回 404 bill.not_found。
+async fn ensure_scoped_access(
+    conn: &mut PgConnection,
+    pool: &sqlx::PgPool,
+    locale: Locale,
+    spec: &BillSpec,
+    id: i64,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    resource: &str,
+    owner_col: &str,
+    dept_col: &str,
+) -> Result<(), ApiError> {
+    let exists_sql = format!(
+        "SELECT 1::text FROM {} WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{}",
+        spec.table,
+        spec.pk,
+        tenant_and(spec.table, tenant)
+    );
+    if util::scalar(conn, &exists_sql, &[util::opt(id)]).await?.is_none() {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    let (owners, depts) = crate::rbac::scoped_owners(pool, auth, resource).await;
+    if owners.is_none() && depts.is_none() {
+        return Ok(());
+    }
+    let u = crate::rbac::ids_literal(owners);
+    let d = crate::rbac::ids_literal(depts);
+    let scope_sql = format!(
+        "SELECT 1::text FROM {} WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{} AND ({} = ANY(CAST($2 AS bigint[])) OR (CAST($3 AS bigint[]) IS NOT NULL AND {} = ANY(CAST($3 AS bigint[]))))",
+        spec.table,
+        spec.pk,
+        tenant_and(spec.table, tenant),
+        owner_col,
+        dept_col
+    );
+    if util::scalar(conn, &scope_sql, &[util::opt(id), u, d]).await?.is_none() {
+        return Err(util::forbidden(locale, "auth.forbidden"));
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Day 113：带行级数据作用域的通用单据查询 / 导出 / 创建（sales / purchase 文档第二轮）
 // ---------------------------------------------------------------------------
@@ -1428,4 +1470,82 @@ pub async fn create_scoped(
     let row = detail(conn, locale, spec, id, tenant).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(row)))
+}
+
+
+/// Day 115：详情 + 行级数据作用域校验（越权 403）。
+pub async fn get_scoped(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    id: i64,
+    spec: &'static BillSpec,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    resource: &str,
+    owner_col: &str,
+    dept_col: &str,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    ensure_scoped_access(&mut conn, &state.pool, locale, spec, id, tenant, auth, resource, owner_col, dept_col).await?;
+    drop(conn);
+    get(State(state), headers, query, id, spec, tenant).await
+}
+
+/// Day 115：按主键更新（body 携带 pk）+ 行级数据作用域校验。
+pub async fn update_root_scoped(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    body: Value,
+    spec: &'static BillSpec,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    resource: &str,
+    owner_col: &str,
+    dept_col: &str,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let id = body
+        .get(&camel(spec.pk))
+        .or_else(|| body.get(spec.pk))
+        .and_then(util::value_as_i64)
+        .ok_or_else(|| util::bad(locale, "bill.required"))?;
+    let mut conn = state.pool.acquire().await?;
+    ensure_scoped_access(&mut conn, &state.pool, locale, spec, id, tenant, auth, resource, owner_col, dept_col).await?;
+    drop(conn);
+    update_root(State(state), headers, query, body, spec, tenant).await
+}
+
+/// Day 115：批量删除（逗号分隔主键）+ 逐个行级数据作用域校验，任一越权整体拒绝。
+pub async fn remove_many_scoped(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    ids: String,
+    spec: &'static BillSpec,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    resource: &str,
+    owner_col: &str,
+    dept_col: &str,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let parsed: Result<Vec<i64>, _> = ids
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::parse::<i64>)
+        .collect();
+    let parsed = parsed.map_err(|_| util::bad(locale, "bill.required"))?;
+    if parsed.is_empty() {
+        return Err(util::bad(locale, "bill.required"));
+    }
+    let mut conn = state.pool.acquire().await?;
+    for id in &parsed {
+        ensure_scoped_access(&mut conn, &state.pool, locale, spec, *id, tenant, auth, resource, owner_col, dept_col).await?;
+    }
+    drop(conn);
+    remove_many(State(state), headers, query, ids, spec, tenant).await
 }

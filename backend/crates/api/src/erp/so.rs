@@ -38,7 +38,7 @@ macro_rules! scoped_doc_api {
             Path(id): Path<i64>,
             Extension(auth): Extension<AuthContext>,
         ) -> ApiResult<Value> {
-            bill::get(State(state), headers, Query(query), id, &$spec, &auth.tenant_id).await
+            bill::get_scoped(State(state), headers, Query(query), id, &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
         }
         pub async fn $create(
             State(state): State<AppState>,
@@ -56,7 +56,7 @@ macro_rules! scoped_doc_api {
             Extension(auth): Extension<AuthContext>,
             Json(body): Json<Value>,
         ) -> ApiResult<Value> {
-            bill::update_root(State(state), headers, Query(query), body, &$spec, &auth.tenant_id).await
+            bill::update_root_scoped(State(state), headers, Query(query), body, &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
         }
         pub async fn $remove(
             State(state): State<AppState>,
@@ -65,7 +65,7 @@ macro_rules! scoped_doc_api {
             Path(ids): Path<String>,
             Extension(auth): Extension<AuthContext>,
         ) -> ApiResult<Value> {
-            bill::remove_many(State(state), headers, Query(query), ids, &$spec, &auth.tenant_id).await
+            bill::remove_many_scoped(State(state), headers, Query(query), ids, &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
         }
         pub async fn $export(
             State(state): State<AppState>,

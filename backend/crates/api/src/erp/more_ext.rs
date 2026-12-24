@@ -1989,6 +1989,34 @@ pub struct DeliveryQuery {
     pub message_id: Option<String>,
 }
 
+/// Day 98：事件订阅模式校验——允许精确值、`*`（全部）或末尾单个 `*` 的前缀通配（如 `so.*`、`wm.stock*`）。
+fn valid_event_pattern(pattern: &str) -> bool {
+    let p = pattern.trim();
+    if p.is_empty() {
+        return false;
+    }
+    match p.find('*') {
+        None => true,
+        Some(idx) => idx == p.len() - 1 && !p[..idx].contains('*'),
+    }
+}
+
+/// Day 98：事件订阅 topic / tag 模式匹配：空值或 `*` 匹配全部；`prefix*` 前缀通配；其余精确匹配。
+fn event_pattern_matches(pattern: Option<&str>, actual: Option<&str>) -> bool {
+    let Some(pat) = pattern.map(str::trim).filter(|p| !p.is_empty()) else {
+        return true;
+    };
+    let actual = actual.map(str::trim).unwrap_or("");
+    if pat == "*" {
+        return true;
+    }
+    if let Some(prefix) = pat.strip_suffix('*') {
+        !prefix.is_empty() && actual.starts_with(prefix)
+    } else {
+        actual == pat
+    }
+}
+
 /// Day 93：事件订阅列表（GET /api/v1/erp/events/subscriptions）。
 pub async fn event_subscription_list(
     State(state): State<AppState>,
@@ -2046,6 +2074,14 @@ pub async fn event_subscription_create(
     let name = text_of(&body, "name").ok_or_else(|| util::bad(locale, "bill.required"))?;
     let topic = text_of(&body, "topic").ok_or_else(|| util::bad(locale, "bill.required"))?;
     let tag = text_of(&body, "tag");
+    if !valid_event_pattern(&topic) {
+        return Err(util::bad(locale, "evt.invalid_pattern"));
+    }
+    if let Some(pattern) = tag.as_deref() {
+        if !pattern.trim().is_empty() && !valid_event_pattern(pattern) {
+            return Err(util::bad(locale, "evt.invalid_pattern"));
+        }
+    }
     let handler = text_of(&body, "handler").unwrap_or_else(|| "AUDIT".to_string());
     let enabled = bool_of(&body, "enabled").unwrap_or(true);
     let mut tx = state.pool.begin().await?;
@@ -2207,6 +2243,7 @@ async fn create_event_notice(
 /// Day 92/93：独立事件队列 worker 单轮消费（跨租户）。
 /// 使用 `FOR UPDATE SKIP LOCKED` 原子领取到期 PENDING 消息，避免多实例重复消费；
 /// Day 93 起按同租户启用订阅（topic 精确或 `*` 通配、tag 为空或相等）逐个分发 handler 并写投递回执：
+/// Day 98 起 topic/tag 额外支持末尾 `*` 的前缀通配（如 `so.*`、`wm.stock*`）；
 /// `AUDIT` 记回执、`NOTICE` 写站内通知，未知 handler/执行失败记 FAILED；
 /// 每个订阅的成败彼此隔离（SAVEPOINT），全部成功置 CONSUMED，任一失败走 retry/backoff；
 /// 无订阅匹配或 payload 非合法 JSON 时保持 Day 92 行为（合法 JSON 即 CONSUMED，非法走重试）。
@@ -2234,19 +2271,23 @@ pub async fn process_event_queue_once(pool: &sqlx::PgPool, limit: i64) -> Result
         let payload_ok = serde_json::from_str::<Value>(payload).is_ok();
         let mut should_consume = payload_ok;
         if payload_ok {
-            let subs: Vec<(i64, String)> = sqlx::query_as(
-                "SELECT subscription_id, handler FROM ext_event_subscription \
-                 WHERE tenant_id = $1 AND enabled = true \
-                   AND (topic = $2 OR topic = '*') \
-                   AND (tag IS NULL OR BTRIM(tag) = '' OR tag = $3) \
-                 ORDER BY subscription_id",
+            // Day 98：订阅匹配支持 topic/tag 末尾 `*` 前缀通配（如 tag=`so.*` 命中 `so.confirmed`）。
+            let sub_rows: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(
+                "SELECT subscription_id, handler, topic, tag FROM ext_event_subscription \
+                 WHERE tenant_id = $1 AND enabled = true ORDER BY subscription_id",
             )
             .bind(tenant_id)
-            .bind(topic)
-            .bind(tag.as_deref())
             .fetch_all(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
+            let subs: Vec<(i64, String)> = sub_rows
+                .into_iter()
+                .filter(|(_, _, sub_topic, sub_tag)| {
+                    event_pattern_matches(Some(sub_topic.as_str()), Some(topic.as_str()))
+                        && event_pattern_matches(sub_tag.as_deref(), tag.as_deref())
+                })
+                .map(|(subscription_id, handler, _, _)| (subscription_id, handler))
+                .collect();
             if !subs.is_empty() {
                 should_consume = true;
                 for (subscription_id, handler) in &subs {

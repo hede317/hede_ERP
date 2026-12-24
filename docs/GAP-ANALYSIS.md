@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 98 / 事件订阅 topic/tag 前缀通配（2026-12-24）：
+> 1）`api/src/erp/more_ext.rs`：新增 `valid_event_pattern`/`event_pattern_matches`；`POST /events/subscriptions` 校验 topic/tag 仅允许末尾单个 `*`（非法返回 `evt.invalid_pattern`）；`process_event_queue_once` 改为拉取启用订阅后按 topic/tag 模式过滤（空/`*` 全匹配、`prefix*` 前缀、其余精确）；
+> 2）`common/i18n.rs` 新增 `evt.invalid_pattern` 六语言文案；
+> 3）新增 `backend/tools/phase99_test.py`（20 项：非法模式 400、tag=`so.*` 命中/边界不命中/无 tag 不命中、前缀+精确+`*` 三订阅同时命中、NOTICE 落库、topic `P99.WM.*` 组合、空 tag 订阅回归），`run_all_phase_tests.py` 默认 `--to` 更新为 99。
+> 仍待深化：投递重放/补偿接口、handler 插件化+HTTP_WEBHOOK、AQL×IQC/IPQC/OQC 联动、成本结转跨期间/科目、报表拖拽设计器与 PDF、OpenAPI 扩展（销售/仓储/采购）、预留超时自动释放、出库过账核销预留、数据作用域扩表。
+
 > Day 97 / 预留手工指定批次与改派（2026-12-24）：
 > 1）`api/src/erp/warehouse_day8.rs`：`reservation_create` 支持 `batch_id`/`batch_code`，只在指定批次可用行占用并落 `batch_id/batch_code/expire_date`；新增 `POST /wm/reservations/{id}/reassign`（整单/部分拆分/跨仓改派，原批次释放与目标占用同事务，失败回滚，历史无批次预留回退仓库汇总 FIFO）；
 > 2）`infra/repositories/stock_reservation.rs`：新增 `reserve_in_specific_batch` / `release_from_specific_batch` / `BatchAllocation`；`common/i18n.rs` 新增 `wm.batch_not_found`、`wm.reservation_same_batch` 六语言；`api/Cargo.toml` 增加 `rust_decimal`；

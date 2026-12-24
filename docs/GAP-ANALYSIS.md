@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 91 / 商业级深度深化（2026-12-24）：在 Day 90（commit `ea8b785`）之后继续消化三项深水区缺口：
+> 1）BPMN 定时边界新增独立后台 worker：`bpmn::run_due_timers(pool, tenant)` 支持全租户扫描，`workers::spawn_bpmn_timer_worker` 随服务启动，默认 5s 轮询（`HEDE_ERP_BPMN_TIMER_INTERVAL_MS`），到期任务自动 CANCELLED/TIMEOUT 并沿 timer 边生成升级待办；手动接口 `/api/v1/erp/wf/bpmn/timers/run` 保留；
+> 2）行级数据作用域从 ALL/SELF 扩展到 ALL/SELF/DEPT/DEPT_AND_CHILD/CUSTOM：DEPT 递归 `sys_dept` 子树并汇总成员，CUSTOM 读取 `sys_role_dept`（无配置回退本人部门），销售订单列表 SQL 支持 `sales_rep_id = ANY(...) OR dept_id = ANY(...)`；数据作用域 CRUD 与前端新增 CUSTOM 选项及六语言文案；
+> 3）报表运行时真实执行：新增迁移 `076_report_runtime_results.sql`（`rpt_run_result`、`rpt_export_file`）；`POST /report/runtime/runs` 执行只读 SQL、应用字段权限并落库 `rpt_run` + 结果快照；GET run/page/contract/layout/drill/pivot 返回真实数据；导出任务生成 CSV/HTML/XLSX 字节并落库，`/exports/{id}/file` 可下载；前端报表中心显示运行结果与导出按钮；
+> 4）新增 `backend/tools/phase92_test.py`（29 项全绿），`run_all_phase_tests.py` 默认上限更新为 92。
+> 仍待深化：数据作用域仅接入销售订单列表（未覆盖全部业务表）、BPMN 定时边界未覆盖全部 BPMN 定时事件类型（仅 timer 边/人工任务 due_time）、报表拖拽设计器与 PDF 仍未迁移、OpenAPI 仍仅 28 个 GET paths。
+
 > Day 90 / 最终收尾 20 项（2026-12-24）：在 Day 89（commit `9bb3173`，47 组 / 748 页）之后完成最后一轮体验、巡检与回归收口：
 > 1）Redis 客户端改为长连接并支持断线重连，解决每命令新建 TCP 连接导致 TIME_WAIT 暴涨、Docker 转发偶发空回复的问题（`phase14` 83/83、`phase17` 44/44）；
 > 2）修复旧测试残留数据断言（`phase13` 103/103）；

@@ -1241,35 +1241,40 @@ pub async fn task_complete(
     Ok(Json(ApiEnvelope::ok(json!({"status": row.get("status"), "instance": row}))))
 }
 
-/// Day 14：定时边界事件扫描（POST /api/v1/erp/wf/bpmn/timers/run）
+/// 定时边界事件扫描（POST /api/v1/erp/wf/bpmn/timers/run，以及后台调度 worker 复用）
 /// 扫描已到期（due_time <= now）的 PENDING 任务：若任务节点存在 `event: "timer"` 的出边，
 /// 则取消该节点全部待办并沿定时边推进令牌/创建超时分支任务；否则仅作为逾期任务返回。
-pub async fn timer_run(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Extension(auth): Extension<AuthContext>,
-    Query(query): Query<ListQuery>,
-) -> ApiResult<Value> {
-    let _ = locale::resolve(&headers, query.lang.as_deref());
-    let mut tx = state.pool.begin().await?;
+/// `tenant_id = None` 时扫描全部租户（供后台定时 worker 使用）。
+pub async fn run_due_timers(
+    pool: &sqlx::PgPool,
+    tenant_id: Option<&str>,
+) -> Result<Value, ApiError> {
+    let mut tx = pool.begin().await?;
     let conn = &mut *tx;
     let rows = util::rows(
         conn,
         "SELECT row_to_json(t)::text FROM ( \
-            SELECT t.task_id, t.instance_id, t.node_id, t.token_id, t.due_time::text AS due_time, \
+            SELECT t.task_id, t.instance_id, t.node_id, t.token_id, t.tenant_id, t.due_time::text AS due_time, \
                    i.variables::text AS variables, x.bpmn_json::text AS bpmn_json \
             FROM wf_bpmn_task t \
             JOIN wf_bpmn_instance i ON i.instance_id = t.instance_id \
             JOIN wf_bpmn_definition x ON x.def_id = i.def_id \
-            WHERE t.tenant_id = $1 AND t.status = 'PENDING' AND i.status = 'RUNNING' AND i.tenant_id = $1 \
+            WHERE (CAST($1 AS text) IS NULL OR t.tenant_id = $1) \
+              AND t.status = 'PENDING' AND i.status = 'RUNNING' AND i.tenant_id = t.tenant_id \
               AND t.due_time IS NOT NULL AND t.due_time <= now() \
-            ORDER BY t.task_id) t",
-        &[util::opt(&auth.tenant_id)],
+            ORDER BY t.task_id \
+            FOR UPDATE OF t SKIP LOCKED) t",
+        &[tenant_id.map(str::to_string)],
     )
     .await?;
     let mut escalated: Vec<Value> = Vec::new();
     let mut overdue: Vec<Value> = Vec::new();
     for row in &rows {
+        let row_tenant = row
+            .get("tenant_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let task_id = row.get("task_id").and_then(util::value_as_i64).unwrap_or(0);
         let still_pending = util::scalar(
             conn,
@@ -1307,20 +1312,21 @@ pub async fn timer_run(
                     conn,
                     "UPDATE wf_bpmn_task SET status = 'CANCELLED', decision = 'TIMEOUT', complete_time = now() \
                      WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 AND status = 'PENDING' AND tenant_id = $3",
-                    &[util::opt(instance_id), util::opt(&node_id), util::opt(&auth.tenant_id)],
+                    &[util::opt(instance_id), util::opt(&node_id), util::opt(&row_tenant)],
                 )
                 .await?;
                 if let Some(tid) = token_id {
                     move_token(conn, tid, &next).await?;
-                    let _ = run_token(conn, instance_id, &def, tid, &next, &vars, &auth.tenant_id).await?;
+                    let _ = run_token(conn, instance_id, &def, tid, &next, &vars, &row_tenant).await?;
                 } else {
-                    let _ = advance_instance(conn, instance_id, &def, &next, &vars, &auth.tenant_id).await?;
+                    let _ = advance_instance(conn, instance_id, &def, &next, &vars, &row_tenant).await?;
                 }
                 escalated.push(json!({
                     "taskId": task_id,
                     "instanceId": instance_id,
                     "nodeId": node_id,
                     "nextNodeId": next,
+                    "tenantId": row_tenant,
                 }));
             }
             _ => {
@@ -1329,16 +1335,28 @@ pub async fn timer_run(
                     "instanceId": instance_id,
                     "nodeId": node_id,
                     "dueTime": row.get("due_time"),
+                    "tenantId": row_tenant,
                 }));
             }
         }
     }
     tx.commit().await?;
-    Ok(Json(ApiEnvelope::ok(json!({
+    Ok(json!({
         "checked": rows.len(),
         "escalated": escalated,
         "overdue": overdue,
-    }))))
+    }))
+}
+
+pub async fn timer_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let result = run_due_timers(&state.pool, Some(&auth.tenant_id)).await?;
+    Ok(Json(ApiEnvelope::ok(result)))
 }
 
 /// Day 14：销售订单提交审批（创建 business_key = "SO:{so_id}" 的 BPMN 实例并占位 select_flow_id）。

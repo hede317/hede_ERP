@@ -6313,8 +6313,8 @@
       var actions = "";
       if (can("system:scope:edit")) actions += '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(r.scope_id) + '">' + esc(t("edit")) + "</button>";
       if (can("system:scope:delete")) actions += '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(r.scope_id) + '">' + esc(t("delete")) + "</button>";
-      var typeLabel = r.scope_type === "SELF" ? t("scopeSelf") : r.scope_type === "DEPT" ? t("scopeDept") : t("scopeAll");
-      var typeClass = r.scope_type === "ALL" ? "tag--ok" : r.scope_type === "DEPT" ? "tag--warn" : "tag--info";
+      var typeLabel = r.scope_type === "SELF" ? t("scopeSelf") : (r.scope_type === "DEPT" || r.scope_type === "DEPT_AND_CHILD") ? t("scopeDept") : r.scope_type === "CUSTOM" ? t("scopeCustom") : t("scopeAll");
+      var typeClass = r.scope_type === "ALL" ? "tag--ok" : (r.scope_type === "DEPT" || r.scope_type === "DEPT_AND_CHILD" || r.scope_type === "CUSTOM") ? "tag--warn" : "tag--info";
       return (
         "<tr>" +
         '<td class="mono">' + esc(r.role_key) + "</td>" +
@@ -6362,7 +6362,7 @@
   function openDataScopeEditor(row, onDone) {
     var isEdit = !!row;
     var roleOptions = ["admin", "buyer", "keeper", "finance", "translator"].map(function (key) { return { value: key, label: key }; });
-    var typeOptions = [{ value: "ALL", label: t("scopeAll") }, { value: "SELF", label: t("scopeSelf") }, { value: "DEPT", label: t("scopeDept") }];
+    var typeOptions = [{ value: "ALL", label: t("scopeAll") }, { value: "SELF", label: t("scopeSelf") }, { value: "DEPT", label: t("scopeDept") }, { value: "CUSTOM", label: t("scopeCustom") }];
     root.openModal({
       title: isEdit ? t("editDataScope") : t("newDataScope"),
       body:

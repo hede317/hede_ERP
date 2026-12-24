@@ -338,7 +338,7 @@ pub async fn data_scope_create(
     let scope_type = body_text(&body, &["scopeType", "scope_type"])
         .unwrap_or_else(|| "ALL".to_string())
         .to_uppercase();
-    if !matches!(scope_type.as_str(), "ALL" | "SELF" | "DEPT") {
+    if !matches!(scope_type.as_str(), "ALL" | "SELF" | "DEPT" | "DEPT_AND_CHILD" | "CUSTOM") {
         return Err(util::bad(locale, "bill.required"));
     }
     let remark = body_text(&body, &["remark"]);
@@ -392,7 +392,7 @@ pub async fn data_scope_update(
     let scope_type = body_text(&body, &["scopeType", "scope_type"])
         .unwrap_or_else(|| cur("scope_type"))
         .to_uppercase();
-    if !matches!(scope_type.as_str(), "ALL" | "SELF" | "DEPT") {
+    if !matches!(scope_type.as_str(), "ALL" | "SELF" | "DEPT" | "DEPT_AND_CHILD" | "CUSTOM") {
         return Err(util::bad(locale, "bill.required"));
     }
     let duplicate = util::scalar(

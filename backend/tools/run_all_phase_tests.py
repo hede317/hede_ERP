@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """全量 phase 回归执行器：顺序运行 phase2 ~ phase88，汇总 PASS/FAIL。
 
-用法：python3 backend/tools/run_all_phase_tests.py [--from 2] [--to 88] [--fail-fast]
+用法：python3 backend/tools/run_all_phase_tests.py [--from 2] [--to 92] [--fail-fast]
 每个脚本独立子进程执行，兼容各脚本不同的前置数据与输出格式。
 """
 import argparse
@@ -36,7 +36,7 @@ def parse_counts(text):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--from", dest="start", type=int, default=2)
-    ap.add_argument("--to", dest="end", type=int, default=88)
+    ap.add_argument("--to", dest="end", type=int, default=92)
     ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("--timeout", type=int, default=120)
     args = ap.parse_args()

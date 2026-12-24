@@ -27,7 +27,7 @@ const LINE_COLS: &str = "line_id, tenant_id, so_id, line_no, material_id, materi
 const HEADER_LIST_FILTER: &str = "del_flag = '0' AND tenant_id = $1 \
     AND (CAST($2 AS text) IS NULL OR so_no ILIKE '%' || $2 || '%' OR COALESCE(client_name,'') ILIKE '%' || $2 || '%') \
     AND (CAST($3 AS text) IS NULL OR order_status = $3) \
-    AND (CAST($4 AS bigint) IS NULL OR sales_rep_id = CAST($4 AS bigint))";
+    AND (CAST($4 AS bigint[]) IS NULL OR sales_rep_id = ANY($4) OR (CAST($5 AS bigint[]) IS NOT NULL AND dept_id = ANY($5)))";
 
 fn amount_inputs(lines: &[SalesOrderLineInput]) -> Vec<LineInput> {
     lines
@@ -50,20 +50,22 @@ pub async fn list(
     tenant_id: &str,
     keyword: Option<String>,
     status: Option<String>,
-    sales_rep_id: Option<i64>,
+    user_ids: Option<Vec<i64>>,
+    dept_ids: Option<Vec<i64>>,
     page: i64,
     page_size: i64,
 ) -> Result<(Vec<SalesOrderHeader>, i64), sqlx::Error> {
     let offset = (page - 1) * page_size;
     let sql = format!(
         "SELECT {HEADER_COLS} FROM so_sales_order_header WHERE {HEADER_LIST_FILTER} \
-         ORDER BY so_id DESC LIMIT $5 OFFSET $6"
+         ORDER BY so_id DESC LIMIT $6 OFFSET $7"
     );
     let items = sqlx::query_as::<_, SalesOrderHeader>(sqlx::AssertSqlSafe(sql))
         .bind(tenant_id)
         .bind(keyword.clone())
         .bind(status.clone())
-        .bind(sales_rep_id)
+        .bind(user_ids.clone())
+        .bind(dept_ids.clone())
         .bind(page_size)
         .bind(offset)
         .fetch_all(pool)
@@ -75,7 +77,8 @@ pub async fn list(
         .bind(tenant_id)
         .bind(keyword)
         .bind(status)
-        .bind(sales_rep_id)
+        .bind(user_ids)
+        .bind(dept_ids)
         .fetch_one(pool)
         .await?;
     Ok((items, total))

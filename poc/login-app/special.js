@@ -277,6 +277,55 @@
     var exports = [];
     var activeId = null;
     var activeTab = "defs";
+    var lastRun = null;
+
+    function b64ToBlob(b64, contentType) {
+      var binary = atob(String(b64 || ""));
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new Blob([bytes], { type: contentType || "application/octet-stream" });
+    }
+
+    function saveBlob(blob, name) {
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = name || "report";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    async function downloadJobFile(jobId, anchorBtn) {
+      if (anchorBtn) anchorBtn.disabled = true;
+      try {
+        var res = await root.api("GET", "/api/v1/report/runtime/exports/" + encodeURIComponent(jobId) + "/file");
+        var data = res.data || {};
+        var file = data.file || {};
+        saveBlob(b64ToBlob(data.contentBase64 || file.content_base64, file.content_type), file.file_name || ("report-" + jobId));
+        root.toast("已下载 " + (file.file_name || "报表文件"), "success");
+      } catch (error) {
+        root.toast("下载失败：" + error.message, "error");
+      } finally {
+        if (anchorBtn) anchorBtn.disabled = false;
+      }
+    }
+
+    async function exportRun(runId, fmt, anchorBtn) {
+      if (anchorBtn) anchorBtn.disabled = true;
+      try {
+        var created = await root.api("POST", "/api/v1/report/runtime/runs/" + encodeURIComponent(runId) + "/exports", { format: fmt });
+        var jobId = (created.data || {}).jobId;
+        if (!jobId) throw new Error("未返回导出任务 ID");
+        await downloadJobFile(jobId, null);
+        await load();
+      } catch (error) {
+        root.toast("导出失败：" + error.message, "error");
+      } finally {
+        if (anchorBtn) anchorBtn.disabled = false;
+      }
+    }
 
     container.innerHTML =
       '<div class="page-head"><div><h1>报表中心</h1><p>查看报表定义、SQL/数据集草稿，提交运行任务并跟踪导出作业。</p></div>' +
@@ -330,11 +379,38 @@
         '<div><span class="panel-note">类型</span><strong>' + esc(current.kind || "—") + "</strong></div>" +
         '<div><span class="panel-note">版本</span><strong>' + esc(current.draft_revision || current.published_version_id || "—") + "</strong></div></div>" +
         (sql ? '<pre class="log-detail-json">' + esc(String(sql)) + "</pre>" : '<div class="empty">该定义暂无 SQL / 数据集草稿。</div>') +
-        '<pre class="log-detail-json">' + esc(pretty(current)) + "</pre></div>";
+        '<pre class="log-detail-json">' + esc(pretty(current)) + "</pre>" +
+        '<div id="rpt-result"></div></div>';
 
       Array.prototype.forEach.call(body.querySelectorAll(".ai-session-item"), function (btn) {
         btn.addEventListener("click", function () { activeId = btn.getAttribute("data-id"); paintDefs(); });
       });
+      var resultEl = body.querySelector("#rpt-result");
+      if (resultEl && lastRun && String(lastRun.reportId) === String(activeId)) {
+        var cols = Array.isArray(lastRun.columns) ? lastRun.columns : [];
+        var rows = Array.isArray(lastRun.rows) ? lastRun.rows : [];
+        var preview = rows.slice(0, 100);
+        var tableHtml = '<div class="table-wrap"><table><thead><tr>' + cols.map(function (c) { return "<th>" + esc(c) + "</th>"; }).join("") + "</tr></thead><tbody>" +
+          (preview.length ? preview.map(function (row) {
+            return "<tr>" + cols.map(function (c) {
+              var v = row ? row[c] : "";
+              if (v !== null && typeof v === "object") v = JSON.stringify(v);
+              return "<td>" + esc(v === null || v === undefined ? "" : String(v)) + "</td>";
+            }).join("") + "</tr>";
+          }).join("") : '<tr><td colspan="' + Math.max(1, cols.length) + '" class="empty">查询结果为空</td></tr>') +
+          "</tbody></table></div>";
+        resultEl.innerHTML =
+          '<div class="panel-head"><h2 class="panel-title">运行结果 · #' + esc(lastRun.runId) + '</h2>' +
+          '<div class="toolbar-group"><span class="tag tag--ok">' + esc(lastRun.state || "SUCCEEDED") + '</span>' +
+          '<span class="panel-note">' + rows.length + ' 行' + (rows.length > 100 ? "（预览前 100 行）" : "") + '</span>' +
+          '<button type="button" class="btn btn--sm" data-rpt-export="csv">导出 CSV</button>' +
+          '<button type="button" class="btn btn--sm" data-rpt-export="html">导出 HTML</button>' +
+          '<button type="button" class="btn btn--sm" data-rpt-export="xlsx">导出 XLSX</button></div></div>' +
+          (cols.length ? tableHtml : '<div class="empty">该报表未返回列信息。</div>');
+        Array.prototype.forEach.call(resultEl.querySelectorAll("[data-rpt-export]"), function (btn) {
+          btn.addEventListener("click", function () { exportRun(lastRun.runId, btn.getAttribute("data-rpt-export"), btn); });
+        });
+      }
       body.querySelector("#rpt-run").addEventListener("click", function () {
         root.openModal({
           title: "运行报表 · " + (current.name || current.code),
@@ -355,7 +431,8 @@
                 try {
                   var res = await root.api("POST", "/api/v1/report/runtime/runs", { reportId: activeId, parameters: params });
                   var data = res.data || {};
-                  root.toast("运行任务已提交：" + (data.runId || "") + " / " + (data.state || "QUEUED"), "success");
+                  lastRun = data;
+                  root.toast("运行完成：" + (data.rowCount || 0) + " 行 / " + (data.state || "SUCCEEDED"), "success");
                   h.close();
                   await load();
                 } catch (error) {
@@ -377,9 +454,11 @@
       }
       body.innerHTML = '<div class="table-wrap flow-instance-table"><table><thead><tr><th>任务ID</th><th>报表</th><th>状态</th><th>格式</th><th>创建时间</th><th>文件</th></tr></thead><tbody>' +
         exports.map(function (e) {
-          return '<tr><td class="mono">' + esc(e.job_id || e.id) + '</td><td>' + esc(e.report_id || e.report_name || "—") + "</td><td>" +
-            '<span class="tag tag--warn">' + esc(e.state || e.status || "—") + "</span></td><td>" + esc(e.format || "—") + "</td><td>" +
-            esc(fmtTime(e.create_time)) + '</td><td><button type="button" class="btn-link" data-export="' + esc(e.job_id || e.id) + '">查看</button></td></tr>';
+          var jobId = e.job_id || e.id;
+          return '<tr><td class="mono">' + esc(jobId) + '</td><td>' + esc(e.run_id || e.report_id || e.report_name || "—") + "</td><td>" +
+            '<span class="tag tag--ok">' + esc(e.state || e.status || "—") + "</span></td><td>" + esc(e.format || "—") + "</td><td>" +
+            esc(fmtTime(e.create_time)) + '</td><td><button type="button" class="btn-link" data-export="' + esc(jobId) + '">查看</button> ' +
+            '<button type="button" class="btn-link" data-download="' + esc(jobId) + '">下载</button></td></tr>';
         }).join("") + "</tbody></table></div>";
       Array.prototype.forEach.call(body.querySelectorAll("[data-export]"), function (btn) {
         btn.addEventListener("click", async function () {
@@ -388,6 +467,9 @@
             root.openModal({ title: "导出任务 #" + btn.getAttribute("data-export"), size: "lg", body: '<pre class="log-detail-json">' + esc(pretty(res.data)) + "</pre>", footer: [{ label: "关闭", onClick: function (h) { h.close(); } }] });
           } catch (error) { root.toast("加载失败：" + error.message, "error"); }
         });
+      });
+      Array.prototype.forEach.call(body.querySelectorAll("[data-download]"), function (btn) {
+        btn.addEventListener("click", function () { downloadJobFile(btn.getAttribute("data-download"), btn); });
       });
     }
 

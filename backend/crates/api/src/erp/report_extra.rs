@@ -74,7 +74,7 @@ fn cell_text(value: Option<&Value>) -> String {
 }
 
 /// 读取报表定义并执行只读 SQL 数据集，返回 (报表编码, 列名, 数据行)。
-async fn load_report_dataset(
+pub(crate) async fn load_report_dataset(
     conn: &mut sqlx::PgConnection,
     locale: Locale,
     report_id: i64,
@@ -112,7 +112,7 @@ async fn load_report_dataset(
 
 /// Day 15：报表输出脱敏 —— 非 admin 用户按角色字段级权限（HIDDEN 剔除列 / MASK 脱敏）处理行与列，
 /// 避免 CSV / Excel / XLSX 导出旁路绕过全局中间件的字段权限。
-async fn apply_report_perms(
+pub(crate) async fn apply_report_perms(
     state: &AppState,
     auth: &AuthContext,
     columns: &mut Vec<String>,

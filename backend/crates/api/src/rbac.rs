@@ -1361,14 +1361,86 @@ pub(crate) fn mask_json_keys(value: &mut Value, keys: &HashSet<String>) {
     }
 }
 
-/// 行级数据权限范围（Day 14）：ALL 不限制；SELF 仅本人数据（按销售代表/创建人匹配）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 行级数据权限范围：ALL 不限制；Restricted 仅允许指定用户/部门的数据。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DataScope {
     All,
-    SelfOnly,
+    Restricted {
+        user_ids: Vec<i64>,
+        dept_ids: Vec<i64>,
+    },
 }
 
-/// 解析用户在某资源上的行级数据范围：多角色命中 ALL 优先，否则命中 SELF 即仅本人，默认 ALL。
+async fn dept_subtree(pool: &PgPool, tenant_id: &str, root_ids: &[i64]) -> Vec<i64> {
+    if root_ids.is_empty() {
+        return Vec::new();
+    }
+    let rows = sqlx::query(
+        "WITH RECURSIVE tree AS ( \
+            SELECT dept_id FROM sys_dept WHERE tenant_id = $1 AND dept_id = ANY($2) \
+            UNION \
+            SELECT d.dept_id FROM sys_dept d JOIN tree t ON d.parent_id = t.dept_id WHERE d.tenant_id = $1 \
+        ) SELECT dept_id FROM tree ORDER BY dept_id",
+    )
+    .bind(tenant_id)
+    .bind(root_ids)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|row| row.try_get::<i64, _>("dept_id").ok())
+        .collect()
+}
+
+async fn custom_role_dept_ids(
+    pool: &PgPool,
+    tenant_id: &str,
+    role_keys: &[String],
+) -> Vec<i64> {
+    if role_keys.is_empty() {
+        return Vec::new();
+    }
+    let rows = sqlx::query(
+        "SELECT DISTINCT rd.dept_id \
+         FROM sys_role_dept rd \
+         JOIN sys_role r ON r.role_id = rd.role_id \
+         WHERE r.tenant_id = $1 AND r.role_key = ANY($2) AND COALESCE(r.del_flag, '0') = '0'",
+    )
+    .bind(tenant_id)
+    .bind(role_keys)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|row| row.try_get::<i64, _>("dept_id").ok())
+        .collect()
+}
+
+async fn user_ids_in_depts(pool: &PgPool, tenant_id: &str, dept_ids: &[i64]) -> Vec<i64> {
+    if dept_ids.is_empty() {
+        return Vec::new();
+    }
+    let rows = sqlx::query(
+        "SELECT user_id FROM sys_user \
+         WHERE tenant_id = $1 AND COALESCE(del_flag, '0') = '0' AND dept_id = ANY($2) \
+         ORDER BY user_id",
+    )
+    .bind(tenant_id)
+    .bind(dept_ids)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|row| row.try_get::<i64, _>("user_id").ok())
+        .collect()
+}
+
+/// 解析用户在某资源上的行级数据范围：
+/// - ALL 优先（多角色任一命中 ALL 即不限制）；
+/// - SELF：仅本人（sales_rep_id / create_by 等归属人字段）；
+/// - DEPT：本人所属部门及全部下级部门；
+/// - CUSTOM：`sys_role_dept` 为当前角色配置的部门（无配置时回退本人部门）；
+/// - 未配置任何规则时默认 ALL。
 pub async fn resolve_data_scope(pool: &PgPool, auth: &AuthContext, resource: &str) -> DataScope {
     if auth.is_admin || auth.role_keys.is_empty() {
         return DataScope::All;
@@ -1383,6 +1455,8 @@ pub async fn resolve_data_scope(pool: &PgPool, auth: &AuthContext, resource: &st
     .unwrap_or_default();
     let roles: HashSet<&str> = auth.role_keys.iter().map(String::as_str).collect();
     let mut self_only = false;
+    let mut dept_only = false;
+    let mut custom = false;
     for row in rows {
         let role: String = row.try_get("role_key").unwrap_or_default();
         if !roles.contains(role.as_str()) {
@@ -1392,18 +1466,68 @@ pub async fn resolve_data_scope(pool: &PgPool, auth: &AuthContext, resource: &st
             .try_get::<String, _>("scope_type")
             .unwrap_or_default()
             .to_uppercase();
-        if scope == "ALL" {
-            return DataScope::All;
-        }
-        if scope == "SELF" {
-            self_only = true;
+        match scope.as_str() {
+            "ALL" => return DataScope::All,
+            "SELF" => self_only = true,
+            "DEPT" | "DEPT_AND_CHILD" => dept_only = true,
+            "CUSTOM" => custom = true,
+            _ => {}
         }
     }
+    if !self_only && !dept_only && !custom {
+        return DataScope::All;
+    }
+
+    let mut user_ids: Vec<i64> = Vec::new();
     if self_only {
-        DataScope::SelfOnly
-    } else {
-        DataScope::All
+        user_ids.push(auth.user_id);
     }
+    let mut dept_ids: Vec<i64> = Vec::new();
+    if dept_only || custom {
+        let user_dept: Option<i64> = sqlx::query_scalar(
+            "SELECT dept_id FROM sys_user WHERE user_id = $1 AND tenant_id = $2 LIMIT 1",
+        )
+        .bind(auth.user_id)
+        .bind(&auth.tenant_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+        let mut root_depts: Vec<i64> = Vec::new();
+        if dept_only {
+            if let Some(dept_id) = user_dept {
+                root_depts.push(dept_id);
+            }
+        }
+        if custom {
+            let assigned = custom_role_dept_ids(pool, &auth.tenant_id, &auth.role_keys).await;
+            if assigned.is_empty() {
+                if let Some(dept_id) = user_dept {
+                    root_depts.push(dept_id);
+                }
+            } else {
+                root_depts.extend(assigned);
+            }
+        }
+        root_depts.sort_unstable();
+        root_depts.dedup();
+        if root_depts.is_empty() {
+            // 命中 DEPT/CUSTOM 却无法解析部门（用户无部门且无自定义授权）时，返回空范围（拒绝越权）
+            return DataScope::Restricted {
+                user_ids: if self_only { user_ids } else { Vec::new() },
+                dept_ids: Vec::new(),
+            };
+        }
+        dept_ids = dept_subtree(pool, &auth.tenant_id, &root_depts).await;
+        let members = user_ids_in_depts(pool, &auth.tenant_id, &dept_ids).await;
+        user_ids.extend(members);
+    }
+    user_ids.sort_unstable();
+    user_ids.dedup();
+    dept_ids.sort_unstable();
+    dept_ids.dedup();
+    DataScope::Restricted { user_ids, dept_ids }
 }
 
 /// 请求防重放 nonce 记录：同一 key 在有效期内只允许一次（纯逻辑单测保留；运行时走 CacheStore::set_nx）。

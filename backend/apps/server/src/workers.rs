@@ -141,6 +141,35 @@ pub fn spawn_mqtt_worker(pool: PgPool) {
     });
 }
 
+/// BPMN 定时边界事件后台调度：定期扫描到期 PENDING 任务并推进超时分支。
+/// 可通过 `HEDE_ERP_BPMN_TIMER_INTERVAL_MS` 调整轮询间隔（默认 5000ms）。
+pub fn spawn_bpmn_timer_worker(pool: PgPool) {
+    let interval_ms = std::env::var("HEDE_ERP_BPMN_TIMER_INTERVAL_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(5000)
+        .clamp(500, 600_000);
+    tokio::spawn(async move {
+        loop {
+            match hede_ERP_api::erp::bpmn::run_due_timers(&pool, None).await {
+                Ok(result) => {
+                    let checked = result.get("checked").and_then(Value::as_u64).unwrap_or(0);
+                    let escalated = result
+                        .get("escalated")
+                        .and_then(Value::as_array)
+                        .map(|items| items.len())
+                        .unwrap_or(0);
+                    if checked > 0 || escalated > 0 {
+                        tracing::info!(checked, escalated, "bpmn timer worker scanned due tasks");
+                    }
+                }
+                Err(_err) => tracing::warn!("bpmn timer worker failed"),
+            }
+            tokio::time::sleep(Duration::from_millis(interval_ms)).await;
+        }
+    });
+}
+
 /// 业务发件箱消费 worker：轮询 wm_trace_outbox，处理委外逐件发号等异步事件。
 /// 可通过 `HEDE_ERP_OUTBOX_INTERVAL_MS` 调整轮询间隔（默认 2000ms）。
 pub fn spawn_outbox_worker(pool: PgPool) {

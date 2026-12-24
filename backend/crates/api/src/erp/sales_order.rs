@@ -57,12 +57,26 @@ pub async fn list(
     Query(query): Query<OrderListQuery>,
 ) -> ApiResult<PageData<SalesOrderHeader>> {
     let (page, page_size) = page_params(query.page, query.page_size);
-    // Day 14：行级数据权限 —— 销售订单资源 so_sales_order 命中 SELF 时仅返回本人（sales_rep_id）订单
-    let rep_filter = match rbac::resolve_data_scope(&state.pool, &auth, "so_sales_order").await {
-        DataScope::SelfOnly => Some(auth.user_id),
-        DataScope::All => None,
-    };
-    let (items, total) = sales_order::list(&state.pool, &auth.tenant_id, query.keyword, query.status, rep_filter, page, page_size).await?;
+    // 行级数据权限：销售订单资源支持 ALL / SELF / DEPT / CUSTOM
+    let (user_filter, dept_filter) =
+        match rbac::resolve_data_scope(&state.pool, &auth, "so_sales_order").await {
+            DataScope::All => (None, None),
+            DataScope::Restricted { user_ids, dept_ids } => (
+                Some(user_ids),
+                if dept_ids.is_empty() { None } else { Some(dept_ids) },
+            ),
+        };
+    let (items, total) = sales_order::list(
+        &state.pool,
+        &auth.tenant_id,
+        query.keyword,
+        query.status,
+        user_filter,
+        dept_filter,
+        page,
+        page_size,
+    )
+    .await?;
     Ok(Json(ApiEnvelope::ok(PageData { items, total, page, page_size })))
 }
 

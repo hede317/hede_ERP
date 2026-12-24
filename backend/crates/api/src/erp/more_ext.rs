@@ -13,6 +13,7 @@ use axum::Json;
 use futures_util::{stream, StreamExt};
 use hede_ERP_common::i18n::t;
 use hede_ERP_common::ApiEnvelope;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
@@ -47,6 +48,20 @@ fn i64_of(body: &Value, key: &str) -> Option<i64> {
 
 fn f64_of(body: &Value, key: &str) -> Option<f64> {
     text_of(body, key).and_then(|v| v.parse::<f64>().ok())
+}
+
+fn bool_of(body: &Value, key: &str) -> Option<bool> {
+    let camel_key = super::bill::camel(key);
+    match body.get(&camel_key).or_else(|| body.get(key)) {
+        Some(Value::Bool(value)) => Some(*value),
+        Some(Value::String(text)) => match text.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" => Some(true),
+            "false" | "0" | "no" => Some(false),
+            _ => None,
+        },
+        Some(Value::Number(number)) => number.as_i64().map(|v| v != 0),
+        _ => None,
+    }
 }
 
 fn params_text(params: &HashMap<String, String>, key: &str) -> Option<String> {
@@ -1961,13 +1976,243 @@ pub async fn event_replay(
     Ok(Json(ApiEnvelope::ok(json!({"replayed": 1, "message": updated}))))
 }
 
-/// Day 92：独立事件队列 worker 单轮消费（跨租户）。
+/// Day 93：投递记录查询参数（支持 `?messageId=` 过滤）。
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryQuery {
+    pub lang: Option<String>,
+    pub page: Option<i64>,
+    #[serde(alias = "pageNum")]
+    pub page_num: Option<i64>,
+    pub page_size: Option<i64>,
+    #[serde(alias = "message_id")]
+    pub message_id: Option<String>,
+}
+
+/// Day 93：事件订阅列表（GET /api/v1/erp/events/subscriptions）。
+pub async fn event_subscription_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    const FILTER: &str = "tenant_id = $1 AND (CAST($2 AS text) IS NULL OR name ILIKE '%' || $2 || '%' \
+        OR topic ILIKE '%' || $2 || '%' OR handler ILIKE '%' || $2 || '%')";
+    let total = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text FROM ext_event_subscription WHERE {FILTER}"),
+        &[util::opt(&auth.tenant_id), kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let items = util::rows(
+        &mut conn,
+        &format!(
+            "SELECT row_to_json(t)::text FROM (SELECT subscription_id, name, topic, tag, handler, enabled, \
+                create_time, update_time FROM ext_event_subscription WHERE {FILTER} \
+             ORDER BY subscription_id DESC LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t"
+        ),
+        &[
+            util::opt(&auth.tenant_id),
+            kw,
+            util::opt(page_size),
+            util::opt((page - 1) * page_size),
+        ],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
+}
+
+/// Day 93：新建事件订阅（POST /api/v1/erp/events/subscriptions）。
+pub async fn event_subscription_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let name = text_of(&body, "name").ok_or_else(|| util::bad(locale, "bill.required"))?;
+    let topic = text_of(&body, "topic").ok_or_else(|| util::bad(locale, "bill.required"))?;
+    let tag = text_of(&body, "tag");
+    let handler = text_of(&body, "handler").unwrap_or_else(|| "AUDIT".to_string());
+    let enabled = bool_of(&body, "enabled").unwrap_or(true);
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let subscription_id = util::next_id(conn, "ext_event_subscription", "subscription_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO ext_event_subscription (subscription_id, tenant_id, name, topic, tag, handler, enabled, create_time, update_time) \
+         VALUES (CAST($1 AS bigint), $2, $3, $4, $5, $6, CAST($7 AS boolean), now(), now())",
+        &[
+            util::opt(subscription_id),
+            util::opt(&auth.tenant_id),
+            util::opt(&name),
+            util::opt(&topic),
+            tag,
+            util::opt(&handler),
+            util::opt(enabled),
+        ],
+    )
+    .await?;
+    let row = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT subscription_id, name, topic, tag, handler, enabled, \
+            create_time, update_time FROM ext_event_subscription \
+         WHERE subscription_id = CAST($1 AS bigint) AND tenant_id = $2) t",
+        &[util::opt(subscription_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+/// Day 93：启停事件订阅（POST /api/v1/erp/events/subscriptions/{id}/toggle）。
+pub async fn event_subscription_toggle(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(subscription_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let updated = util::one(
+        conn,
+        "WITH u AS (UPDATE ext_event_subscription SET enabled = NOT enabled, update_time = now() \
+            WHERE subscription_id = CAST($1 AS bigint) AND tenant_id = $2 \
+            RETURNING subscription_id, name, topic, tag, handler, enabled, create_time, update_time) \
+         SELECT row_to_json(u)::text FROM u",
+        &[util::opt(subscription_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    tx.commit().await?;
+    let Some(row) = updated else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+/// Day 93：删除事件订阅（DELETE /api/v1/erp/events/subscriptions/{id}）。
+pub async fn event_subscription_remove(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(subscription_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "DELETE FROM ext_event_subscription WHERE subscription_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(subscription_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if affected == 0 {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    Ok(Json(ApiEnvelope::ok(json!({"deleted": 1}))))
+}
+
+/// Day 93：投递记录列表（GET /api/v1/erp/events/deliveries，支持 ?messageId= 过滤）。
+pub async fn event_delivery_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<DeliveryQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let page = query.page.or(query.page_num).unwrap_or(1).max(1);
+    let page_size = query.page_size.unwrap_or(20).clamp(1, 200);
+    let message_id = query
+        .message_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.parse::<i64>().ok());
+    let mut conn = state.pool.acquire().await?;
+    const FILTER: &str = "tenant_id = $1 AND (CAST($2 AS text) IS NULL OR message_id = CAST($2 AS bigint))";
+    let total = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text FROM ext_event_delivery WHERE {FILTER}"),
+        &[util::opt(&auth.tenant_id), message_id.map(|v| v.to_string())],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let items = util::rows(
+        &mut conn,
+        &format!(
+            "SELECT row_to_json(t)::text FROM (SELECT delivery_id, message_id, subscription_id, handler, status, \
+                result, error, create_time FROM ext_event_delivery WHERE {FILTER} \
+             ORDER BY delivery_id DESC LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t"
+        ),
+        &[
+            util::opt(&auth.tenant_id),
+            message_id.map(|v| v.to_string()),
+            util::opt(page_size),
+            util::opt((page - 1) * page_size),
+        ],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
+}
+
+/// NOTICE 处理器：往 sys_notice 写入一条站内通知，返回 notice_id。
+async fn create_event_notice(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: &str,
+    topic: &str,
+    payload: &str,
+) -> Result<i64, String> {
+    let notice_id = util::next_id(conn, "sys_notice", "notice_id")
+        .await
+        .map_err(|e| e.to_string())?;
+    let title: String = format!("事件通知: {topic}").chars().take(50).collect();
+    sqlx::query(
+        "INSERT INTO sys_notice (notice_id, tenant_id, notice_title, notice_type, notice_content, status, \
+            create_dept, create_by, create_time) \
+         VALUES ($1, $2, $3, 'EVENT', convert_to($4, 'UTF8'), '0', 103, 1, now())",
+    )
+    .bind(notice_id)
+    .bind(tenant_id)
+    .bind(title)
+    .bind(payload)
+    .execute(&mut *conn)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(notice_id)
+}
+
+/// Day 92/93：独立事件队列 worker 单轮消费（跨租户）。
 /// 使用 `FOR UPDATE SKIP LOCKED` 原子领取到期 PENDING 消息，避免多实例重复消费；
-/// 轻量消费校验 payload 是否为合法 JSON：成功置 CONSUMED；失败 retry_count+1，
-/// 达到 max_retry 置 FAILED，否则保持 PENDING 并推迟 available_time。
+/// Day 93 起按同租户启用订阅（topic 精确或 `*` 通配、tag 为空或相等）逐个分发 handler 并写投递回执：
+/// `AUDIT` 记回执、`NOTICE` 写站内通知，未知 handler/执行失败记 FAILED；
+/// 每个订阅的成败彼此隔离（SAVEPOINT），全部成功置 CONSUMED，任一失败走 retry/backoff；
+/// 无订阅匹配或 payload 非合法 JSON 时保持 Day 92 行为（合法 JSON 即 CONSUMED，非法走重试）。
 pub async fn process_event_queue_once(pool: &sqlx::PgPool, limit: i64) -> Result<usize, String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let claimed: Vec<(i64, String, String, i32, i32)> = sqlx::query_as(
+    let claimed: Vec<(i64, String, String, Option<String>, String, i32, i32)> = sqlx::query_as(
         "WITH c AS ( \
             SELECT message_id FROM ext_event_message \
             WHERE status = 'PENDING' AND (available_time IS NULL OR available_time <= now()) \
@@ -1976,7 +2221,7 @@ pub async fn process_event_queue_once(pool: &sqlx::PgPool, limit: i64) -> Result
          ) \
          UPDATE ext_event_message m SET update_time = now() \
          FROM c WHERE m.message_id = c.message_id \
-         RETURNING m.message_id, m.tenant_id, m.payload, \
+         RETURNING m.message_id, m.tenant_id, m.topic, m.tag, m.payload, \
                    COALESCE(m.retry_count, 0), COALESCE(m.max_retry, 3)",
     )
     .bind(limit.clamp(1, 200))
@@ -1985,9 +2230,84 @@ pub async fn process_event_queue_once(pool: &sqlx::PgPool, limit: i64) -> Result
     .map_err(|e| e.to_string())?;
 
     let mut processed = 0usize;
-    for (message_id, tenant_id, payload, retry_count, max_retry) in &claimed {
-        let ok = serde_json::from_str::<Value>(payload).is_ok();
-        if ok {
+    for (message_id, tenant_id, topic, tag, payload, retry_count, max_retry) in &claimed {
+        let payload_ok = serde_json::from_str::<Value>(payload).is_ok();
+        let mut should_consume = payload_ok;
+        if payload_ok {
+            let subs: Vec<(i64, String)> = sqlx::query_as(
+                "SELECT subscription_id, handler FROM ext_event_subscription \
+                 WHERE tenant_id = $1 AND enabled = true \
+                   AND (topic = $2 OR topic = '*') \
+                   AND (tag IS NULL OR BTRIM(tag) = '' OR tag = $3) \
+                 ORDER BY subscription_id",
+            )
+            .bind(tenant_id)
+            .bind(topic)
+            .bind(tag.as_deref())
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+            if !subs.is_empty() {
+                should_consume = true;
+                for (subscription_id, handler) in &subs {
+                    sqlx::query("SAVEPOINT event_delivery")
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let outcome: Result<String, String> = match handler.as_str() {
+                        "AUDIT" => Ok("audited".to_string()),
+                        "NOTICE" => match create_event_notice(&mut tx, tenant_id, topic, payload).await {
+                            Ok(notice_id) => Ok(format!("noticed:{notice_id}")),
+                            Err(err) => Err(err),
+                        },
+                        other => Err(format!("unknown handler: {other}")),
+                    };
+                    if outcome.is_ok() {
+                        sqlx::query("RELEASE SAVEPOINT event_delivery")
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    } else {
+                        sqlx::query("ROLLBACK TO SAVEPOINT event_delivery")
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        sqlx::query("RELEASE SAVEPOINT event_delivery")
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        should_consume = false;
+                    }
+                    let delivery_id = util::next_id(&mut tx, "ext_event_delivery", "delivery_id")
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let (status, result, error) = match &outcome {
+                        Ok(text) => ("SUCCESS", Some(text.clone()), None),
+                        Err(err) => ("FAILED", None, Some(err.clone())),
+                    };
+                    sqlx::query(
+                        "INSERT INTO ext_event_delivery (delivery_id, tenant_id, message_id, subscription_id, handler, status, result, error, create_time) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())",
+                    )
+                    .bind(delivery_id)
+                    .bind(tenant_id)
+                    .bind(message_id)
+                    .bind(subscription_id)
+                    .bind(handler)
+                    .bind(status)
+                    .bind(result)
+                    .bind(error)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    if let Err(err) = &outcome {
+                        tracing::warn!(message_id, subscription_id, handler = %handler, %err, "event delivery failed");
+                    }
+                }
+            }
+        }
+
+        if should_consume {
             sqlx::query(
                 "UPDATE ext_event_message SET status = 'CONSUMED', consumed_at = now(), update_time = now() \
                  WHERE message_id = $1",

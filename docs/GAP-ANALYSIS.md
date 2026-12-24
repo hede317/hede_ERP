@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 93 / 事件队列消费接入真实业务订阅分发（2026-12-24）：在 Day 92（commit `e844251`）之后消化“事件队列消费仅为 JSON 校验”缺口：
+> 1）新增迁移 `078_day93_event_subscription.sql`：`ext_event_subscription`（`subscription_id`/`tenant_id`/`name`/`topic` 精确或 `*`/`tag` 空为任意/`handler` 默认 AUDIT/`enabled` 默认 true/`create_time`/`update_time`）与 `ext_event_delivery`（`delivery_id`/`tenant_id`/`message_id`/`subscription_id`/`handler`/`status` SUCCESS|FAILED/`result`/`error`/`create_time`）；放宽 `sys_notice.notice_type` 为 `VARCHAR(16)` 以支持 `EVENT` 类型；
+> 2）`more_ext::process_event_queue_once` 保留 `FOR UPDATE SKIP LOCKED` 领取与 retry/backoff；合法 JSON 时按同租户启用订阅（topic 精确或 `*`、tag 空或相等）逐个分发并写投递回执：`AUDIT`→SUCCESS + `audited`，`NOTICE`→往 `sys_notice` 插站内通知（`util::next_id` 生成 `notice_id`、类型 `EVENT`、标题 `事件通知: {topic}`、内容 payload）并 SUCCESS，未知 handler/执行失败→该订阅 FAILED + error；SAVEPOINT 隔离各订阅成败；全部成功消息 CONSUMED，任一失败走现有 retry/耗尽 FAILED；无订阅匹配或无合法 JSON 保持 Day 92 行为；
+> 3）新增 HTTP：`GET/POST /events/subscriptions`、`POST /events/subscriptions/{id}/toggle`、`DELETE /events/subscriptions/{id}`、`GET /events/deliveries?messageId=`（租户隔离、items+total）；静态路由置前避免与 `/events/{id}/...` 冲突；
+> 4）新增 `backend/tools/phase94_test.py` 覆盖订阅 CRUD、精确/通配/tag 匹配、AUDIT/NOTICE 处理、多订阅命中、未知 handler 重试/失败、无订阅兼容、非法 JSON 重试；`run_all_phase_tests.py` 默认 `--to` 更新为 94。
+> 仍待深化：订阅 handler 仅内置 AUDIT/NOTICE（未插件化注册业务处理器/Webhook 转发）；订阅匹配不支持 tag 通配前缀；投递记录未提供重放/补偿接口；预留仅按库存行顺序扣锁（未按批次/FIFO 效期策略）；提交/审批完成自动预留未联动（仅确认动作触发）；AQL 抽样计划与 IQC/IPQC/OQC 联动、成本结转跨期间/科目、报表拖拽设计器与 PDF、OpenAPI 扩展仍未迁移。
+
 > Day 92 / 自动预留联动与事件队列 worker（2026-12-24）：在 Day 91（commit `62f0247`）之后消化两项深水区缺口：
 > 1）销售订单确认自动预留：新增 infra 仓储 `repositories/stock_reservation.rs`（`reserve_for_sales_order` / `release_for_sales_order`），`confirm_order` 在同一事务内按明细合并同物料、按库存行顺序锁定 `wm_material_stock.reserved_quantity` 并写 `wm_stock_reservation`（`status='ACTIVE'`、`source_doc_no=so_no`）；重复确认按 `source_doc_no + ACTIVE` 幂等；可用量不足返回六语言 `so.stock_not_enough` 并整体回滚；
 > 2）取消/关闭订单释放：`cancel_order` / `close_order` 将订单仍为 ACTIVE 的预留置 RELEASED 并写 `release_time`（迁移 `077_day92_stock_reservation_release_time.sql`），按记录数量回退 `reserved_quantity` 且不低于 0；

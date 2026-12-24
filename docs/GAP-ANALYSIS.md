@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 101 / AQL 抽样 × IQC 检验联动（2026-12-24）：
+> 1）迁移 `082_day101_iqc_aql.sql`：`qc_iqc` 增 `sampling_plan_id / sampling_plan_code / aql / accept_qty / reject_qty`；
+> 2）`api/src/erp/mes_ext.rs`：抽出 `resolve_sampling_plan`（物料专属优先、通用回退、lot_min 降序）；`api/src/erp/day7_docs.rs`：`iqc_create_auto`（未给 sampleQty 且未 autoAql=false 时自动匹配 IQC/ALL ACTIVE 方案带入阈值）、`iqc_judge`（`POST /qc/iqcs/{id}/judge`，PENDING 可判，defect<=accept PASS 否则 FAIL，defect>sample 400，缺阈值 `qc.aql_basis_missing`）；IQC_FIELDS/select 暴露新列；`bill::detail` 改为 `pub(crate)`；`api/src/erp/mod.rs` 换创建路由并加 judge 路由；`common/i18n.rs` 新增 `qc.aql_basis_missing`；
+> 3）新增 `backend/tools/phase102_test.py`（31 项：专属优先/通用回退/无区间不阻断/显式与 autoAql=false、PASS/FAIL 全边界、非法状态/缺阈值/404、actions 回归），`run_all_phase_tests.py` 默认 `--to` 更新为 102。
+> 仍待深化：AQL×IPQC/OQC 联动、成本结转跨期间/科目、报表拖拽设计器与 PDF、OpenAPI 扩展（销售/仓储/采购）、预留超时自动释放、出库过账核销预留、数据作用域扩表。
+
 > Day 100 / 事件 handler 插件化 + HTTP_WEBHOOK（2026-12-24）：
 > 1）迁移 `081_day100_event_handler_plugin.sql`：`ext_event_subscription.config_json` + 新表 `ext_event_handler_plugin`；
 > 2）`api/src/erp/more_ext.rs`：`deliver_http_webhook`（POST {topic,payload}，headers/timeoutSec，2xx 成功记 `webhook:<status>`，非 2xx 失败）、`run_event_handler` 支持内置 AUDIT/NOTICE、直接 HTTP_WEBHOOK（订阅 config）、以及按插件表解析自定义 handler_code（订阅 config 含 url 覆盖插件配置，禁用/未注册明确报错）；新增 `GET/POST /events/handlers` 与 `DELETE /events/handlers/{id}`（编码与类型校验，保留内置名）；`common/i18n.rs` 新增 `evt.handler_invalid`；

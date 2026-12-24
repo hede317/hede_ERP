@@ -201,33 +201,21 @@ static SAMPLING: BillSpec = BillSpec {
 };
 bill_api!(SAMPLING, sampling_list, sampling_get, sampling_create, sampling_update, sampling_remove, sampling_action);
 
-/// AQL 抽样计划匹配：GET /api/v1/erp/qc/sampling-plans/resolve?materialId=&inspectionType=&lotSize=
-/// 优先匹配指定物料专属计划，其次通用（material_id 为空）计划；再按 lot_min 降序取最近区间。
-pub async fn sampling_resolve(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Extension(auth): Extension<AuthContext>,
-    Query(params): Query<HashMap<String, String>>,
-) -> ApiResult<Value> {
-    let locale = locale::resolve(&headers, params.get("lang").map(String::as_str));
-    let material_id = params
-        .get("materialId")
-        .or_else(|| params.get("material_id"))
-        .and_then(|value| value.trim().parse::<i64>().ok());
-    let inspection_type = params
-        .get("inspectionType")
-        .or_else(|| params.get("inspection_type"))
+/// Day 101：AQL 抽样计划匹配公共逻辑（`/qc/sampling-plans/resolve` 与 IQC 创建自动带入共用）：
+/// 优先物料专属计划、其次通用计划（material_id 为空）；再按 lot_min 降序取最近区间。
+pub(crate) async fn resolve_sampling_plan(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: &str,
+    material_id: Option<i64>,
+    inspection_type: Option<&str>,
+    lot_size: f64,
+) -> Result<Option<Value>, sqlx::Error> {
+    let inspection_type = inspection_type
         .map(|value| value.trim().to_uppercase())
         .filter(|value| !value.is_empty());
-    let lot_size = params
-        .get("lotSize")
-        .or_else(|| params.get("lot_size"))
-        .and_then(|value| value.trim().parse::<f64>().ok())
-        .unwrap_or(0.0)
-        .max(0.0);
-    let mut conn = state.pool.acquire().await?;
+    let lot_size = lot_size.max(0.0);
     let rows = util::rows(
-        &mut conn,
+        conn,
         "SELECT row_to_json(t)::text FROM (SELECT plan_id, plan_code, plan_name, material_id, material_code, material_name, \
             inspection_type, aql, lot_min, lot_max, sample_size, accept_qty, reject_qty, status, remark \
          FROM ext_qc_sampling_plan WHERE tenant_id = $1 AND del_flag = '0' AND status = 'ACTIVE' \
@@ -239,19 +227,45 @@ pub async fn sampling_resolve(
                        WHEN material_id IS NULL THEN 1 ELSE 2 END, \
                   COALESCE(lot_min, 0) DESC, plan_id DESC LIMIT 1) t",
         &[
-            util::opt(&auth.tenant_id),
-            inspection_type,
+            util::opt(tenant_id),
+            inspection_type.as_deref().map(|v| v.to_string()),
             material_id.map(|value| value.to_string()),
             util::opt(format!("{lot_size:.4}")),
         ],
     )
     .await?;
-    let Some(mut plan) = rows.into_iter().next() else {
+    let mut plan = rows.into_iter().next();
+    if let Some(p) = plan.as_mut() {
+        if let Some(obj) = p.as_object_mut() {
+            obj.insert("lotSize".to_string(), json!(lot_size));
+        }
+    }
+    Ok(plan)
+}
+
+/// AQL 抽样计划匹配：GET /api/v1/erp/qc/sampling-plans/resolve?materialId=&inspectionType=&lotSize=
+pub async fn sampling_resolve(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, params.get("lang").map(String::as_str));
+    let material_id = params
+        .get("materialId")
+        .or_else(|| params.get("material_id"))
+        .and_then(|value| value.trim().parse::<i64>().ok());
+    let inspection_type = params.get("inspectionType").or_else(|| params.get("inspection_type")).cloned();
+    let lot_size = params
+        .get("lotSize")
+        .or_else(|| params.get("lot_size"))
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .unwrap_or(0.0)
+        .max(0.0);
+    let mut conn = state.pool.acquire().await?;
+    let Some(plan) = resolve_sampling_plan(&mut conn, &auth.tenant_id, material_id, inspection_type.as_deref(), lot_size).await? else {
         return Err(util::not_found(locale, "bill.not_found"));
     };
-    if let Some(obj) = plan.as_object_mut() {
-        obj.insert("lotSize".to_string(), json!(lot_size));
-    }
     Ok(Json(ApiEnvelope::ok(plan)))
 }
 

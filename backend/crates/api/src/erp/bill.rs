@@ -572,7 +572,7 @@ async fn save_lines(
     Ok(())
 }
 
-async fn detail(conn: &mut PgConnection, locale: Locale, spec: &BillSpec, id: i64, tenant: &str) -> Result<Value, ApiError> {
+pub(crate) async fn detail(conn: &mut PgConnection, locale: Locale, spec: &BillSpec, id: i64, tenant: &str) -> Result<Value, ApiError> {
     let extra = if spec.extra_select.is_empty() {
         String::new()
     } else {

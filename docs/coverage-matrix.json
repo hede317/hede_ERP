@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-24 12:33:14",
+  "generated_at": "2026-12-24 12:34:53",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -9,7 +9,7 @@
     "original_tables": 639,
     "current_routes": 3059,
     "current_tables": 671,
-    "current_menu_pages": 733,
+    "current_menu_pages": 737,
     "exact_matched_endpoints": 2516,
     "controller_matched_endpoints": 1225,
     "controllers_matched": 166,

@@ -60,7 +60,8 @@ pub struct ReservationQuery {
 
 const RESERVATION_COLUMNS: &str = "reservation_id, reservation_no, material_id, material_code, material_name, material_spec, \
     base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, remark, \
-    batch_id, batch_code, expire_date, expire_time, release_time, release_reason, create_time";
+    batch_id, batch_code, expire_date, expire_time, release_time, release_reason, consumed_quantity, consumed_time, \
+    consumed_by_doc_type, consumed_by_doc_id, consumed_by_doc_no, create_time";
 
 /// 预留默认占用超时（秒）：环境变量 `HEDE_ERP_RESERVATION_TTL_SECONDS`，默认 86400（24 小时）。
 fn default_reservation_ttl_seconds() -> i64 {

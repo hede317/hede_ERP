@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 109 / 销售出库过账核销预留（2026-12-24）：
+> 1）迁移 `086_day109_sales_issue_reservation_writeoff.sql`：`wm_stock_reservation` 增加 `consumed_quantity`/`consumed_time`/`consumed_by_doc_type`/`consumed_by_doc_id`/`consumed_by_doc_no`；
+> 2）`api/src/erp/wm_salesdocs.rs`：新增 `write_off_sales_reservations`，销售出库过账按本次预留消耗量核销对应 SO 预留（部分扣减 quantity/累计 consumed_quantity，全额 CONSUMED），返回 `reservationWriteoff`；同步修复存在预留时库存行并发校验误判 `wm.stock_conflict` 的条件；
+> 3）预留列表输出核销字段，部分核销剩余量与到期释放逻辑兼容；
+> 4）新增 `backend/tools/phase110_test.py`（23 项），回归 95–110 16 suites / 399 passed，phase27 123/0；默认 `--to` 更新为 110。
+> 仍待深化：事件投递失败批量重试/统计、AQL 联动 IPQC/OQC、报表布局保存发布、数据作用域第二轮。
+
 > Day 108 / 预留超时自动释放（2026-12-24）：
 > 1）迁移 `085_day108_reservation_expiry.sql`：`wm_stock_reservation` 增加 `expire_time`/`release_time`/`release_reason` 与到期索引；
 > 2）`api/src/erp/warehouse_day8.rs`：创建支持 ttlSeconds / expireTime / neverExpire / 默认 24h；`expire_due_reservations` 扫描到期 ACTIVE 预留并释放库存（EXPIRED + TIMEOUT），新增 `POST /wm/reservations/expire`；自动预留带默认超时，改派拆分继承原超时；

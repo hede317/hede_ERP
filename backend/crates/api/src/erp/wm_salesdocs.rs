@@ -988,6 +988,113 @@ pub async fn sales_issue_confirm(
     Ok(Json(ApiEnvelope::ok(result)))
 }
 
+
+/// Day 109：销售出库过账核销销售订单预留。
+/// 按 SO 单号 + 物料 + 仓库匹配 ACTIVE 的 `source_doc_type='SALES_ORDER'` 预留（先到期早的），
+/// 按本次已消耗的库存预留量 qty_micro 逐条核销：部分核销扣减 quantity 并累计 consumed_quantity，
+/// 剩余为 0 时置 status='CONSUMED' 并记录 consumed_time / consumed_by_doc_*；不重复回退库存占用。
+async fn write_off_sales_reservations(
+    conn: &mut PgConnection,
+    tenant: &str,
+    so_no: &str,
+    material_id: i64,
+    warehouse_id: i64,
+    qty_micro: i128,
+    issue_id: i64,
+    issue_code: &str,
+) -> Result<(Vec<Value>, i128), ApiError> {
+    if qty_micro <= 0 || so_no.trim().is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let rows = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT reservation_id, reservation_no, quantity::text AS quantity, \
+         COALESCE(consumed_quantity, 0)::text AS consumed_quantity FROM wm_stock_reservation \
+         WHERE tenant_id = $1 AND del_flag = '0' AND status = 'ACTIVE' AND source_doc_type = 'SALES_ORDER' \
+           AND source_doc_no = $2 AND material_id = CAST($3 AS bigint) AND warehouse_id = CAST($4 AS bigint) \
+         ORDER BY expire_time ASC NULLS LAST, reservation_id ASC FOR UPDATE) t",
+        &[
+            util::opt(tenant),
+            util::opt(so_no),
+            util::opt(material_id),
+            util::opt(warehouse_id),
+        ],
+    )
+    .await?;
+    let mut remaining = qty_micro;
+    let mut records: Vec<Value> = Vec::new();
+    let mut total_consumed: i128 = 0;
+    for row in rows {
+        if remaining <= 0 {
+            break;
+        }
+        let reservation_id = row.get("reservation_id").and_then(util::value_as_i64).unwrap_or(0);
+        let before = row
+            .get("quantity")
+            .and_then(Value::as_str)
+            .and_then(|text| util::parse_scaled(text, 6))
+            .unwrap_or(0);
+        let already = row
+            .get("consumed_quantity")
+            .and_then(Value::as_str)
+            .and_then(|text| util::parse_scaled(text, 6))
+            .unwrap_or(0);
+        if before <= 0 {
+            continue;
+        }
+        let take = before.min(remaining);
+        let after = before - take;
+        let consumed_after = already + take;
+        if after <= 0 {
+            util::exec(
+                conn,
+                "UPDATE wm_stock_reservation SET quantity = 0, consumed_quantity = CAST($2 AS numeric), \
+                 status = 'CONSUMED', consumed_time = now(), consumed_by_doc_type = 'WM_SALES_ISSUE', \
+                 consumed_by_doc_id = CAST($3 AS bigint), consumed_by_doc_no = $4, update_time = now() \
+                 WHERE reservation_id = CAST($1 AS bigint) AND tenant_id = $5",
+                &[
+                    util::opt(reservation_id),
+                    util::opt(util::format_scaled(consumed_after, 6)),
+                    util::opt(issue_id),
+                    util::opt(issue_code),
+                    util::opt(tenant),
+                ],
+            )
+            .await?;
+        } else {
+            util::exec(
+                conn,
+                "UPDATE wm_stock_reservation SET quantity = CAST($2 AS numeric), consumed_quantity = CAST($3 AS numeric), \
+                 consumed_time = now(), consumed_by_doc_type = 'WM_SALES_ISSUE', consumed_by_doc_id = CAST($4 AS bigint), \
+                 consumed_by_doc_no = $5, update_time = now() \
+                 WHERE reservation_id = CAST($1 AS bigint) AND tenant_id = $6",
+                &[
+                    util::opt(reservation_id),
+                    util::opt(util::format_scaled(after, 6)),
+                    util::opt(util::format_scaled(consumed_after, 6)),
+                    util::opt(issue_id),
+                    util::opt(issue_code),
+                    util::opt(tenant),
+                ],
+            )
+            .await?;
+        }
+        remaining -= take;
+        total_consumed += take;
+        records.push(json!({
+            "reservationId": reservation_id,
+            "reservationNo": row.get("reservation_no"),
+            "quantityBefore": util::format_scaled(before, 6),
+            "consumedQuantity": util::format_scaled(take, 6),
+            "remainingQuantity": util::format_scaled(after, 6),
+            "status": if after <= 0 { "CONSUMED" } else { "ACTIVE" },
+            "issueId": issue_id,
+            "issueCode": issue_code,
+        }));
+    }
+    Ok((records, total_consumed))
+}
+
 pub async fn sales_issue_complete(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
@@ -1044,6 +1151,7 @@ pub async fn sales_issue_complete(
     let so_id = head.get("so_id").and_then(Value::as_i64);
     let so_no = head.get("so_no").and_then(Value::as_str).unwrap_or("").to_string();
     let issue_code = head.get("issue_code").and_then(Value::as_str).unwrap_or("").to_string();
+    let issue_warehouse_id = head.get("warehouse_id").and_then(util::value_as_i64).unwrap_or(0);
     let mut inspection_map: Vec<(i64, bool, Value)> = Vec::new();
     for line in &lines {
         let line_id = line.get("line_id").and_then(Value::as_i64).unwrap_or(0);
@@ -1095,8 +1203,11 @@ pub async fn sales_issue_complete(
     if claimed != 1 {
         return Err(util::bad(loc, "wm.sales_issue_complete_locked"));
     }
+    let mut writeoff_records: Vec<Value> = Vec::new();
+    let mut writeoff_total: i128 = 0;
     for (line, (line_id, inspection, material)) in lines.iter().zip(inspection_map.iter()) {
         let line_id = *line_id;
+        let line_material_id = line.get("material_id").and_then(util::value_as_i64).unwrap_or(0);
         let qty = micro_of(line.get("quantity_issue"));
         if qty <= 0 {
             return Err(util::bad(loc, "wm.line_invalid"));
@@ -1218,8 +1329,9 @@ pub async fn sales_issue_complete(
                      total_cost = CAST($4 AS numeric), unit_cost = CAST($5 AS numeric), version = COALESCE(version, 0) + 1, update_time = now() \
                      WHERE stock_id = CAST($1 AS bigint) AND tenant_id = $6 AND del_flag = '0' \
                        AND COALESCE(frozen_flag, 0) = 0 AND COALESCE(version, 0) = CAST($7 AS integer) \
-                       AND COALESCE(reserved_quantity, 0) >= 0 \
-                       AND COALESCE(stock_quantity, 0) - COALESCE(reserved_quantity, 0) >= CAST($2 AS numeric)",
+                       AND COALESCE(reserved_quantity, 0) >= CAST($3 AS numeric) \
+                       AND COALESCE(stock_quantity, 0) - COALESCE(reserved_quantity, 0) >= CAST($8 AS numeric) \
+                       AND COALESCE(stock_quantity, 0) >= CAST($2 AS numeric)",
                     &[
                         util::opt(stock_id),
                         util::opt(qty_text(after_qty)),
@@ -1228,6 +1340,7 @@ pub async fn sales_issue_complete(
                         util::opt(qty_text(new_unit)),
                         util::opt(&auth.tenant_id),
                         util::opt(version),
+                        util::opt(qty_text(take)),
                     ],
                 )
                 .await?;
@@ -1297,6 +1410,23 @@ pub async fn sales_issue_complete(
                 reserved_consumed += reserved_take;
             }
         }
+        if let Some(so_id) = so_id {
+            if reserved_consumed > 0 {
+                let (records, consumed) = write_off_sales_reservations(
+                    conn,
+                    &auth.tenant_id,
+                    &so_no,
+                    line_material_id,
+                    issue_warehouse_id,
+                    reserved_consumed,
+                    issue_id,
+                    &issue_code,
+                )
+                .await?;
+                writeoff_total += consumed;
+                writeoff_records.extend(records);
+            }
+        }
         if let (Some(so_id), Some(source_line_id)) =
             (so_id, line.get("source_doc_line_id").and_then(Value::as_i64))
         {
@@ -1348,7 +1478,17 @@ pub async fn sales_issue_complete(
         &[util::opt(&auth.tenant_id), util::opt(issue_id), util::opt(auth.user_id)],
     )
     .await?;
-    let result = si_detail(conn, &auth.tenant_id, issue_id, loc).await?;
+    let mut result = si_detail(conn, &auth.tenant_id, issue_id, loc).await?;
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert(
+            "reservationWriteoff".to_string(),
+            json!({
+                "consumedCount": writeoff_records.len(),
+                "consumedQuantity": util::format_scaled(writeoff_total, 6),
+                "records": writeoff_records,
+            }),
+        );
+    }
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(result)))
 }

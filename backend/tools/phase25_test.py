@@ -122,7 +122,7 @@ def main():
     check("menu namespace keys 417", (ns.get("menu") or {}).get("keys", 0) >= 417, (ns.get("menu") or {}).get("keys"))
     st, r = call("/getRouters?lang=zh", token=admin)
     az = router_paths(r.get("data") or [])
-    check("admin routers include /wm/pda-exec (472 leaf) with zh title", "/wm/pda-exec" in az and az.get("/wm/pda-exec") == "PDA 执行台" and len(az) == 472, (len(az), az.get("/wm/pda-exec")))
+    check("admin routers include /wm/pda-exec (502 leaf) with zh title", "/wm/pda-exec" in az and az.get("/wm/pda-exec") == "PDA 执行台" and len(az) == 502, (len(az), az.get("/wm/pda-exec")))
     st, r = call("/getRouters?lang=en", token=admin)
     ae = router_paths(r.get("data") or [])
     check("admin en title localized", ae.get("/wm/pda-exec") == "PDA Execution Workbench", ae.get("/wm/pda-exec"))

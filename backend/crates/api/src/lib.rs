@@ -25,6 +25,7 @@ pub mod legacy;
 pub mod locale;
 pub mod openapi;
 pub mod openapi_erp_core;
+pub mod openapi_erp_ext;
 pub mod openapi_report_sys;
 pub mod openapi_sales;
 pub mod openapi_wm_pu;

@@ -1,9 +1,14 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 124 / OpenAPI 工作流/集成/外围域扩展（2026-12-24）：
+> 1）新增 `openapi_erp_ext.rs`，登记 112 路径 / 152 操作（`/wf` `/events` `/iot` `/ai` `/im` `/pay` `/base` `/common` `/api/v1/integration` `/api/v1/app/pda`），总路径 924 → 1036；
+> 2）支持路径参数、TODO/列表分页参数、写请求 body，英文摘要/描述无中文残留；
+> 3）`phase125_test.py` 15/0，`run_all` 默认 `--to 125`。
+
 > Day 123 / OpenAPI 生产/排程/MES/质检/设备/成本域扩展（2026-12-24）：
 > 1）新增 `openapi_erp_core.rs`，登记 167 路径 / 239 操作（`/sch` `/prd` `/mes` `/qc` `/eq` `/cost`），`/openapi.json` 总路径 757 → 924；
 > 2）补充路径参数、分页查询参数、写请求 body 与英文摘要/描述（无中文残留），导出 POST 不附请求体；
-> 3）`phase124_test.py` 18/0，`run_all` 默认 `--to 124`。
+> 3）`phase124_test.py` 17/0，`run_all` 默认 `--to 124`。
 
 > Day 122 / 排程/质检/设备/MES 按钮权限补漏（2026-12-24）：
 > 1）补齐 `/api/v1/erp/sch/*` 全组写接口按钮权限映射（原落入 `Requirement::Any`，任意登录用户可写）；覆盖 plan/employeeSchedule/attendance/shift/team/holiday/punchRule/worker/apply/teamSchedule/planteam；

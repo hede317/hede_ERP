@@ -1,5 +1,9 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 128 / 报表订阅真实化（2026-12-24）：`subscriptions_response` 真实读写 `rpt_subscription`/`rpt_subscription_version`/`rpt_subscription_run`，覆盖订阅 CRUD、发布版本、调度读取、执行队列、取消/重试、状态机与 404/400；`phase129_test.py` 21/0。
+
+> Day 127 / 报表数据集真实化（2026-12-24）：`datasets_response` 真实读写 `rpt_dataset`/`rpt_dataset_version`，覆盖分页筛选、创建/详情/更新/删除、版本递增与 checksum、抽样、状态机、版本差异；`phase128_test.py` 16/0。
+
 > Day 126 / 报表查询定义真实 CRUD 与版本发布（2026-12-24）：
 > 1）`queries_response` 真实读写 `rpt_query_definition`，列表分页/status/keyword、catalog、详情/新建/更新递增 revision、preview 校验；
 > 2）publish 写入 `rpt_query_version`（version_no/checksum/dependency_json），versions 倒序查询，state 状态机；

@@ -1,5 +1,15 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 126 / 报表查询定义真实 CRUD 与版本发布（2026-12-24）：
+> 1）`queries_response` 真实读写 `rpt_query_definition`，列表分页/status/keyword、catalog、详情/新建/更新递增 revision、preview 校验；
+> 2）publish 写入 `rpt_query_version`（version_no/checksum/dependency_json），versions 倒序查询，state 状态机；
+> 3）`phase127_test.py` 15/0，`run_all` 默认 `--to 127`。
+
+> Day 125 / 报表定义真实 CRUD 与版本发布（2026-12-24）：
+> 1）`report.rs` 新增 `definitions_response`：列表分页/status/keyword/软删除过滤，GET/POST/PUT/DELETE 真实读写 `rpt_definition`，draft_revision 自动递增；
+> 2）validate/preview 校验 SELECT/WITH/JSON 定义；publish 写入 `rpt_version`（version_no/checksum/dsl_json）并更新发布指针；published/rollback/state/state-impact 全部真实实现；
+> 3）`phase126_test.py` 21/0，phase92 回归通过，`run_all` 默认 `--to 126`。
+
 > Day 124 / OpenAPI 工作流/集成/外围域扩展（2026-12-24）：
 > 1）新增 `openapi_erp_ext.rs`，登记 112 路径 / 152 操作（`/wf` `/events` `/iot` `/ai` `/im` `/pay` `/base` `/common` `/api/v1/integration` `/api/v1/app/pda`），总路径 924 → 1036；
 > 2）支持路径参数、TODO/列表分页参数、写请求 body，英文摘要/描述无中文残留；

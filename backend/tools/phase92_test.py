@@ -88,6 +88,12 @@ print("== ① 报表运行时真实执行与导出 ==")
 st, defs = call("/api/v1/report/definitions", token=admin)
 items = (defs.get("data") or {}).get("items") or []
 target = next((d for d in items if str(d.get("draft_json") or "").strip().lower().startswith("select")), None)
+if target is None and st == 200:
+    # 真实软删除语义下旧夹具可能已归档：自建一条可执行 SQL 定义供运行时验证
+    _, seed = call("/api/v1/report/definitions", "POST", {"code": "PHASE92_RUNNER", "name": "Phase92 运行时验证", "draftJson": "SELECT 1 AS phase, 'ok' AS state"}, token=admin)
+    target = seed.get("data") if isinstance(seed, dict) else None
+    if target:
+        items = [target]
 check("report definitions has runnable SQL definition", st == 200 and target is not None, defs)
 rid = target.get("report_id") if target else None
 st, run_resp = call("/api/v1/report/runtime/runs", "POST", {"reportId": rid, "parameters": {"phase": "92"}}, token=admin)

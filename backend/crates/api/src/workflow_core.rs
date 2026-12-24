@@ -1,4 +1,4 @@
-//! Day 38 / Batch WF-2：workflow 核心控制器真实数据实现（category/task/process/model/instance/flowConfig 等）。
+//! Day 38 / Batch WF-2 + Day 132：workflow 核心控制器真实数据库 CRUD（category/task/process/model/instance/flowConfig 等）。
 //! 由 cover::dispatch 在 `/workflow/...` 前缀下优先调用；未覆盖的扩展端点继续走统一兜底。
 
 use axum::Json;
@@ -6,8 +6,9 @@ use serde_json::{json, Value};
 
 use hede_ERP_common::ApiEnvelope;
 
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::erp::util;
+use hede_ERP_common::i18n::Locale;
 use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
@@ -31,6 +32,178 @@ fn table_of(first: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+fn normalize_key(s: &str) -> String { s.chars().filter(|c| *c != '_' && *c != '-').flat_map(|c| c.to_lowercase()).collect() }
+
+fn snake_case(s: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if ch.is_ascii_uppercase() {
+            if i > 0 { out.push('_'); }
+            out.push(ch.to_ascii_lowercase());
+        } else { out.push(ch); }
+    }
+    out
+}
+
+fn body_id(body: &Value, pk: &str) -> Option<i64> {
+    let obj = body.as_object()?;
+    if pk == "id" {
+        if let Some(v) = body.get("id").and_then(util::value_as_i64) { return Some(v); }
+    }
+    for (k, v) in obj {
+        if normalize_key(k) == normalize_key(pk) {
+            if let Some(id) = util::value_as_i64(v) { return Some(id); }
+        }
+    }
+    None
+}
+
+async fn load_columns(conn: &mut sqlx::PgConnection, table: &str) -> Result<Vec<(String, String)>, ApiError> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position")
+        .bind(table).fetch_all(&mut *conn).await?;
+    Ok(rows)
+}
+
+fn has_col(cols: &[(String, String)], name: &str) -> bool { cols.iter().any(|(c, _)| c == name) }
+fn col_type<'a>(cols: &'a [(String, String)], name: &str) -> &'a str {
+    cols.iter().find(|(c, _)| c == name).map(|(_, t)| t.as_str()).unwrap_or("text")
+}
+
+fn bind_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        other => Some(other.to_string()),
+    }
+}
+
+async fn fetch_by_pk(conn: &mut sqlx::PgConnection, table: &str, pk: &str, id: i64) -> Result<Option<Value>, ApiError> {
+    util::one(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT * FROM {} WHERE {} = CAST($1 AS bigint)) t", table, pk), &[util::opt(id)]).await.map_err(ApiError::from)
+}
+
+async fn next_id(conn: &mut sqlx::PgConnection, table: &str, pk: &str) -> Result<i64, ApiError> {
+    let sql = format!("SELECT COALESCE(MAX({}), 0) + 1 FROM {}", pk, table);
+    let id: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.clone())).fetch_one(&mut *conn).await?;
+    Ok(id)
+}
+
+async fn list_rows(conn: &mut sqlx::PgConnection, tenant: &str, table: &str, cols: &[(String, String)], query: &str) -> Result<Value, ApiError> {
+    let has_tenant = has_col(cols, "tenant_id");
+    let has_del = has_col(cols, "del_flag");
+    let mut wh = vec!["1=1".to_string()];
+    if has_tenant { wh.push("tenant_id = $1".to_string()); }
+    if has_del { wh.push("COALESCE(del_flag, '0') = '0'".to_string()); }
+    let mut params: Vec<Option<String>> = Vec::new();
+    if has_tenant { params.push(util::opt(tenant)); }
+    let kw = query.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == "keyword").map(|(_, v)| v.to_string()).unwrap_or_default();
+    if !kw.is_empty() && (has_col(cols, "name") || has_col(cols, "task_name") || has_col(cols, "category_name")) {
+        let col = if has_col(cols, "category_name") { "category_name" } else if has_col(cols, "task_name") { "task_name" } else { "name" };
+        params.push(util::opt(&kw));
+        wh.push(format!("{} ILIKE '%' || ${} || '%'", col, params.len()));
+    }
+    let sql = format!("SELECT row_to_json(t)::text FROM (SELECT * FROM {} WHERE {} LIMIT 500) t", table, wh.join(" AND "));
+    let rows = util::rows(conn, &sql, &params).await?;
+    Ok(json!({ "items": rows, "total": rows.len() }))
+}
+
+async fn insert_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, table: &str, pk: &str, cols: &[(String, String)], body: &Value) -> Result<Value, ApiError> {
+    let mut id = body_id(body, pk).filter(|v| *v > 0).unwrap_or(0);
+    if id == 0 { id = next_id(conn, table, pk).await?; }
+    let mut names: Vec<String> = vec![pk.to_string()];
+    let mut types: Vec<String> = vec![col_type(cols, pk).to_string()];
+    let mut vals: Vec<Option<String>> = vec![Some(id.to_string())];
+    let obj = body.as_object();
+    for (c, t) in cols {
+        if c == pk { continue; }
+        if c.starts_with("create_") || c == "update_by" || c == "update_time" { continue; }
+        if c == "tenant_id" { continue; }
+        if c == "del_flag" && !obj.map(|o| o.keys().any(|k| snake_case(k) == "del_flag" || k == "delFlag")).unwrap_or(false) {
+            names.push("del_flag".into()); types.push(t.clone()); vals.push(Some("0".into())); continue;
+        }
+        if let Some(v) = obj.and_then(|o| o.iter().find(|(k, _)| snake_case(k) == *c).map(|(_, v)| v)) {
+            if c == "bpmn_json" || c == "content" || c == "form_content" || c == "flow_data" || c == "variables" {
+                let s = if v.is_string() { v.as_str().unwrap().to_string() } else { v.to_string() };
+                if (*c == "bpmn_json" || *c == "variables") && serde_json::from_str::<Value>(&s).is_err() { return Err(util::bad(Locale::Zh, "workflow.invalid_json")); }
+                names.push(c.clone()); types.push(t.clone()); vals.push(Some(s));
+            } else if let Some(s) = bind_text(v) {
+                names.push(c.clone()); types.push(t.clone()); vals.push(Some(s));
+            }
+        }
+    }
+    if has_col(cols, "tenant_id") {
+        names.push("tenant_id".into()); types.push(col_type(cols, "tenant_id").into()); vals.push(Some(auth.tenant_id.clone()));
+    }
+    if has_col(cols, "create_by") { names.push("create_by".into()); types.push(col_type(cols, "create_by").into()); vals.push(Some(auth.user_id.to_string())); }
+    if has_col(cols, "create_dept") { names.push("create_dept".into()); types.push(col_type(cols, "create_dept").into()); vals.push(Some(auth.user_id.to_string())); }
+    if has_col(cols, "create_time") { names.push("create_time".into()); types.push(col_type(cols, "create_time").into()); vals.push(Some("now()".into())); }
+    if has_col(cols, "update_by") { names.push("update_by".into()); types.push(col_type(cols, "update_by").into()); vals.push(Some(auth.user_id.to_string())); }
+    if has_col(cols, "update_time") { names.push("update_time".into()); types.push(col_type(cols, "update_time").into()); vals.push(Some("now()".into())); }
+    let mut placeholders = Vec::new();
+    let mut binds: Vec<Option<String>> = Vec::new();
+    for (i, v) in vals.iter().enumerate() {
+        let n = i + 1;
+        if let Some(s) = v {
+            if s == "now()" { placeholders.push("now()".to_string()); } else {
+                placeholders.push(format!("CAST(${} AS {})", n, types[i]));
+                binds.push(Some(s.clone()));
+            }
+        } else { placeholders.push("NULL".to_string()); }
+    }
+    // 重新计算占位编号（跳过 now()/NULL 时参数序号连续）
+    let mut final_ph = Vec::new(); let mut idx = 1;
+    for (i, v) in vals.iter().enumerate() {
+        match v {
+            Some(s) if s == "now()" => final_ph.push("now()".to_string()),
+            Some(_) => { final_ph.push(format!("CAST(${} AS {})", idx, types[i])); idx += 1; }
+            None => final_ph.push("NULL".to_string()),
+        }
+    }
+    let sql = format!("INSERT INTO {} ({}) VALUES ({})", table, names.join(", "), final_ph.join(", "));
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.clone()));
+    for b in &binds { q = q.bind(b.clone()); }
+    q.execute(&mut *conn).await?;
+    fetch_by_pk(conn, table, pk, id).await?.ok_or_else(|| ApiError::from(sqlx::Error::RowNotFound))
+}
+
+async fn update_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, table: &str, pk: &str, id: i64, cols: &[(String, String)], body: &Value) -> Result<Value, ApiError> {
+    let existing = fetch_by_pk(conn, table, pk, id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let obj = body.as_object();
+    let mut sets = Vec::new(); let mut types = Vec::new(); let mut binds: Vec<Option<String>> = Vec::new(); let mut idx = 1;
+    for (c, t) in cols {
+        if c == pk || c == "tenant_id" || c.starts_with("create_") || c == "update_by" || c == "update_time" { continue; }
+        if let Some(v) = obj.and_then(|o| o.iter().find(|(k, _)| snake_case(k) == *c).map(|(_, v)| v)) {
+            if v.is_null() { sets.push(format!("{} = NULL", c)); continue; }
+            let s = if (*c == "bpmn_json" || *c == "variables") && !v.is_string() { v.to_string() } else if let Some(s) = bind_text(v) { s } else { continue; };
+            sets.push(format!("{} = CAST(${} AS {})", c, idx, t));
+            types.push(t.clone()); binds.push(Some(s)); idx += 1;
+        }
+    }
+    if sets.is_empty() { return Ok(existing); }
+    if has_col(cols, "update_by") { sets.push(format!("update_by = CAST(${} AS {})", idx, col_type(cols, "update_by"))); binds.push(Some(auth.user_id.to_string())); idx += 1; }
+    if has_col(cols, "update_time") { sets.push("update_time = now()".to_string()); }
+    binds.push(Some(id.to_string()));
+    let sql = format!("UPDATE {} SET {} WHERE {} = CAST(${} AS {})", table, sets.join(", "), pk, idx, col_type(cols, pk));
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.clone()));
+    for b in &binds { q = q.bind(b.clone()); }
+    q.execute(&mut *conn).await?;
+    fetch_by_pk(conn, table, pk, id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn delete_row(conn: &mut sqlx::PgConnection, table: &str, pk: &str, id: i64, cols: &[(String, String)]) -> Result<Value, ApiError> {
+    let _ = fetch_by_pk(conn, table, pk, id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    if has_col(cols, "del_flag") {
+        let sets = if has_col(cols, "update_time") { "del_flag = '1', update_time = now()" } else { "del_flag = '1'" };
+        let sql = format!("UPDATE {} SET {} WHERE {} = CAST($1 AS bigint)", table, sets, pk);
+        sqlx::query(sqlx::AssertSqlSafe(sql.clone())).bind(id).execute(&mut *conn).await?;
+    } else {
+        let sql = format!("DELETE FROM {} WHERE {} = CAST($1 AS bigint)", table, pk);
+        sqlx::query(sqlx::AssertSqlSafe(sql.clone())).bind(id).execute(&mut *conn).await?;
+    }
+    Ok(json!({ "deleted": 1, "id": id }))
+}
+
 pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &str, body: &Value) -> Option<ApiResult<Value>> {
     let rel = path.trim_start_matches("/api/v1").trim_start_matches("/workflow/");
     let first = rel.split('/').next().unwrap_or("");
@@ -41,41 +214,46 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
     let mut conn = state.pool.acquire().await.ok()?;
     let segments: Vec<&str> = rel.split('/').collect();
     let last = *segments.last().unwrap_or(&"");
+    let cols = load_columns(&mut conn, table).await.ok()?;
     if method == "GET" {
-        if rel == "category/list" || rel == "category/listAll" || segments.len() == 1 {
-            let rows = util::rows(&mut conn, &format!("SELECT row_to_json(t)::text FROM (SELECT * FROM {} WHERE tenant_id = $1 LIMIT 500) t", table), &[util::opt(&auth.tenant_id)]).await.unwrap_or_default();
-            return Some(Ok(Json(ApiEnvelope::ok(json!({ "items": rows, "total": rows.len() })))));
-        }
         if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() {
             let id: i64 = last.parse().unwrap_or(0);
-            let row = util::one(&mut conn, &format!("SELECT row_to_json(t)::text FROM (SELECT * FROM {} WHERE tenant_id = $1 AND {} = CAST($2 AS bigint)) t", table, pk), &[util::opt(&auth.tenant_id), util::opt(id)]).await.unwrap_or(None);
-            return Some(Ok(Json(ApiEnvelope::ok(row.unwrap_or(Value::Null)))));
+            let row = fetch_by_pk(&mut conn, table, pk, id).await.ok().flatten().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"));
+            return Some(row.map(|r| Json(ApiEnvelope::ok(r))));
         }
         if first == "task" && rel == "task/diagram" {
-            return Some(Ok(Json(ApiEnvelope::ok(json!({ "nodes": [], "edges": [] })))));
+            let rows = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT task_id, instance_id, node_id, task_name, status FROM wf_bpmn_task WHERE tenant_id = $1 ORDER BY task_id DESC LIMIT 200) t", &[util::opt(&auth.tenant_id)]).await.unwrap_or_default();
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "nodes": rows, "edges": [] })))));
         }
-        let rows = util::rows(&mut conn, &format!("SELECT row_to_json(t)::text FROM (SELECT * FROM {} WHERE tenant_id = $1 LIMIT 200) t", table), &[util::opt(&auth.tenant_id)]).await.unwrap_or_default();
-        return Some(Ok(Json(ApiEnvelope::ok(json!({ "items": rows, "total": rows.len() })))));
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        return Some(list_rows(&mut conn, &auth.tenant_id, table, &cols, query).await.map(|v| Json(ApiEnvelope::ok(v))));
     }
     if method == "DELETE" {
-        if let Ok(id) = last.parse::<i64>() {
-            let _ = util::exec(&mut conn, &format!("UPDATE {} SET del_flag = '1', update_time = now() WHERE tenant_id = $1 AND {} = CAST($2 AS bigint)", table, pk), &[util::opt(&auth.tenant_id), util::opt(id)]).await;
-        }
-        return Some(Ok(Json(ApiEnvelope::ok(json!({ "deleted": 1 })))));
+        let id = if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() { last.parse::<i64>().unwrap_or(0) } else { body_id(body, pk).unwrap_or(0) };
+        if id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
+        return Some(delete_row(&mut conn, table, pk, id, &cols).await.map(|v| Json(ApiEnvelope::ok(v))));
     }
     if method == "POST" || method == "PUT" {
-        if first == "task" {
-            let task_id = body.get("taskId").or_else(|| body.get("id")).and_then(util::value_as_i64).unwrap_or(0);
+        if first == "task" && (rel.contains("complete") || rel.contains("claim")) {
+            let task_id = body_id(body, "task_id").or_else(|| last.parse::<i64>().ok()).unwrap_or(0);
+            if task_id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
+            let _ = match fetch_by_pk(&mut conn, table, pk, task_id).await { Ok(Some(r)) => r, _ => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
             if rel.contains("complete") {
-                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET status = 'COMPLETED', decision = $2, comment = $3, complete_time = now(), complete_by = $4 WHERE tenant_id = $1 AND task_id = CAST($5 AS bigint)", &[util::opt(&auth.tenant_id), body.get("decision").and_then(Value::as_str).map(str::to_string), body.get("comment").and_then(Value::as_str).map(str::to_string), util::opt(auth.user_id), util::opt(task_id)]).await;
-                return Some(Ok(Json(ApiEnvelope::ok(json!({ "taskId": task_id, "status": "COMPLETED" })))));
-            }
-            if rel.contains("claim") {
+                let decision = body.get("decision").and_then(Value::as_str).map(str::to_string);
+                let comment = body.get("comment").and_then(Value::as_str).map(str::to_string);
+                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET status = 'COMPLETED', decision = $2, comment = $3, complete_time = now(), complete_by = CAST($4 AS bigint) WHERE tenant_id = $1 AND task_id = CAST($5 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(decision.clone().unwrap_or_default()), util::opt(comment.clone().unwrap_or_default()), util::opt(auth.user_id), util::opt(task_id)]).await;
+            } else {
                 let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET assignee_id = CAST($2 AS bigint), assignee_name = $3, status = 'CLAIMED' WHERE tenant_id = $1 AND task_id = CAST($4 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(auth.user_id), util::opt(&auth.user_name), util::opt(task_id)]).await;
-                return Some(Ok(Json(ApiEnvelope::ok(json!({ "taskId": task_id, "status": "CLAIMED" })))));
             }
+            let row = fetch_by_pk(&mut conn, table, pk, task_id).await.ok().flatten().unwrap_or(Value::Null);
+            return Some(Ok(Json(ApiEnvelope::ok(row))));
         }
-        return Some(Ok(Json(ApiEnvelope::ok(json!({ "saved": true, "resource": first, "path": rel, "body": body })))));
+        if method == "PUT" {
+            let id = if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() { last.parse::<i64>().unwrap_or(0) } else { body_id(body, pk).unwrap_or(0) };
+            if id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
+            return Some(update_row(&mut conn, auth, table, pk, id, &cols, body).await.map(|v| Json(ApiEnvelope::ok(v))));
+        }
+        return Some(insert_row(&mut conn, auth, table, pk, &cols, body).await.map(|v| Json(ApiEnvelope::ok(v))));
     }
     None
 }

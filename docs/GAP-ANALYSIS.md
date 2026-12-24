@@ -1,5 +1,7 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 132 / 工作流核心真实化（2026-12-25）：`workflow_core.rs` 从 `{saved:true}` 占位升级为真实表读写，支持 14 类资源 CRUD、租户/软删过滤、动态列白名单与 JSON 校验，任务 complete/claim 真实更新并校验存在性；`phase133_test.py` 19/0。
+
 > Day 131 / 报表批次真实化（2026-12-24）：`batches_response` 读写 `rpt_batch`/`rpt_batch_version`/`rpt_batch_item`，覆盖批次 CRUD、版本发布、条目新增与列表、启动入队、状态机、运行期写保护与级联删除；`phase132_test.py` 22/0。
 
 > Day 130 / 报表资产真实化（2026-12-24）：`assets_response` 读写 `rpt_asset`/`rpt_asset_version`，覆盖资产 CRUD、版本发布、版本详情/元数据/文件内容、状态机、删除与引用校验；`phase131_test.py` 18/0。

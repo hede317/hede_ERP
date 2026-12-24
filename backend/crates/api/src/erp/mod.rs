@@ -737,6 +737,8 @@ pub fn router() -> Router<AppState> {
         .route("/events/subscriptions/{id}/toggle", post(more_ext::event_subscription_toggle))
         .route("/events/subscriptions/{id}", axum::routing::delete(more_ext::event_subscription_remove))
         .route("/events/deliveries", get(more_ext::event_delivery_list))
+        .route("/events/deliveries/stats", get(more_ext::event_delivery_stats))
+        .route("/events/deliveries/retry-failed", post(more_ext::event_delivery_retry_failed))
         .route("/events/deliveries/{id}/replay", post(more_ext::event_delivery_replay))
         .route("/events/publish", post(more_ext::event_publish))
         .route("/events/consume", post(more_ext::event_consume))

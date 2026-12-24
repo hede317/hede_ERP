@@ -1,11 +1,12 @@
 //! Day 11：IoT 平台 / AI 分段与向量检索与 Agent / IM 群聊与长轮询实时推送 /
 //! 支付渠道与退款对账 / 园区站点 / 报表模板与设计器 / 事件队列（RocketMQ 轻量替代）/ 安全部署自检。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -2525,6 +2526,369 @@ async fn refresh_event_message_after_compensation(
         .await?;
     }
     Ok(())
+}
+
+
+#[derive(Debug, Deserialize)]
+pub struct DeliveryStatsQuery {
+    pub lang: Option<String>,
+    #[serde(alias = "messageId")]
+    pub message_id: Option<String>,
+    #[serde(alias = "subscriptionId")]
+    pub subscription_id: Option<String>,
+    pub handler: Option<String>,
+    pub topic: Option<String>,
+}
+
+fn delivery_rate(part: i64, total: i64) -> String {
+    if total <= 0 {
+        "0.0000".to_string()
+    } else {
+        format!("{:.4}", part as f64 / total as f64)
+    }
+}
+
+fn body_i64(body: &Value, key: &str) -> Option<i64> {
+    text_of(body, key).and_then(|text| text.parse::<i64>().ok())
+}
+
+fn body_bool(body: &Value, key: &str) -> bool {
+    match body.get(key).or_else(|| body.get(super::bill::camel(key))) {
+        Some(Value::Bool(v)) => *v,
+        Some(Value::String(v)) => matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"),
+        Some(Value::Number(v)) => v.as_i64().map(|n| n != 0).unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// Day 110：事件投递统计（GET /api/v1/erp/events/deliveries/stats）。
+/// 汇总投递总数、按状态计数、成功率、仍处失败的最新投递/消息数、最近失败时间，
+/// 以及按 handler / topic 分组的重试与失败分布；支持 ?messageId=&subscriptionId=&handler=&topic= 过滤。
+pub async fn event_delivery_stats(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<DeliveryStatsQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let message_id = query.message_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).and_then(|s| s.parse::<i64>().ok());
+    let subscription_id = query.subscription_id.as_deref().map(str::trim).filter(|s| !s.is_empty()).and_then(|s| s.parse::<i64>().ok());
+    let handler = query.handler.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let topic = query.topic.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let mut conn = state.pool.acquire().await?;
+    let result = event_delivery_stats_value(&mut conn, &auth.tenant_id, message_id, subscription_id, handler.as_deref(), topic.as_deref()).await?;
+    Ok(Json(ApiEnvelope::ok(result)))
+}
+
+async fn event_delivery_stats_value(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: &str,
+    message_id: Option<i64>,
+    subscription_id: Option<i64>,
+    handler: Option<&str>,
+    topic: Option<&str>,
+) -> Result<Value, sqlx::Error> {
+    const FROM: &str = "FROM ext_event_delivery d \
+        JOIN ext_event_message m ON m.message_id = d.message_id AND m.tenant_id = d.tenant_id \
+        WHERE d.tenant_id = $1 \
+          AND (CAST($2 AS text) IS NULL OR d.message_id = CAST($2 AS bigint)) \
+          AND (CAST($3 AS text) IS NULL OR d.subscription_id = CAST($3 AS bigint)) \
+          AND (CAST($4 AS text) IS NULL OR d.handler = $4) \
+          AND (CAST($5 AS text) IS NULL OR m.topic ILIKE '%' || $5 || '%')";
+    let params = [
+        util::opt(tenant_id),
+        message_id.map(|v| v.to_string()),
+        subscription_id.map(|v| v.to_string()),
+        handler.map(str::to_string),
+        topic.map(str::to_string),
+    ];
+    let status_rows = util::rows(
+        conn,
+        &format!("SELECT row_to_json(t)::text FROM (SELECT COALESCE(d.status, '') AS status, COUNT(*)::bigint AS cnt {FROM} GROUP BY d.status) t"),
+        &params,
+    )
+    .await?;
+    let mut by_status = serde_json::Map::new();
+    let mut total = 0i64;
+    let mut success = 0i64;
+    let mut failed = 0i64;
+    let mut pending = 0i64;
+    for row in status_rows {
+        let status = row.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+        let cnt = row.get("cnt").and_then(util::value_as_i64).unwrap_or(0);
+        total += cnt;
+        match status.as_str() {
+            "SUCCESS" => success += cnt,
+            "FAILED" => failed += cnt,
+            _ => pending += cnt,
+        }
+        by_status.insert(status, json!(cnt));
+    }
+    let latest_failed = util::rows(
+        conn,
+        &format!(
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM ( \
+                SELECT DISTINCT ON (d.message_id, d.subscription_id) d.delivery_id, d.message_id, d.subscription_id, d.status \
+                {FROM} ORDER BY d.message_id, d.subscription_id, d.delivery_id DESC \
+             ) latest WHERE latest.status = 'FAILED') t ORDER BY delivery_id"
+        ),
+        &params,
+    )
+    .await?;
+    let retryable = latest_failed.len() as i64;
+    let failed_messages: HashSet<i64> = latest_failed
+        .iter()
+        .filter_map(|row| row.get("message_id").and_then(util::value_as_i64))
+        .collect();
+    let latest_failure_time = util::scalar(
+        conn,
+        &format!("SELECT MAX(d.create_time)::text {FROM} AND d.status = 'FAILED'"),
+        &params,
+    )
+    .await?;
+    let handler_rows = util::rows(
+        conn,
+        &format!(
+            "SELECT row_to_json(t)::text FROM (SELECT COALESCE(d.handler, '') AS handler, COUNT(*)::bigint AS total, \
+             COUNT(*) FILTER (WHERE d.status = 'SUCCESS')::bigint AS success, \
+             COUNT(*) FILTER (WHERE d.status = 'FAILED')::bigint AS failed, \
+             COUNT(*) FILTER (WHERE d.status NOT IN ('SUCCESS', 'FAILED'))::bigint AS pending \
+             {FROM} GROUP BY d.handler ORDER BY failed DESC, total DESC, handler) t"
+        ),
+        &params,
+    )
+    .await?;
+    let by_handler: Vec<Value> = handler_rows
+        .into_iter()
+        .map(|row| {
+            let t = row.get("total").and_then(util::value_as_i64).unwrap_or(0);
+            let ok = row.get("success").and_then(util::value_as_i64).unwrap_or(0);
+            json!({
+                "handler": row.get("handler").cloned().unwrap_or(Value::Null),
+                "total": t,
+                "success": ok,
+                "failed": row.get("failed").and_then(util::value_as_i64).unwrap_or(0),
+                "pending": row.get("pending").and_then(util::value_as_i64).unwrap_or(0),
+                "successRate": delivery_rate(ok, t),
+            })
+        })
+        .collect();
+    let topic_rows = util::rows(
+        conn,
+        &format!(
+            "SELECT row_to_json(t)::text FROM (SELECT m.topic, COUNT(*)::bigint AS total, \
+             COUNT(*) FILTER (WHERE d.status = 'SUCCESS')::bigint AS success, \
+             COUNT(*) FILTER (WHERE d.status = 'FAILED')::bigint AS failed, \
+             COUNT(*) FILTER (WHERE d.status NOT IN ('SUCCESS', 'FAILED'))::bigint AS pending, \
+             COUNT(DISTINCT d.message_id) FILTER (WHERE d.status = 'FAILED')::bigint AS failed_messages \
+             {FROM} GROUP BY m.topic ORDER BY failed DESC, total DESC, m.topic) t"
+        ),
+        &params,
+    )
+    .await?;
+    let by_topic: Vec<Value> = topic_rows
+        .into_iter()
+        .map(|row| {
+            let t = row.get("total").and_then(util::value_as_i64).unwrap_or(0);
+            let ok = row.get("success").and_then(util::value_as_i64).unwrap_or(0);
+            json!({
+                "topic": row.get("topic").cloned().unwrap_or(Value::Null),
+                "total": t,
+                "success": ok,
+                "failed": row.get("failed").and_then(util::value_as_i64).unwrap_or(0),
+                "pending": row.get("pending").and_then(util::value_as_i64).unwrap_or(0),
+                "failedMessages": row.get("failed_messages").and_then(util::value_as_i64).unwrap_or(0),
+                "successRate": delivery_rate(ok, t),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "total": total,
+        "success": success,
+        "failed": failed,
+        "pending": pending,
+        "successRate": delivery_rate(success, total),
+        "failedMessages": failed_messages.len(),
+        "retryableDeliveries": retryable,
+        "latestFailureTime": latest_failure_time,
+        "byStatus": Value::Object(by_status),
+        "byHandler": by_handler,
+        "byTopic": by_topic,
+    }))
+}
+
+/// Day 110：失败投递批量重试（POST /api/v1/erp/events/deliveries/retry-failed）。
+/// 仅重试每个 (message_id, subscription_id) 的最新投递仍为 FAILED 的记录，避免重复补偿已成功的历史失败；
+/// 支持 messageId / subscriptionId / handler / topic / limit(默认 50，1..=200) / dryRun。
+/// 逐条独立事务重跑 handler 并追加新的投递记录（保留失败历史），全部成功后自动把消息补偿为 CONSUMED；
+/// 返回 matched（符合条件总数）、retried、succeeded、failed、remaining 与逐条 items。
+pub async fn event_delivery_retry_failed(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    raw: Bytes,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let _ = locale;
+    let body: Value = if raw.is_empty() {
+        json!({})
+    } else {
+        serde_json::from_slice(&raw).unwrap_or_else(|_| json!({}))
+    };
+    let limit = body_i64(&body, "limit").unwrap_or(50).clamp(1, 200);
+    let dry_run = body_bool(&body, "dry_run");
+    let message_id = body_i64(&body, "message_id").filter(|v| *v > 0);
+    let subscription_id = body_i64(&body, "subscription_id").filter(|v| *v > 0);
+    let handler = text_of(&body, "handler");
+    let topic = text_of(&body, "topic");
+    let params = [
+        util::opt(&auth.tenant_id),
+        message_id.map(|v| v.to_string()),
+        subscription_id.map(|v| v.to_string()),
+        handler.clone(),
+        topic.clone(),
+    ];
+    let mut conn = state.pool.acquire().await?;
+    const LATEST_FAILED: &str = "FROM ( \
+        SELECT DISTINCT ON (d.message_id, d.subscription_id) d.delivery_id, d.message_id, d.subscription_id, \
+               COALESCE(sub.handler, d.handler) AS handler, d.status, d.error, \
+               m.topic, m.payload \
+        FROM ext_event_delivery d \
+        JOIN ext_event_message m ON m.message_id = d.message_id AND m.tenant_id = d.tenant_id \
+        LEFT JOIN ext_event_subscription sub ON sub.subscription_id = d.subscription_id AND sub.tenant_id = d.tenant_id \
+        WHERE d.tenant_id = $1 \
+          AND (CAST($2 AS text) IS NULL OR d.message_id = CAST($2 AS bigint)) \
+          AND (CAST($3 AS text) IS NULL OR d.subscription_id = CAST($3 AS bigint)) \
+          AND (CAST($4 AS text) IS NULL OR COALESCE(sub.handler, d.handler) = $4) \
+          AND (CAST($5 AS text) IS NULL OR m.topic ILIKE '%' || $5 || '%') \
+        ORDER BY d.message_id, d.subscription_id, d.delivery_id DESC \
+    ) latest WHERE latest.status = 'FAILED'";
+    let matched = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text {LATEST_FAILED}"),
+        &params,
+    )
+    .await?
+    .unwrap_or_else(|| "0".to_string())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let candidates = util::rows(
+        &mut conn,
+        &format!(
+            "SELECT row_to_json(t)::text FROM (SELECT delivery_id, message_id, subscription_id, handler, error, topic, payload \
+             {LATEST_FAILED} ORDER BY delivery_id ASC LIMIT CAST($6 AS bigint)) t"
+        ),
+        &[
+            util::opt(&auth.tenant_id),
+            message_id.map(|v| v.to_string()),
+            subscription_id.map(|v| v.to_string()),
+            handler.clone(),
+            topic.clone(),
+            util::opt(limit),
+        ],
+    )
+    .await?;
+    if dry_run {
+        let preview: Vec<Value> = candidates
+            .iter()
+            .map(|row| {
+                json!({
+                    "failedDeliveryId": row.get("delivery_id").and_then(util::value_as_i64),
+                    "messageId": row.get("message_id").and_then(util::value_as_i64),
+                    "subscriptionId": row.get("subscription_id").and_then(util::value_as_i64),
+                    "handler": row.get("handler"),
+                    "topic": row.get("topic"),
+                    "error": row.get("error"),
+                })
+            })
+            .collect();
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "dryRun": true,
+            "limit": limit,
+            "matched": matched,
+            "candidateCount": candidates.len(),
+            "retried": 0,
+            "succeeded": 0,
+            "failed": 0,
+            "remaining": matched,
+            "candidates": preview,
+            "items": [],
+        }))));
+    }
+    let candidate_count = candidates.len() as i64;
+    drop(conn);
+    let mut items: Vec<Value> = Vec::new();
+    let mut succeeded = 0i64;
+    let mut failed = 0i64;
+    for row in candidates {
+        let failed_delivery_id = row.get("delivery_id").and_then(util::value_as_i64).unwrap_or(0);
+        let message_id = row.get("message_id").and_then(util::value_as_i64).unwrap_or(0);
+        let subscription_id = row.get("subscription_id").and_then(util::value_as_i64).unwrap_or(0);
+        let row_handler = row.get("handler").and_then(Value::as_str).unwrap_or("").to_string();
+        let topic = row.get("topic").and_then(Value::as_str).unwrap_or("").to_string();
+        let payload = row.get("payload").and_then(Value::as_str).unwrap_or("").to_string();
+        let mut tx = state.pool.begin().await?;
+        let conn = &mut *tx;
+        let outcome = run_event_handler(conn, &auth.tenant_id, &row_handler, Some(subscription_id), &topic, &payload).await;
+        let new_delivery_id = util::next_id(conn, "ext_event_delivery", "delivery_id").await?;
+        let (status, result, error) = match &outcome {
+            Ok(text) => ("SUCCESS", Some(text.clone()), None),
+            Err(err) => ("FAILED", None, Some(err.clone())),
+        };
+        util::exec(
+            conn,
+            "INSERT INTO ext_event_delivery (delivery_id, tenant_id, message_id, subscription_id, handler, status, result, error, create_time) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS bigint), $5, $6, $7, $8, now())",
+            &[
+                util::opt(new_delivery_id),
+                util::opt(&auth.tenant_id),
+                util::opt(message_id),
+                util::opt(subscription_id),
+                util::opt(&row_handler),
+                util::opt(status),
+                result.clone(),
+                error.clone(),
+            ],
+        )
+        .await?;
+        refresh_event_message_after_compensation(conn, &auth.tenant_id, message_id).await?;
+        let message_status = util::scalar(
+            conn,
+            "SELECT status FROM ext_event_message WHERE message_id = CAST($1 AS bigint)",
+            &[util::opt(message_id)],
+        )
+        .await?
+        .unwrap_or_default();
+        tx.commit().await?;
+        if status == "SUCCESS" {
+            succeeded += 1;
+        } else {
+            failed += 1;
+        }
+        items.push(json!({
+            "failedDeliveryId": failed_delivery_id,
+            "deliveryId": new_delivery_id,
+            "messageId": message_id,
+            "subscriptionId": subscription_id,
+            "handler": row_handler,
+            "status": status,
+            "error": error,
+            "messageStatus": message_status,
+        }));
+    }
+    let retried = items.len() as i64;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "dryRun": false,
+        "limit": limit,
+        "matched": matched,
+        "candidateCount": candidate_count,
+        "retried": retried,
+        "succeeded": succeeded,
+        "failed": failed,
+        "remaining": (matched - retried).max(0),
+        "items": items,
+    }))))
 }
 
 /// Day 99：单条投递重放（POST /api/v1/erp/events/deliveries/{id}/replay）。

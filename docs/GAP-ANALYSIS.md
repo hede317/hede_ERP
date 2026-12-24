@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 110 / 事件投递失败批量重试/统计（2026-12-24）：
+> 1）`api/src/erp/more_ext.rs` 新增 `GET /events/deliveries/stats`：按消息/订阅/handler/topic 过滤汇总状态、成功率、仍失败消息数、可重试投递数、最近失败时间及 byHandler/byTopic 明细；
+> 2）新增 `POST /events/deliveries/retry-failed`：仅重试最新 FAILED 投递，支持过滤/limit/dryRun，逐条追加新投递并自动把全订阅成功的消息补偿为 CONSUMED；
+> 3）`api/src/erp/mod.rs` 注册两条 `/events/deliveries/*` 路由；
+> 4）新增 `backend/tools/phase111_test.py`（25 项），回归 95–111 17 suites / 424 passed；默认 `--to` 更新为 111。
+> 仍待深化：AQL 联动 IPQC/OQC、报表布局保存发布、数据作用域第二轮。
+
 > Day 109 / 销售出库过账核销预留（2026-12-24）：
 > 1）迁移 `086_day109_sales_issue_reservation_writeoff.sql`：`wm_stock_reservation` 增加 `consumed_quantity`/`consumed_time`/`consumed_by_doc_type`/`consumed_by_doc_id`/`consumed_by_doc_no`；
 > 2）`api/src/erp/wm_salesdocs.rs`：新增 `write_off_sales_reservations`，销售出库过账按本次预留消耗量核销对应 SO 预留（部分扣减 quantity/累计 consumed_quantity，全额 CONSUMED），返回 `reservationWriteoff`；同步修复存在预留时库存行并发校验误判 `wm.stock_conflict` 的条件；

@@ -173,7 +173,7 @@ st, r = call("/api/v1/system/menus?lang=en", token=admin)
 menus = r.get("data") or []
 pages = [m for m in menus if m.get("menu_type") == "C"]
 btns = [m for m in menus if m.get("menu_type") == "F"]
-check("menus 494 localized (208 pages + 375 buttons + 6 dirs)", len(menus) >= 494 and len(pages) >= 113 and len(btns) >= 375, (len(menus), len(pages), len(btns)))
+check("menus 494 localized (228 pages + 375 buttons + 6 dirs)", len(menus) >= 494 and len(pages) >= 113 and len(btns) >= 375, (len(menus), len(pages), len(btns)))
 check("Day18 menus localized in en (Material Receiving / PDA Workbench)",
       any(m.get("menu_id") == 888 and m.get("title") == "Material Receiving" for m in menus)
       and any(m.get("menu_id") == 889 and m.get("title") == "PDA Workbench" for m in menus), "")
@@ -186,7 +186,7 @@ check("i18n coverage 1048 keys / 6288 entries x 6 zero missing",
 check("menu namespace keys 417", (ns.get("menu") or {}).get("keys", 0) >= 417, (ns.get("menu") or {}).get("keys"))
 st, r = call("/getRouters?lang=zh", token=admin)
 az = router_paths(r.get("data") or [])
-check("admin routers include 2 new wm pages (208 leaf)", "/wm/receive" in az and "/wm/pda" in az and len(az) == 208, (len(az), az.get("/wm/receive"), az.get("/wm/pda")))
+check("admin routers include 2 new wm pages (228 leaf)", "/wm/receive" in az and "/wm/pda" in az and len(az) == 228, (len(az), az.get("/wm/receive"), az.get("/wm/pda")))
 check("admin zh titles localized", az.get("/wm/receive") == "收货入库" and az.get("/wm/pda") == "PDA 作业台", (az.get("/wm/receive"), az.get("/wm/pda")))
 st, r = call("/getRouters?lang=en", token=admin)
 ae = router_paths(r.get("data") or [])

@@ -2017,6 +2017,138 @@ fn event_pattern_matches(pattern: Option<&str>, actual: Option<&str>) -> bool {
     }
 }
 
+/// Day 100：事件 handler 插件列表（GET /api/v1/erp/events/handlers）。
+pub async fn event_handler_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let mut conn = state.pool.acquire().await?;
+    const FILTER: &str = "tenant_id = $1 AND (CAST($2 AS text) IS NULL OR handler_code ILIKE '%' || $2 || '%' \
+        OR COALESCE(remark, '') ILIKE '%' || $2 || '%')";
+    let total = util::scalar(
+        &mut conn,
+        &format!("SELECT COUNT(*)::text FROM ext_event_handler_plugin WHERE {FILTER}"),
+        &[util::opt(&auth.tenant_id), kw.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let items = util::rows(
+        &mut conn,
+        &format!(
+            "SELECT row_to_json(t)::text FROM (SELECT plugin_id, handler_code, handler_type, config_json, enabled, remark, \
+                create_time, update_time FROM ext_event_handler_plugin WHERE {FILTER} ORDER BY plugin_id DESC \
+             LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t"
+        ),
+        &[util::opt(&auth.tenant_id), kw, util::opt(page_size), util::opt((page - 1) * page_size)],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
+}
+
+/// Day 100：注册/更新事件 handler 插件（POST /api/v1/erp/events/handlers，按 tenant+handler_code 幂等 upsert）。
+/// `handler_type` 支持 HTTP_WEBHOOK / AUDIT / NOTICE；HTTP_WEBHOOK 需提供 `config`（至少含 http(s) url）。
+pub async fn event_handler_create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let Some(raw_code) = text_of(&body, "handler_code") else {
+        return Err(util::bad(locale, "bill.required"));
+    };
+    let handler_code = raw_code.trim().to_uppercase();
+    if handler_code.is_empty()
+        || handler_code.len() > 64
+        || !handler_code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        || matches!(handler_code.as_str(), "AUDIT" | "NOTICE" | "HTTP_WEBHOOK")
+    {
+        return Err(util::bad(locale, "evt.handler_invalid"));
+    }
+    let handler_type = text_of(&body, "handler_type")
+        .unwrap_or_else(|| "HTTP_WEBHOOK".to_string())
+        .trim()
+        .to_uppercase();
+    if !matches!(handler_type.as_str(), "AUDIT" | "NOTICE" | "HTTP_WEBHOOK") {
+        return Err(util::bad(locale, "evt.handler_invalid"));
+    }
+    let config_json: Option<String> = match body.get("config").or_else(|| body.get("config_json")).or_else(|| body.get("configJson")) {
+        Some(Value::String(text)) => Some(text.trim().to_string()).filter(|v| !v.is_empty()),
+        Some(v) if !v.is_null() => Some(v.to_string()),
+        _ => None,
+    };
+    if handler_type == "HTTP_WEBHOOK" {
+        let valid = config_json
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .and_then(|cfg| cfg.get("url").and_then(Value::as_str).map(|u| u.trim().starts_with("http://") || u.trim().starts_with("https://")))
+            .unwrap_or(false);
+        if !valid {
+            return Err(util::bad(locale, "evt.handler_invalid"));
+        }
+    }
+    let enabled = bool_of(&body, "enabled").unwrap_or(true);
+    let remark = text_of(&body, "remark");
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let row = util::one(
+        conn,
+        "WITH u AS (INSERT INTO ext_event_handler_plugin (tenant_id, handler_code, handler_type, config_json, enabled, remark, create_time, update_time) \
+             VALUES ($1, $2, $3, $4, CAST($5 AS boolean), $6, now(), now()) \
+             ON CONFLICT (tenant_id, handler_code) DO UPDATE SET handler_type = EXCLUDED.handler_type, \
+                 config_json = EXCLUDED.config_json, enabled = EXCLUDED.enabled, remark = EXCLUDED.remark, update_time = now() \
+             RETURNING plugin_id, handler_code, handler_type, config_json, enabled, remark, create_time, update_time) \
+         SELECT row_to_json(u)::text FROM u",
+        &[
+            util::opt(&auth.tenant_id),
+            util::opt(&handler_code),
+            util::opt(&handler_type),
+            config_json,
+            util::opt(enabled),
+            remark,
+        ],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
+}
+
+/// Day 100：删除事件 handler 插件（DELETE /api/v1/erp/events/handlers/{id}）。
+pub async fn event_handler_remove(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(plugin_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "DELETE FROM ext_event_handler_plugin WHERE plugin_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(plugin_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    if affected == 0 {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    Ok(Json(ApiEnvelope::ok(json!({"deleted": 1}))))
+}
+
 /// Day 93：事件订阅列表（GET /api/v1/erp/events/subscriptions）。
 pub async fn event_subscription_list(
     State(state): State<AppState>,
@@ -2042,7 +2174,7 @@ pub async fn event_subscription_list(
     let items = util::rows(
         &mut conn,
         &format!(
-            "SELECT row_to_json(t)::text FROM (SELECT subscription_id, name, topic, tag, handler, enabled, \
+            "SELECT row_to_json(t)::text FROM (SELECT subscription_id, name, topic, tag, handler, enabled, config_json, \
                 create_time, update_time FROM ext_event_subscription WHERE {FILTER} \
              ORDER BY subscription_id DESC LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t"
         ),
@@ -2084,13 +2216,19 @@ pub async fn event_subscription_create(
     }
     let handler = text_of(&body, "handler").unwrap_or_else(|| "AUDIT".to_string());
     let enabled = bool_of(&body, "enabled").unwrap_or(true);
+    // Day 100：订阅级配置（如 HTTP_WEBHOOK 的 url/headers/timeoutSec）。
+    let config_json: Option<String> = match body.get("config").or_else(|| body.get("config_json")).or_else(|| body.get("configJson")) {
+        Some(Value::String(text)) => Some(text.trim().to_string()).filter(|v| !v.is_empty()),
+        Some(v) if !v.is_null() => Some(v.to_string()),
+        _ => None,
+    };
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let subscription_id = util::next_id(conn, "ext_event_subscription", "subscription_id").await?;
     util::exec(
         conn,
-        "INSERT INTO ext_event_subscription (subscription_id, tenant_id, name, topic, tag, handler, enabled, create_time, update_time) \
-         VALUES (CAST($1 AS bigint), $2, $3, $4, $5, $6, CAST($7 AS boolean), now(), now())",
+        "INSERT INTO ext_event_subscription (subscription_id, tenant_id, name, topic, tag, handler, enabled, config_json, create_time, update_time) \
+         VALUES (CAST($1 AS bigint), $2, $3, $4, $5, $6, CAST($7 AS boolean), $8, now(), now())",
         &[
             util::opt(subscription_id),
             util::opt(&auth.tenant_id),
@@ -2099,12 +2237,13 @@ pub async fn event_subscription_create(
             tag,
             util::opt(&handler),
             util::opt(enabled),
+            config_json,
         ],
     )
     .await?;
     let row = util::one(
         conn,
-        "SELECT row_to_json(t)::text FROM (SELECT subscription_id, name, topic, tag, handler, enabled, \
+        "SELECT row_to_json(t)::text FROM (SELECT subscription_id, name, topic, tag, handler, enabled, config_json, \
             create_time, update_time FROM ext_event_subscription \
          WHERE subscription_id = CAST($1 AS bigint) AND tenant_id = $2) t",
         &[util::opt(subscription_id), util::opt(&auth.tenant_id)],
@@ -2240,11 +2379,64 @@ async fn create_event_notice(
     Ok(notice_id)
 }
 
-/// Day 99：事件 handler 统一执行入口（worker 与投递重放/补偿共用）：AUDIT 记回执、NOTICE 写站内通知，其余报未知 handler。
+/// Day 100：HTTP_WEBHOOK handler——向配置的 URL POST `{topic, payload}` JSON，
+/// 配置项：`url`（必填，http/https）、`headers`（可选自定义头对象）、`timeoutSec`（可选，1~30，默认 5）。
+/// 2xx 视为成功（结果 `webhook:<status>`），非 2xx 或网络/超时失败返回错误。
+async fn deliver_http_webhook(config_json: &str, topic: &str, payload: &str) -> Result<String, String> {
+    let cfg: Value = serde_json::from_str(config_json).map_err(|e| format!("webhook config invalid: {e}"))?;
+    let url = cfg
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .ok_or_else(|| "webhook url missing or invalid".to_string())?;
+    let timeout = cfg.get("timeoutSec").and_then(Value::as_u64).unwrap_or(5).clamp(1, 30);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(timeout))
+        .build()
+        .map_err(|e| format!("webhook client error: {e}"))?;
+    let payload_value: Value = serde_json::from_str(payload).unwrap_or_else(|_| Value::String(payload.to_string()));
+    let mut req = client.post(url).json(&json!({"topic": topic, "payload": payload_value}));
+    if let Some(headers) = cfg.get("headers").and_then(Value::as_object) {
+        for (name, value) in headers {
+            if let Some(text) = value.as_str() {
+                req = req.header(name.as_str(), text);
+            }
+        }
+    }
+    let resp = req.send().await.map_err(|e| format!("webhook request failed: {e}"))?;
+    let status = resp.status();
+    if status.is_success() {
+        Ok(format!("webhook:{}", status.as_u16()))
+    } else {
+        Err(format!("webhook failed: HTTP {}", status.as_u16()))
+    }
+}
+
+/// Day 100：查订阅级 config_json（HTTP_WEBHOOK 配置或覆盖插件配置）。
+async fn subscription_config(
+    conn: &mut sqlx::PgConnection,
+    subscription_id: Option<i64>,
+) -> Result<Option<String>, String> {
+    let Some(sid) = subscription_id else {
+        return Ok(None);
+    };
+    sqlx::query_scalar::<_, Option<String>>("SELECT config_json FROM ext_event_subscription WHERE subscription_id = $1")
+        .bind(sid)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|e| e.to_string())
+        .map(|row| row.flatten().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()))
+}
+
+/// Day 99/100：事件 handler 统一执行入口（worker 与投递重放/补偿共用）。
+/// 内置 AUDIT/NOTICE；`HTTP_WEBHOOK` 直接使用订阅 config_json；其余 handler 按 `ext_event_handler_plugin`
+/// 插件表解析（按 handler_type 分发，订阅 config_json 含 url 时覆盖插件配置；未注册报 unknown handler）。
 async fn run_event_handler(
     conn: &mut sqlx::PgConnection,
     tenant_id: &str,
     handler: &str,
+    subscription_id: Option<i64>,
     topic: &str,
     payload: &str,
 ) -> Result<String, String> {
@@ -2254,7 +2446,46 @@ async fn run_event_handler(
             Ok(notice_id) => Ok(format!("noticed:{notice_id}")),
             Err(err) => Err(err),
         },
-        other => Err(format!("unknown handler: {other}")),
+        "HTTP_WEBHOOK" => {
+            let config = subscription_config(conn, subscription_id).await?;
+            let Some(config) = config else {
+                return Err("webhook config missing on subscription".to_string());
+            };
+            deliver_http_webhook(&config, topic, payload).await
+        }
+        other => {
+            let plugin: Option<(String, Option<String>, bool)> = sqlx::query_as(
+                "SELECT handler_type, config_json, enabled FROM ext_event_handler_plugin \
+                 WHERE tenant_id = $1 AND handler_code = $2",
+            )
+            .bind(tenant_id)
+            .bind(other)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| e.to_string())?;
+            let Some((handler_type, plugin_config, enabled)) = plugin else {
+                return Err(format!("unknown handler: {other}"));
+            };
+            if !enabled {
+                return Err(format!("handler disabled: {other}"));
+            }
+            let sub_config = subscription_config(conn, subscription_id).await?;
+            match handler_type.as_str() {
+                "AUDIT" => Ok("audited".to_string()),
+                "NOTICE" => match create_event_notice(conn, tenant_id, topic, payload).await {
+                    Ok(notice_id) => Ok(format!("noticed:{notice_id}")),
+                    Err(err) => Err(err),
+                },
+                "HTTP_WEBHOOK" => {
+                    let effective = sub_config
+                        .filter(|c| c.contains("\"url\""))
+                        .or(plugin_config)
+                        .ok_or_else(|| "webhook config missing on plugin".to_string())?;
+                    deliver_http_webhook(&effective, topic, payload).await
+                }
+                other_type => Err(format!("unknown handler type: {other_type}")),
+            }
+        }
     }
 }
 
@@ -2333,7 +2564,7 @@ pub async fn event_delivery_replay(
     let topic = row.get("topic").and_then(Value::as_str).unwrap_or("").to_string();
     let payload = row.get("payload").and_then(Value::as_str).unwrap_or("").to_string();
 
-    let outcome = run_event_handler(conn, &auth.tenant_id, &handler, &topic, &payload).await;
+    let outcome = run_event_handler(conn, &auth.tenant_id, &handler, Some(subscription_id), &topic, &payload).await;
     let new_delivery_id = util::next_id(conn, "ext_event_delivery", "delivery_id").await?;
     let (status, result, error) = match &outcome {
         Ok(text) => ("SUCCESS", Some(text.clone()), None),
@@ -2430,7 +2661,7 @@ pub async fn event_message_compensate(
     let mut succeeded = 0i64;
     let mut failed = 0i64;
     for (subscription_id, handler) in &failed_subs {
-        let outcome = run_event_handler(conn, &auth.tenant_id, handler, &topic, &payload).await;
+        let outcome = run_event_handler(conn, &auth.tenant_id, handler, Some(*subscription_id), &topic, &payload).await;
         let delivery_id = util::next_id(conn, "ext_event_delivery", "delivery_id").await?;
         let (delivery_status, result, error) = match &outcome {
             Ok(text) => {
@@ -2536,7 +2767,7 @@ pub async fn process_event_queue_once(pool: &sqlx::PgPool, limit: i64) -> Result
                         .await
                         .map_err(|e| e.to_string())?;
                     let outcome: Result<String, String> =
-                        run_event_handler(&mut tx, tenant_id, handler, topic, payload).await;
+                        run_event_handler(&mut tx, tenant_id, handler, Some(*subscription_id), topic, payload).await;
                     if outcome.is_ok() {
                         sqlx::query("RELEASE SAVEPOINT event_delivery")
                             .execute(&mut *tx)

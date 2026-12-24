@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 100 / 事件 handler 插件化 + HTTP_WEBHOOK（2026-12-24）：
+> 1）迁移 `081_day100_event_handler_plugin.sql`：`ext_event_subscription.config_json` + 新表 `ext_event_handler_plugin`；
+> 2）`api/src/erp/more_ext.rs`：`deliver_http_webhook`（POST {topic,payload}，headers/timeoutSec，2xx 成功记 `webhook:<status>`，非 2xx 失败）、`run_event_handler` 支持内置 AUDIT/NOTICE、直接 HTTP_WEBHOOK（订阅 config）、以及按插件表解析自定义 handler_code（订阅 config 含 url 覆盖插件配置，禁用/未注册明确报错）；新增 `GET/POST /events/handlers` 与 `DELETE /events/handlers/{id}`（编码与类型校验，保留内置名）；`common/i18n.rs` 新增 `evt.handler_invalid`；
+> 3）新增 `backend/tools/phase101_test.py`（21 项：webhook 成功载荷/头校验、500 失败→改配置重放补偿、缺 config、插件 CRUD/校验/upsert、订阅引用插件/配置覆盖/禁用/删除、AUDIT 回归），`run_all_phase_tests.py` 默认 `--to` 更新为 101。
+> 仍待深化：AQL×IQC/IPQC/OQC 联动、成本结转跨期间/科目、报表拖拽设计器与 PDF、OpenAPI 扩展（销售/仓储/采购）、预留超时自动释放、出库过账核销预留、数据作用域扩表。
+
 > Day 99 / 事件投递重放与消息补偿（2026-12-24）：
 > 1）`api/src/erp/more_ext.rs`：抽出 `run_event_handler` 共用；新增 `POST /events/deliveries/{id}/replay`（仅 FAILED，追加新投递尝试保留历史，按订阅当前 handler 重跑，全部订阅最新投递成功后消息自动 CONSUMED）与 `POST /events/{id}/compensate`（FAILED/PENDING 消息按订阅重跑最新失败投递并追加尝试，部分成功保持 FAILED、全成功置 CONSUMED）；
 > 2）辅助函数 `count_unresolved_subscriptions` / `refresh_event_message_after_compensation`（按订阅取最新一次投递状态）；

@@ -729,6 +729,8 @@ pub fn router() -> Router<AppState> {
         .route("/base/campus/{id}", axum::routing::delete(more_ext::campus_remove))
         .route("/base/stations", get(more_ext::station_list).post(more_ext::station_create))
         .route("/base/stations/{id}", axum::routing::delete(more_ext::station_remove))
+        .route("/events/handlers", get(more_ext::event_handler_list).post(more_ext::event_handler_create))
+        .route("/events/handlers/{id}", axum::routing::delete(more_ext::event_handler_remove))
         .route("/events/subscriptions", get(more_ext::event_subscription_list).post(more_ext::event_subscription_create))
         .route("/events/subscriptions/{id}/toggle", post(more_ext::event_subscription_toggle))
         .route("/events/subscriptions/{id}", axum::routing::delete(more_ext::event_subscription_remove))

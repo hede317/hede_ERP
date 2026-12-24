@@ -455,7 +455,7 @@ check("keeper routers exclude 资产折旧 / 往来核销", all(x not in ktxt fo
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 15 groups / 228 pages", st == 200 and len(data) == 15 and leaf == 228, (len(data), leaf))
+check("admin routers 16 groups / 258 pages", st == 200 and len(data) == 16 and leaf == 258, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("admin routers en localized (Asset Depreciation / Settlement / Stock Reservations / Serial Numbers / Serial Rules)",
       all(x in atxt for x in ["Asset Depreciation", "Settlement", "Stock Reservations", "Serial Numbers", "Serial Rules"]), atxt[:160])

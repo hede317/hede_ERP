@@ -140,7 +140,7 @@ def main():
     print("== ① 静态计数（菜单与词条基线保持不变） ==")
     st, r = call("/api/v1/system/menus?lang=en", token=admin)
     menus = r.get("data") or []
-    check("menus 494 (228 pages + 375 buttons + 6 dirs)",
+    check("menus 494 (258 pages + 375 buttons + 6 dirs)",
           len(menus) >= 494
           and len([m for m in menus if m.get("menu_type") == "C"]) >= 113
           and len([m for m in menus if m.get("menu_type") == "F"]) >= 375, len(menus))

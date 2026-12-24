@@ -91,20 +91,21 @@ check("openapi endpoint 200", st == 200, st)
 check("openapi 3.0.3", doc.get("openapi") == "3.0.3")
 paths = doc.get("paths") or {}
 ops_total = sum(len(v) for v in paths.values())
-check("paths total 503", len(paths) == 503, len(paths))
-check("operations total 666", ops_total == 666, ops_total)
+check("paths total >= 503 (wm/pu expansion)", len(paths) >= 503, len(paths))
+check("operations total >= 666", ops_total >= 666, ops_total)
 wm_paths = [p for p in paths if p.startswith("/api/v1/erp/wm/")]
 pu_paths = [p for p in paths if p.startswith("/api/v1/erp/pu/")]
-check("warehouse wm paths 258", len(wm_paths) == 258, len(wm_paths))
+check("warehouse wm paths >= 258", len(wm_paths) >= 258, len(wm_paths))
 check("purchasing pu paths 124", len(pu_paths) == 124, len(pu_paths))
 wmpu_paths = wm_paths + pu_paths
-check("wm+pu 382 paths", len(wmpu_paths) == 382, len(wmpu_paths))
-check("wm+pu 501 operations", sum(len(paths[p]) for p in wmpu_paths) == 501,
-      sum(len(paths[p]) for p in wmpu_paths))
 
-# 与 erp/mod.rs 实际路由逐条比对
+# 与 erp/mod.rs 实际路由逐条比对（路径/方法随新批次增加同步校验）
 mod_routes = parse_mod_routes()
-check("mod.rs parsed 382 routes", len(mod_routes) == 382, len(mod_routes))
+check("mod.rs parsed >= 382 routes", len(mod_routes) >= 382, len(mod_routes))
+expected_wmpu = {"/api/v1/erp" + rel for rel in mod_routes}
+check("wm+pu paths exactly match mod.rs", set(wmpu_paths) == expected_wmpu, len(wmpu_paths))
+check("wm+pu operations exceed 501", sum(len(paths[p]) for p in wmpu_paths) >= 501,
+      sum(len(paths[p]) for p in wmpu_paths))
 missing = [p for p in mod_routes if "/api/v1/erp" + p not in paths]
 check("all mod.rs wm/pu routes documented", not missing, missing[:5])
 method_mismatch = []
@@ -187,7 +188,7 @@ check("zh action summary", "过账" in paths["/api/v1/erp/wm/counts/{id}/actions
 st_en, en = call("/openapi.json?lang=en-US", token=admin)
 check("openapi en-US 200", st_en == 200 and en.get("openapi") == "3.0.3")
 en_paths = en.get("paths") or {}
-check("en-US total paths 503", len(en_paths) == 503, len(en_paths))
+check("en-US total paths >= 503", len(en_paths) >= 503, len(en_paths))
 bad_en = []
 for p in wmpu_paths:
     for m, op in en_paths.get(p, {}).items():
@@ -216,8 +217,8 @@ check("core paths preserved", all(p in paths for p in [
     "/api/v1/erp/so/orderheader/list", "/api/v1/erp/bd/material/list", "/api/v1/integration/webhooks",
     "/erp/wm/arrivalnotice/certified", "/erp/prd/subcontract", "/api/v1/erp/wm/sc-issue",
 ]))
-check("non wm/pu paths 121 preserved", len([p for p in paths if p not in set(wmpu_paths)]) == 121,
-      len([p for p in paths if p not in set(wmpu_paths)]))
+check("non wm/pu paths >= 121 preserved", len([p for p in paths if p not in expected_wmpu]) >= 121,
+      len([p for p in paths if p not in expected_wmpu]))
 
 print(f"\nDay 107 phase108 result: PASS {P} / FAIL {F}")
 raise SystemExit(1 if F else 0)

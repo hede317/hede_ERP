@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 108 / 预留超时自动释放（2026-12-24）：
+> 1）迁移 `085_day108_reservation_expiry.sql`：`wm_stock_reservation` 增加 `expire_time`/`release_time`/`release_reason` 与到期索引；
+> 2）`api/src/erp/warehouse_day8.rs`：创建支持 ttlSeconds / expireTime / neverExpire / 默认 24h；`expire_due_reservations` 扫描到期 ACTIVE 预留并释放库存（EXPIRED + TIMEOUT），新增 `POST /wm/reservations/expire`；自动预留带默认超时，改派拆分继承原超时；
+> 3）`apps/server/src/workers.rs` 新增 `spawn_reservation_expiry_worker` 并在 main.rs 启动；OpenAPI 仓储路由表补 `/wm/reservations/expire`；
+> 4）新增 `backend/tools/phase109_test.py`（37 项），回归 95–109 376/0；默认 `--to` 更新为 109。
+> 仍待深化：销售出库过账核销预留、事件失败批量重试、AQL 联动 IPQC/OQC、报表布局保存发布、数据作用域第二轮。
+
 > Day 107 / OpenAPI 仓储+采购域扩展（2026-12-24）：
 > 1）新增 `api/src/openapi_wm_pu.rs`：`ROUTES` 静态表 382 路径 / 501 操作（仓储 258、采购 124），`wm_pu_paths(en)` 生成 paths 并自动补路径参数、列表查询参数、请求体与响应描述；`api/src/openapi.rs` 合并并按 locale 输出中英文；
 > 2）OpenAPI 127→503 paths / 666 operations；移除 6 条旧 sc-issue/sc-receive 手写重复登记；

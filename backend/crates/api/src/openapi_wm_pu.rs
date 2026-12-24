@@ -1,5 +1,5 @@
 //! 仓储（/wm/*）与采购（/pu/*）域 OpenAPI 路径登记（Day 107 / phase108）。
-//! 路由表由 `erp/mod.rs` 的实际挂载路由生成（382 路径 / 501 操作），统一补充路径参数、列表查询参数、
+//! 路由表由 `erp/mod.rs` 的实际挂载路由生成（383 路径 / 502 操作），统一补充路径参数、列表查询参数、
 //! 请求体与中英文摘要，随 `/openapi.json` 输出。
 
 use serde_json::{json, Map, Value};
@@ -255,6 +255,7 @@ pub const ROUTES: &[(&str, &[&str], &str, &str)] = &[
     ("/wm/reservation/unreserve", &["POST"], "仓储 · 预留 · 释放预留", "Warehouse · Reservation · Unreserve"),
     ("/wm/reservations", &["GET", "POST"], "仓储 · 预留", "Warehouse · Reservations"),
     ("/wm/reservations/auto-reserve", &["POST"], "仓储 · 预留 · auto-reserve", "Warehouse · Reservations · Auto Reserve"),
+    ("/wm/reservations/expire", &["POST"], "仓储 · 预留 · 到期释放", "Warehouse · Reservations · Expire due"),
     ("/wm/reservations/{id}", &["GET", "DELETE"], "仓储 · 预留", "Warehouse · Reservations"),
     ("/wm/reservations/{id}/actions/{action}", &["POST"], "仓储 · 预留 · 动作", "Warehouse · Reservations · Actions"),
     ("/wm/reservations/{id}/reassign", &["POST"], "仓储 · 预留 · 改派", "Warehouse · Reservations · Reassign"),

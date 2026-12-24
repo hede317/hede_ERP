@@ -60,7 +60,89 @@ pub struct ReservationQuery {
 
 const RESERVATION_COLUMNS: &str = "reservation_id, reservation_no, material_id, material_code, material_name, material_spec, \
     base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, remark, \
-    batch_id, batch_code, expire_date, create_time";
+    batch_id, batch_code, expire_date, expire_time, release_time, release_reason, create_time";
+
+/// 预留默认占用超时（秒）：环境变量 `HEDE_ERP_RESERVATION_TTL_SECONDS`，默认 86400（24 小时）。
+fn default_reservation_ttl_seconds() -> i64 {
+    std::env::var("HEDE_ERP_RESERVATION_TTL_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(86_400)
+}
+
+fn parse_expire_value(value: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    match value {
+        Value::Number(number) => {
+            let raw = number.as_i64()?;
+            if raw > 10_000_000_000 {
+                chrono::DateTime::from_timestamp_millis(raw)
+            } else {
+                chrono::DateTime::from_timestamp(raw, 0)
+            }
+        }
+        Value::String(text) => {
+            let raw = text.trim();
+            if raw.is_empty() {
+                return None;
+            }
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
+                return Some(dt.with_timezone(&chrono::Utc));
+            }
+            if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") {
+                return Some(chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(naive, chrono::Utc));
+            }
+            if let Ok(raw_num) = raw.parse::<i64>() {
+                return if raw_num > 10_000_000_000 {
+                    chrono::DateTime::from_timestamp_millis(raw_num)
+                } else {
+                    chrono::DateTime::from_timestamp(raw_num, 0)
+                };
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// 解析预留超时：[expireTime/expiresAt] 绝对时间 > [ttlSeconds/expiresInSeconds] 相对秒数 > 默认 24h；
+/// `neverExpire=true` 或 `ttlSeconds=0` 表示不超时（NULL）。
+fn resolve_reservation_expire(body: &Value) -> Result<Option<chrono::DateTime<chrono::Utc>>, ()> {
+    let never = body
+        .get("neverExpire")
+        .or_else(|| body.get("never_expire"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if never {
+        return Ok(None);
+    }
+    for key in ["expireTime", "expire_time", "expiresAt", "expires_at", "validUntil", "valid_until"] {
+        if let Some(value) = body.get(key) {
+            if value.is_null() {
+                continue;
+            }
+            if let Some(text) = value.as_str() {
+                if text.trim().is_empty() {
+                    continue;
+                }
+            }
+            return parse_expire_value(value).map(Some).ok_or(());
+        }
+    }
+    for key in ["ttlSeconds", "ttl_seconds", "expiresInSeconds", "expires_in_seconds", "ttl"] {
+        if let Some(value) = body.get(key) {
+            let ttl = value
+                .as_i64()
+                .or_else(|| value.as_str().and_then(|text| text.trim().parse::<i64>().ok()));
+            match ttl {
+                Some(0) => return Ok(None),
+                Some(v) if v > 0 => return Ok(Some(chrono::Utc::now() + chrono::Duration::seconds(v))),
+                _ => return Err(()),
+            }
+        }
+    }
+    Ok(Some(chrono::Utc::now() + chrono::Duration::seconds(default_reservation_ttl_seconds())))
+}
 
 async fn reservation_row(conn: &mut sqlx::PgConnection, locale: Locale, id: i64) -> Result<Value, ApiError> {
     let sql = format!(
@@ -246,6 +328,10 @@ pub async fn reservation_create(
     if qty_micro <= 0 {
         return Err(util::bad(locale, "bill.line_invalid"));
     }
+    let expire_time_text = match resolve_reservation_expire(&body) {
+        Ok(dt) => dt.map(|d| d.to_rfc3339()),
+        Err(()) => return Err(util::bad(locale, "bill.required")),
+    };
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let Some(material) = util::one(
@@ -352,10 +438,10 @@ pub async fn reservation_create(
         conn,
         "INSERT INTO wm_stock_reservation (reservation_id, tenant_id, reservation_no, material_id, material_code, material_name, \
              material_spec, base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, \
-             remark, create_dept, create_by, create_time, update_time, del_flag, batch_id, batch_code, expire_date) \
+             remark, create_dept, create_by, create_time, update_time, del_flag, batch_id, batch_code, expire_date, expire_time) \
          VALUES (CAST($1 AS bigint), $15, $2, CAST($3 AS bigint), $4, $5, $6, $7, CAST($8 AS bigint), $9, $10, \
              CAST($11 AS numeric), 'ACTIVE', $12, $13, $14, 103, 1, now(), now(), '0', \
-             CAST($16 AS bigint), $17, CAST($18 AS timestamptz))",
+             CAST($16 AS bigint), $17, CAST($18 AS timestamptz), CAST($19 AS timestamptz))",
         &[
             util::opt(reservation_id),
             util::opt(&reservation_no),
@@ -375,6 +461,7 @@ pub async fn reservation_create(
             taken_batch_id.map(|v| v.to_string()),
             taken_batch_code.clone(),
             taken_expire_date.clone(),
+            expire_time_text.clone(),
         ],
     )
     .await?;
@@ -535,9 +622,10 @@ pub async fn reservation_auto_reserve(
                 conn,
                 "INSERT INTO wm_stock_reservation (reservation_id, tenant_id, reservation_no, material_id, material_code, material_name, \
                     material_spec, base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, \
-                    remark, create_dept, create_by, create_time, update_time, del_flag) \
+                    remark, create_dept, create_by, create_time, update_time, del_flag, expire_time) \
                  VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, $6, $7, $8, CAST($9 AS bigint), $10, $11, \
-                    CAST($12 AS numeric), 'ACTIVE', 'SALES_ORDER', $13, $14, NULL, CAST($15 AS bigint), now(), now(), '0')",
+                    CAST($12 AS numeric), 'ACTIVE', 'SALES_ORDER', $13, $14, NULL, CAST($15 AS bigint), now(), now(), '0', \
+                    now() + make_interval(secs => CAST($16 AS double precision)))",
                 &[
                     util::opt(reservation_id),
                     util::opt(&auth.tenant_id),
@@ -554,6 +642,7 @@ pub async fn reservation_auto_reserve(
                     util::opt(&so_no),
                     util::opt(&remark),
                     util::opt(auth.user_id),
+                    util::opt(default_reservation_ttl_seconds()),
                 ],
             )
             .await?;
@@ -803,7 +892,7 @@ pub async fn reservation_reassign(
         "SELECT row_to_json(t)::text FROM ( \
             SELECT reservation_id, reservation_no, material_id, material_code, material_name, material_spec, base_uom_name, \
                    warehouse_id, warehouse_code, warehouse_name, quantity::text AS quantity, status, source_doc_type, \
-                   source_doc_no, remark, batch_id, batch_code \
+                   source_doc_no, remark, batch_id, batch_code, expire_time \
             FROM wm_stock_reservation WHERE reservation_id = CAST($1 AS bigint) AND del_flag = '0') t",
         &[util::opt(id)],
     )
@@ -980,10 +1069,10 @@ pub async fn reservation_reassign(
         conn,
         "INSERT INTO wm_stock_reservation (reservation_id, tenant_id, reservation_no, material_id, material_code, material_name, \
              material_spec, base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, \
-             remark, create_dept, create_by, create_time, update_time, del_flag, batch_id, batch_code, expire_date) \
+             remark, create_dept, create_by, create_time, update_time, del_flag, batch_id, batch_code, expire_date, expire_time) \
          VALUES (CAST($1 AS bigint), $2, $3, CAST($4 AS bigint), $5, $6, $7, $8, CAST($9 AS bigint), $10, $11, \
              CAST($12 AS numeric), 'ACTIVE', $13, $14, $15, 103, 1, now(), now(), '0', \
-             CAST($16 AS bigint), $17, CAST($18 AS timestamptz))",
+             CAST($16 AS bigint), $17, CAST($18 AS timestamptz), CAST($19 AS timestamptz))",
         &[
             util::opt(new_reservation_id),
             util::opt(&auth.tenant_id),
@@ -1003,6 +1092,7 @@ pub async fn reservation_reassign(
             new_batch_id_text.clone(),
             alloc.batch_code.clone(),
             new_expire_text.clone(),
+            row.get("expire_time").and_then(Value::as_str).map(str::to_string),
         ],
     )
     .await?;
@@ -1249,4 +1339,75 @@ pub async fn sn_generate(
         "ruleCode": rule.get("rule_code").cloned().unwrap_or(Value::Null),
         "items": items,
     }))))
+}
+
+
+/// Day 108：扫描到期的 ACTIVE 预留并自动释放（worker 与手动接口共用）。
+/// 到期条件：status='ACTIVE' AND expire_time IS NOT NULL AND expire_time <= now()；
+/// 释放库存占用后置 status='EXPIRED'、release_reason='TIMEOUT'、release_time=now()。
+pub async fn expire_due_reservations(pool: &sqlx::PgPool, limit: i64) -> Result<Value, ApiError> {
+    let mut tx = pool.begin().await?;
+    let conn = &mut *tx;
+    let due = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM ( \
+            SELECT reservation_id, reservation_no, material_id, material_code, material_name, warehouse_id, \
+                   quantity::text AS quantity, expire_time \
+            FROM wm_stock_reservation \
+            WHERE del_flag = '0' AND status = 'ACTIVE' AND expire_time IS NOT NULL AND expire_time <= now() \
+            ORDER BY expire_time ASC, reservation_id ASC LIMIT CAST($1 AS bigint) FOR UPDATE SKIP LOCKED) t",
+        &[util::opt(limit.clamp(1, 500))],
+    )
+    .await?;
+    let mut expired: Vec<Value> = Vec::new();
+    let mut total_released: i128 = 0;
+    for row in &due {
+        let reservation_id = row.get("reservation_id").and_then(util::value_as_i64).unwrap_or(0);
+        let material_id = row.get("material_id").and_then(util::value_as_i64).unwrap_or(0);
+        let warehouse_id = row.get("warehouse_id").and_then(util::value_as_i64).unwrap_or(0);
+        let qty_micro = row
+            .get("quantity")
+            .and_then(Value::as_str)
+            .and_then(|text| util::parse_scaled(text, 6))
+            .unwrap_or(0);
+        if qty_micro > 0 {
+            release_reserved(conn, material_id, warehouse_id, qty_micro).await?;
+        }
+        util::exec(
+            conn,
+            "UPDATE wm_stock_reservation SET status = 'EXPIRED', release_reason = 'TIMEOUT', release_time = now(), update_time = now() \
+             WHERE reservation_id = CAST($1 AS bigint)",
+            &[util::opt(reservation_id)],
+        )
+        .await?;
+        total_released += qty_micro;
+        expired.push(json!({
+            "reservationId": reservation_id,
+            "reservationNo": row.get("reservation_no"),
+            "materialId": material_id,
+            "materialCode": row.get("material_code"),
+            "warehouseId": warehouse_id,
+            "quantity": row.get("quantity"),
+            "releasedQuantity": util::format_scaled(qty_micro, 6),
+        }));
+    }
+    tx.commit().await?;
+    Ok(json!({
+        "checked": due.len(),
+        "expiredCount": expired.len(),
+        "expired": expired,
+        "releasedQuantity": util::format_scaled(total_released, 6),
+    }))
+}
+
+/// 手动触发一次预留超时释放扫描（POST /api/v1/erp/wm/reservations/expire）。
+pub async fn reservation_expire_due(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(_auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let _locale = locale::resolve(&headers, query.lang.as_deref());
+    let result = expire_due_reservations(&state.pool, 200).await?;
+    Ok(Json(ApiEnvelope::ok(result)))
 }

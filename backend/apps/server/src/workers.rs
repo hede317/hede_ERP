@@ -209,3 +209,28 @@ pub fn spawn_outbox_worker(pool: PgPool) {
         }
     });
 }
+
+
+/// 预留超时自动释放 worker：轮询到期 ACTIVE 预留并释放库存占用。
+/// 可通过 `HEDE_ERP_RESERVATION_EXPIRY_INTERVAL_MS` 调整轮询间隔（默认 5000ms）。
+pub fn spawn_reservation_expiry_worker(pool: PgPool) {
+    let interval_ms = std::env::var("HEDE_ERP_RESERVATION_EXPIRY_INTERVAL_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(5000)
+        .clamp(500, 600_000);
+    tokio::spawn(async move {
+        loop {
+            match hede_ERP_api::erp::warehouse_day8::expire_due_reservations(&pool, 100).await {
+                Ok(result) => {
+                    let count = result.get("expiredCount").and_then(Value::as_u64).unwrap_or(0);
+                    if count > 0 {
+                        tracing::info!(count, "reservation expiry worker released timed-out reservations");
+                    }
+                }
+                Err(_) => tracing::warn!("reservation expiry worker failed"),
+            }
+            tokio::time::sleep(Duration::from_millis(interval_ms)).await;
+        }
+    });
+}

@@ -32,6 +32,17 @@ struct StockRow {
     stock_id: i64,
     stock_quantity: Decimal,
     reserved_quantity: Decimal,
+    batch_id: Option<i64>,
+    batch_code: Option<String>,
+    expire_date: Option<chrono::DateTime<Utc>>,
+}
+
+/// Day 94：同一仓库内按批次（库存行）实际占用的明细，用于逐条落预留记录。
+struct TakenRow {
+    batch_id: Option<i64>,
+    batch_code: Option<String>,
+    expire_date: Option<chrono::DateTime<Utc>>,
+    quantity: Decimal,
 }
 
 #[derive(Debug, FromRow)]
@@ -45,6 +56,8 @@ struct ReleasedReservation {
     material_id: i64,
     warehouse_id: i64,
     quantity: Decimal,
+    batch_id: Option<i64>,
+    batch_code: Option<String>,
 }
 
 struct Need {
@@ -74,21 +87,23 @@ async fn next_reservation_no(conn: &mut PgConnection, prefix: &str) -> Result<St
     Ok(format!("{prefix}{seq:04}"))
 }
 
-/// 在指定仓库按库存行顺序锁定可用量到 reserved_quantity；可用量不足返回 false。
+/// Day 94：在指定仓库按"效期近先出"（expire_date ASC NULLS LAST, stock_id ASC）锁定库存行到
+/// reserved_quantity，返回每个库存行实际占用的批次明细；可用量不足返回 None（调用方回滚）。
 async fn reserve_in_warehouse(
     conn: &mut PgConnection,
     tenant_id: &str,
     material_id: i64,
     warehouse_id: i64,
     quantity: Decimal,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Option<Vec<TakenRow>>, sqlx::Error> {
     let stocks = sqlx::query_as::<_, StockRow>(
         "SELECT stock_id, COALESCE(stock_quantity, 0) AS stock_quantity, \
-                COALESCE(reserved_quantity, 0) AS reserved_quantity \
+                COALESCE(reserved_quantity, 0) AS reserved_quantity, \
+                batch_id, batch_code, expire_date \
          FROM wm_material_stock \
          WHERE del_flag = '0' AND tenant_id = $1 AND material_id = $2 AND warehouse_id = $3 \
            AND COALESCE(stock_quantity, 0) - COALESCE(reserved_quantity, 0) > 0 \
-         ORDER BY stock_id FOR UPDATE",
+         ORDER BY expire_date ASC NULLS LAST, stock_id ASC FOR UPDATE",
     )
     .bind(tenant_id)
     .bind(material_id)
@@ -97,6 +112,7 @@ async fn reserve_in_warehouse(
     .await?;
 
     let mut remaining = quantity;
+    let mut taken: Vec<TakenRow> = Vec::new();
     for stock in &stocks {
         if remaining <= Decimal::ZERO {
             break;
@@ -114,9 +130,77 @@ async fn reserve_in_warehouse(
         .bind(after)
         .execute(&mut *conn)
         .await?;
+        taken.push(TakenRow {
+            batch_id: stock.batch_id,
+            batch_code: stock.batch_code.clone(),
+            expire_date: stock.expire_date,
+            quantity: take,
+        });
         remaining -= take;
     }
-    Ok(remaining <= Decimal::ZERO)
+    if remaining > Decimal::ZERO {
+        return Ok(None);
+    }
+    Ok(Some(taken))
+}
+
+/// Day 94：按批次定位库存行回退 reserved_quantity（最多回退到 0）；找不到批次行返回 false 供回退旧逻辑。
+async fn release_in_batch(
+    conn: &mut PgConnection,
+    tenant_id: &str,
+    material_id: i64,
+    warehouse_id: i64,
+    batch_id: Option<i64>,
+    batch_code: Option<&str>,
+    quantity: Decimal,
+) -> Result<bool, sqlx::Error> {
+    if quantity <= Decimal::ZERO {
+        return Ok(true);
+    }
+    let stocks = sqlx::query_as::<_, ReservedRow>(
+        "SELECT stock_id, COALESCE(reserved_quantity, 0) AS reserved_quantity \
+         FROM wm_material_stock \
+         WHERE del_flag = '0' AND tenant_id = $1 AND material_id = $2 AND warehouse_id = $3 \
+           AND COALESCE(reserved_quantity, 0) > 0 \
+           AND ((CAST($4 AS bigint) IS NOT NULL AND batch_id = CAST($4 AS bigint)) \
+             OR (CAST($4 AS bigint) IS NULL AND batch_code = $5)) \
+         ORDER BY stock_id FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .bind(material_id)
+    .bind(warehouse_id)
+    .bind(batch_id)
+    .bind(batch_code)
+    .fetch_all(&mut *conn)
+    .await?;
+    if stocks.is_empty() {
+        return Ok(false);
+    }
+
+    let mut remaining = quantity;
+    for stock in &stocks {
+        if remaining <= Decimal::ZERO {
+            break;
+        }
+        if stock.reserved_quantity <= Decimal::ZERO {
+            continue;
+        }
+        let take = if stock.reserved_quantity < remaining {
+            stock.reserved_quantity
+        } else {
+            remaining
+        };
+        let after = stock.reserved_quantity - take;
+        sqlx::query(
+            "UPDATE wm_material_stock SET reserved_quantity = $2, update_time = now() WHERE stock_id = $1",
+        )
+        .bind(stock.stock_id)
+        .bind(after)
+        .execute(&mut *conn)
+        .await?;
+        remaining -= take;
+    }
+    Ok(true)
 }
 
 /// 按库存行顺序回退 reserved_quantity，最多回退到 0。
@@ -266,47 +350,57 @@ pub async fn reserve_for_sales_order(
             if take <= Decimal::ZERO {
                 continue;
             }
-            let ok = reserve_in_warehouse(
+            let taken = match reserve_in_warehouse(
                 conn,
                 tenant_id,
                 need.material_id,
                 warehouse.warehouse_id,
                 take,
             )
-            .await?;
-            if !ok {
-                return Err(AppError::BadRequest(
-                    t(locale, "so.stock_not_enough").to_string(),
-                ));
-            }
+            .await?
+            {
+                Some(rows) => rows,
+                None => {
+                    return Err(AppError::BadRequest(
+                        t(locale, "so.stock_not_enough").to_string(),
+                    ))
+                }
+            };
 
-            let reservation_id = next_reservation_id(conn).await?;
-            let prefix = format!("RSV{}", Utc::now().format("%Y%m%d"));
-            let reservation_no = next_reservation_no(conn, &prefix).await?;
-            sqlx::query(
-                "INSERT INTO wm_stock_reservation \
-                 (reservation_id, tenant_id, reservation_no, material_id, material_code, material_name, \
-                  material_spec, base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, \
-                  status, source_doc_type, source_doc_no, remark, create_dept, create_by, create_time, \
-                  update_time, del_flag) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
-                         'ACTIVE', 'SALES_ORDER', $13, 'AUTO-CONFIRM', NULL, NULL, now(), now(), '0')",
-            )
-            .bind(reservation_id)
-            .bind(tenant_id)
-            .bind(&reservation_no)
-            .bind(need.material_id)
-            .bind(need.material_code.as_deref())
-            .bind(need.material_name.as_deref())
-            .bind(need.material_spec.as_deref())
-            .bind(need.unit.as_deref())
-            .bind(warehouse.warehouse_id)
-            .bind(warehouse.warehouse_code.as_str())
-            .bind(warehouse.warehouse_name.as_str())
-            .bind(take)
-            .bind(so_no)
-            .execute(&mut *conn)
-            .await?;
+            // Day 94：按库存行（批次/效期）逐条落预留记录。
+            for item in &taken {
+                let reservation_id = next_reservation_id(conn).await?;
+                let prefix = format!("RSV{}", Utc::now().format("%Y%m%d"));
+                let reservation_no = next_reservation_no(conn, &prefix).await?;
+                sqlx::query(
+                    "INSERT INTO wm_stock_reservation \
+                     (reservation_id, tenant_id, reservation_no, material_id, material_code, material_name, \
+                      material_spec, base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, \
+                      status, source_doc_type, source_doc_no, remark, create_dept, create_by, create_time, \
+                      update_time, del_flag, batch_id, batch_code, expire_date) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
+                             'ACTIVE', 'SALES_ORDER', $13, 'AUTO-CONFIRM', NULL, NULL, now(), now(), '0', \
+                             $14, $15, $16)",
+                )
+                .bind(reservation_id)
+                .bind(tenant_id)
+                .bind(&reservation_no)
+                .bind(need.material_id)
+                .bind(need.material_code.as_deref())
+                .bind(need.material_name.as_deref())
+                .bind(need.material_spec.as_deref())
+                .bind(need.unit.as_deref())
+                .bind(warehouse.warehouse_id)
+                .bind(warehouse.warehouse_code.as_str())
+                .bind(warehouse.warehouse_name.as_str())
+                .bind(item.quantity)
+                .bind(so_no)
+                .bind(item.batch_id)
+                .bind(item.batch_code.as_deref())
+                .bind(item.expire_date)
+                .execute(&mut *conn)
+                .await?;
+            }
 
             remaining -= take;
         }
@@ -329,7 +423,7 @@ pub async fn release_for_sales_order(
     let released = sqlx::query_as::<_, ReleasedReservation>(
         "UPDATE wm_stock_reservation SET status = 'RELEASED', release_time = now(), update_time = now() \
          WHERE tenant_id = $1 AND source_doc_no = $2 AND status = 'ACTIVE' AND del_flag = '0' \
-         RETURNING material_id, warehouse_id, quantity",
+         RETURNING material_id, warehouse_id, quantity, batch_id, batch_code",
     )
     .bind(tenant_id)
     .bind(so_no)
@@ -337,14 +431,32 @@ pub async fn release_for_sales_order(
     .await?;
 
     for row in &released {
-        release_in_warehouse(
-            conn,
-            tenant_id,
-            row.material_id,
-            row.warehouse_id,
-            row.quantity,
-        )
-        .await?;
+        // Day 94：带批次信息的预留按对应批次库存行回退；历史无批次数据回退旧逻辑（按物料+仓库汇总）。
+        let batch_code = row.batch_code.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        let has_batch = row.batch_id.is_some() || batch_code.is_some();
+        let mut done = false;
+        if has_batch {
+            done = release_in_batch(
+                conn,
+                tenant_id,
+                row.material_id,
+                row.warehouse_id,
+                row.batch_id,
+                batch_code,
+                row.quantity,
+            )
+            .await?;
+        }
+        if !done {
+            release_in_warehouse(
+                conn,
+                tenant_id,
+                row.material_id,
+                row.warehouse_id,
+                row.quantity,
+            )
+            .await?;
+        }
     }
     Ok(released.len() as u64)
 }

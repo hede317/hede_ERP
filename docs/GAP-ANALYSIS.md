@@ -1,5 +1,13 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 94 / 库存预留批次效期 FIFO（2026-12-24）：在 Day 93（commit `2658dea`）之后消化“预留仅按库存行顺序扣锁（未按批次/FIFO 效期策略）”缺口：
+> 1）新增迁移 `079_day94_reservation_batch_fifo.sql`：`wm_stock_reservation` 增加 `batch_id`（bigint）、`batch_code`（varchar）、`expire_date`（timestamptz），均可空兼容旧数据；
+> 2）`infra/repositories/stock_reservation.rs`：`reserve_in_warehouse` 改为按 `expire_date ASC NULLS LAST, stock_id ASC` 锁定库存行（近效期先出、无有效期最后），返回逐库存行占用明细；`reserve_for_sales_order` 按占用明细逐条写 `wm_stock_reservation`（每条带该库存行的 `batch_id`/`batch_code`/`expire_date`），跨仓库仍按 `warehouse_id` 升序，重复确认幂等（按物料汇总 ACTIVE 数量）与不足整体回滚保持不变；
+> 3）释放：`release_for_sales_order` 对带批次信息的预留记录按 `material_id + warehouse_id + batch_id/batch_code` 精确回退对应库存行 `reserved_quantity`（不低于 0）；历史无批次数据（`batch_id` 与 `batch_code` 均为空）回退旧逻辑 `release_in_warehouse`；批次行找不到时也回退旧逻辑；
+> 4）`api/erp/warehouse_day8.rs`：`RESERVATION_COLUMNS` 增加 `batch_id, batch_code, expire_date`，预留列表/详情返回批次与效期字段；
+> 5）新增 `backend/tools/phase95_test.py`（同物料同仓 3 个库存行：近效期/远效期/无批次，覆盖近效期优先、跨批次逐条落记录、取消按批次精确回退、历史无批次兼容释放、不足回滚、接口返回新字段），`run_all_phase_tests.py` 默认 `--to` 更新为 95。
+> 仍待深化：预留 FIFO 未考虑冻结/质检状态库存行与生产日期维度；预留未支持按批次手工指定/改派；提交/审批完成自动预留未联动（仅确认动作触发）；事件订阅 handler 未插件化（仅 AUDIT/NOTICE）；AQL 抽样计划与 IQC/IPQC/OQC 联动、成本结转跨期间/科目、报表拖拽设计器与 PDF、OpenAPI 扩展仍未迁移。
+
 > Day 93 / 事件队列消费接入真实业务订阅分发（2026-12-24）：在 Day 92（commit `e844251`）之后消化“事件队列消费仅为 JSON 校验”缺口：
 > 1）新增迁移 `078_day93_event_subscription.sql`：`ext_event_subscription`（`subscription_id`/`tenant_id`/`name`/`topic` 精确或 `*`/`tag` 空为任意/`handler` 默认 AUDIT/`enabled` 默认 true/`create_time`/`update_time`）与 `ext_event_delivery`（`delivery_id`/`tenant_id`/`message_id`/`subscription_id`/`handler`/`status` SUCCESS|FAILED/`result`/`error`/`create_time`）；放宽 `sys_notice.notice_type` 为 `VARCHAR(16)` 以支持 `EVENT` 类型；
 > 2）`more_ext::process_event_queue_once` 保留 `FOR UPDATE SKIP LOCKED` 领取与 retry/backoff；合法 JSON 时按同租户启用订阅（topic 精确或 `*`、tag 空或相等）逐个分发并写投递回执：`AUDIT`→SUCCESS + `audited`，`NOTICE`→往 `sys_notice` 插站内通知（`util::next_id` 生成 `notice_id`、类型 `EVENT`、标题 `事件通知: {topic}`、内容 payload）并 SUCCESS，未知 handler/执行失败→该订阅 FAILED + error；SAVEPOINT 隔离各订阅成败；全部成功消息 CONSUMED，任一失败走现有 retry/耗尽 FAILED；无订阅匹配或无合法 JSON 保持 Day 92 行为；

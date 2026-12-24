@@ -59,7 +59,8 @@ pub struct ReservationQuery {
 }
 
 const RESERVATION_COLUMNS: &str = "reservation_id, reservation_no, material_id, material_code, material_name, material_spec, \
-    base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, remark, create_time";
+    base_uom_name, warehouse_id, warehouse_code, warehouse_name, quantity, status, source_doc_type, source_doc_no, remark, \
+    batch_id, batch_code, expire_date, create_time";
 
 async fn reservation_row(conn: &mut sqlx::PgConnection, locale: Locale, id: i64) -> Result<Value, ApiError> {
     let sql = format!(

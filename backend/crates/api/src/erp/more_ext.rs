@@ -2240,6 +2240,246 @@ async fn create_event_notice(
     Ok(notice_id)
 }
 
+/// Day 99：事件 handler 统一执行入口（worker 与投递重放/补偿共用）：AUDIT 记回执、NOTICE 写站内通知，其余报未知 handler。
+async fn run_event_handler(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: &str,
+    handler: &str,
+    topic: &str,
+    payload: &str,
+) -> Result<String, String> {
+    match handler {
+        "AUDIT" => Ok("audited".to_string()),
+        "NOTICE" => match create_event_notice(conn, tenant_id, topic, payload).await {
+            Ok(notice_id) => Ok(format!("noticed:{notice_id}")),
+            Err(err) => Err(err),
+        },
+        other => Err(format!("unknown handler: {other}")),
+    }
+}
+
+/// Day 99：按订阅维度取最新一次投递，统计仍未成功的订阅数（用于重放/补偿后判定消息能否置 CONSUMED）。
+async fn count_unresolved_subscriptions(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: &str,
+    message_id: i64,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ( \
+            SELECT DISTINCT ON (subscription_id) status FROM ext_event_delivery \
+            WHERE tenant_id = $1 AND message_id = $2 \
+            ORDER BY subscription_id, delivery_id DESC \
+         ) latest WHERE status <> 'SUCCESS'",
+    )
+    .bind(tenant_id)
+    .bind(message_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Day 99：补偿判定——若该消息所有订阅的最新投递都已成功，则把消息置为 CONSUMED；否则保持原状态。
+async fn refresh_event_message_after_compensation(
+    conn: &mut sqlx::PgConnection,
+    tenant_id: &str,
+    message_id: i64,
+) -> Result<(), sqlx::Error> {
+    if count_unresolved_subscriptions(conn, tenant_id, message_id).await? == 0 {
+        sqlx::query(
+            "UPDATE ext_event_message SET status = 'CONSUMED', consumed_at = COALESCE(consumed_at, now()), update_time = now() \
+             WHERE message_id = $1 AND tenant_id = $2 AND status <> 'CONSUMED'",
+        )
+        .bind(message_id)
+        .bind(tenant_id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Day 99：单条投递重放（POST /api/v1/erp/events/deliveries/{id}/replay）。
+/// 仅 FAILED 投递可重放：同步重跑对应 handler，追加一条新的投递尝试记录（保留失败历史）；
+/// 若该消息全部订阅的最新投递均成功，则自动把消息补偿为 CONSUMED。
+pub async fn event_delivery_replay(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(delivery_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM ( \
+            SELECT d.delivery_id, d.message_id, d.subscription_id, \
+                   COALESCE(sub.handler, d.handler) AS handler, d.status, \
+                   m.topic, m.payload, m.status AS message_status \
+            FROM ext_event_delivery d JOIN ext_event_message m ON m.message_id = d.message_id \
+            LEFT JOIN ext_event_subscription sub ON sub.subscription_id = d.subscription_id \
+            WHERE d.delivery_id = CAST($1 AS bigint) AND d.tenant_id = $2) t",
+        &[util::opt(delivery_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    if row.get("status").and_then(Value::as_str) != Some("FAILED") {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    let message_id = row.get("message_id").and_then(util::value_as_i64).unwrap_or(0);
+    let subscription_id = row.get("subscription_id").and_then(util::value_as_i64).unwrap_or(0);
+    let handler = row.get("handler").and_then(Value::as_str).unwrap_or("").to_string();
+    let topic = row.get("topic").and_then(Value::as_str).unwrap_or("").to_string();
+    let payload = row.get("payload").and_then(Value::as_str).unwrap_or("").to_string();
+
+    let outcome = run_event_handler(conn, &auth.tenant_id, &handler, &topic, &payload).await;
+    let new_delivery_id = util::next_id(conn, "ext_event_delivery", "delivery_id").await?;
+    let (status, result, error) = match &outcome {
+        Ok(text) => ("SUCCESS", Some(text.clone()), None),
+        Err(err) => ("FAILED", None, Some(err.clone())),
+    };
+    util::exec(
+        conn,
+        "INSERT INTO ext_event_delivery (delivery_id, tenant_id, message_id, subscription_id, handler, status, result, error, create_time) \
+         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS bigint), $5, $6, $7, $8, now())",
+        &[
+            util::opt(new_delivery_id),
+            util::opt(&auth.tenant_id),
+            util::opt(message_id),
+            util::opt(subscription_id),
+            util::opt(&handler),
+            util::opt(status),
+            result.clone(),
+            error.clone(),
+        ],
+    )
+    .await?;
+    refresh_event_message_after_compensation(conn, &auth.tenant_id, message_id).await?;
+    let new_delivery = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT delivery_id, message_id, subscription_id, handler, status, result, error, create_time \
+         FROM ext_event_delivery WHERE delivery_id = CAST($1 AS bigint)) t",
+        &[util::opt(new_delivery_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    let message_status = util::scalar(
+        conn,
+        "SELECT status FROM ext_event_message WHERE message_id = CAST($1 AS bigint)",
+        &[util::opt(message_id)],
+    )
+    .await?
+    .unwrap_or_default();
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "replayed": 1,
+        "delivery": new_delivery,
+        "messageStatus": message_status,
+    }))))
+}
+
+/// Day 99：消息级投递补偿（POST /api/v1/erp/events/{id}/compensate）。
+/// 对 FAILED/PENDING 消息，按订阅重跑所有“最新一次投递仍失败”的 handler 并追加新投递记录；
+/// 全部订阅的最新投递都成功后自动把消息置为 CONSUMED（完成补偿）。
+pub async fn event_message_compensate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(message_id): Path<i64>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT message_id, topic, payload, status FROM ext_event_message \
+         WHERE message_id = CAST($1 AS bigint) AND tenant_id = $2) t",
+        &[util::opt(message_id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+    if status != "FAILED" && status != "PENDING" {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    let topic = row.get("topic").and_then(Value::as_str).unwrap_or("").to_string();
+    let payload = row.get("payload").and_then(Value::as_str).unwrap_or("").to_string();
+
+    let failed_subs: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT subscription_id, handler FROM ( \
+            SELECT DISTINCT ON (d.subscription_id) d.subscription_id, \
+                   COALESCE(sub.handler, d.handler) AS handler, d.status \
+            FROM ext_event_delivery d \
+            LEFT JOIN ext_event_subscription sub ON sub.subscription_id = d.subscription_id \
+            WHERE d.tenant_id = $1 AND d.message_id = $2 \
+            ORDER BY d.subscription_id, d.delivery_id DESC \
+         ) latest WHERE status <> 'SUCCESS' ORDER BY subscription_id",
+    )
+    .bind(&auth.tenant_id)
+    .bind(message_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    if failed_subs.is_empty() {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+
+    let mut succeeded = 0i64;
+    let mut failed = 0i64;
+    for (subscription_id, handler) in &failed_subs {
+        let outcome = run_event_handler(conn, &auth.tenant_id, handler, &topic, &payload).await;
+        let delivery_id = util::next_id(conn, "ext_event_delivery", "delivery_id").await?;
+        let (delivery_status, result, error) = match &outcome {
+            Ok(text) => {
+                succeeded += 1;
+                ("SUCCESS", Some(text.clone()), None)
+            }
+            Err(err) => {
+                failed += 1;
+                ("FAILED", None, Some(err.clone()))
+            }
+        };
+        util::exec(
+            conn,
+            "INSERT INTO ext_event_delivery (delivery_id, tenant_id, message_id, subscription_id, handler, status, result, error, create_time) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS bigint), $5, $6, $7, $8, now())",
+            &[
+                util::opt(delivery_id),
+                util::opt(&auth.tenant_id),
+                util::opt(message_id),
+                util::opt(subscription_id),
+                util::opt(handler),
+                util::opt(delivery_status),
+                result,
+                error,
+            ],
+        )
+        .await?;
+    }
+    refresh_event_message_after_compensation(conn, &auth.tenant_id, message_id).await?;
+    let message = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT message_id, topic, tag, payload, status, retry_count, max_retry, \
+            consumer_group, available_time, create_time, update_time, consumed_at \
+         FROM ext_event_message WHERE message_id = CAST($1 AS bigint)) t",
+        &[util::opt(message_id)],
+    )
+    .await?
+    .unwrap_or(Value::Null);
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "messageId": message_id,
+        "compensated": failed_subs.len(),
+        "succeeded": succeeded,
+        "failed": failed,
+        "messageStatus": message.get("status").cloned().unwrap_or(Value::Null),
+        "message": message,
+    }))))
+}
+
 /// Day 92/93：独立事件队列 worker 单轮消费（跨租户）。
 /// 使用 `FOR UPDATE SKIP LOCKED` 原子领取到期 PENDING 消息，避免多实例重复消费；
 /// Day 93 起按同租户启用订阅（topic 精确或 `*` 通配、tag 为空或相等）逐个分发 handler 并写投递回执：
@@ -2295,14 +2535,8 @@ pub async fn process_event_queue_once(pool: &sqlx::PgPool, limit: i64) -> Result
                         .execute(&mut *tx)
                         .await
                         .map_err(|e| e.to_string())?;
-                    let outcome: Result<String, String> = match handler.as_str() {
-                        "AUDIT" => Ok("audited".to_string()),
-                        "NOTICE" => match create_event_notice(&mut tx, tenant_id, topic, payload).await {
-                            Ok(notice_id) => Ok(format!("noticed:{notice_id}")),
-                            Err(err) => Err(err),
-                        },
-                        other => Err(format!("unknown handler: {other}")),
-                    };
+                    let outcome: Result<String, String> =
+                        run_event_handler(&mut tx, tenant_id, handler, topic, payload).await;
                     if outcome.is_ok() {
                         sqlx::query("RELEASE SAVEPOINT event_delivery")
                             .execute(&mut *tx)

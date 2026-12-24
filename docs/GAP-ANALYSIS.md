@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 99 / 事件投递重放与消息补偿（2026-12-24）：
+> 1）`api/src/erp/more_ext.rs`：抽出 `run_event_handler` 共用；新增 `POST /events/deliveries/{id}/replay`（仅 FAILED，追加新投递尝试保留历史，按订阅当前 handler 重跑，全部订阅最新投递成功后消息自动 CONSUMED）与 `POST /events/{id}/compensate`（FAILED/PENDING 消息按订阅重跑最新失败投递并追加尝试，部分成功保持 FAILED、全成功置 CONSUMED）；
+> 2）辅助函数 `count_unresolved_subscriptions` / `refresh_event_message_after_compensation`（按订阅取最新一次投递状态）；
+> 3）新增 `backend/tools/phase100_test.py`（18 项：重放仍失败/非 FAILED 400/404、修复 handler 后重放自动 CONSUMED、尝试历史保留、两订阅分段补偿、PENDING 补偿、夹具清理），`run_all_phase_tests.py` 默认 `--to` 更新为 100。
+> 仍待深化：handler 插件化+HTTP_WEBHOOK、AQL×IQC/IPQC/OQC 联动、成本结转跨期间/科目、报表拖拽设计器与 PDF、OpenAPI 扩展（销售/仓储/采购）、预留超时自动释放、出库过账核销预留、数据作用域扩表。
+
 > Day 98 / 事件订阅 topic/tag 前缀通配（2026-12-24）：
 > 1）`api/src/erp/more_ext.rs`：新增 `valid_event_pattern`/`event_pattern_matches`；`POST /events/subscriptions` 校验 topic/tag 仅允许末尾单个 `*`（非法返回 `evt.invalid_pattern`）；`process_event_queue_once` 改为拉取启用订阅后按 topic/tag 模式过滤（空/`*` 全匹配、`prefix*` 前缀、其余精确）；
 > 2）`common/i18n.rs` 新增 `evt.invalid_pattern` 六语言文案；

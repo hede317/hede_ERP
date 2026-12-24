@@ -1,6 +1,6 @@
 # hede_ERP 原版复刻覆盖矩阵（机器生成）
 
-> 生成时间：2026-12-24 12:14:25　生成命令：`python3 backend/tools/coverage_matrix.py`
+> 生成时间：2026-12-24 12:16:08　生成命令：`python3 backend/tools/coverage_matrix.py`
 > 原版仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/nexus-erp`　当前仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/hede_ERP`
 > 本文件由脚本扫描源码与数据库生成，可随时复跑核对；机器可读明细见 [coverage-matrix.json](coverage-matrix.json)。
 
@@ -10,9 +10,9 @@
 | --- | --- | --- | --- |
 | Controller | **404 个**（`*Controller.java`） | Rust 按领域模块组织（`backend/crates/api/src/erp/*` 等） | 控制器级对应 **166 / 403**（41.2%，启发式：同 scope 资源名匹配） |
 | 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **3059 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **2516** 个（94.1%）；控制器级覆盖接口 **1225** 个（45.8%） |
-| 前端 Vue 文件 | **679 个**（`plus-ui/src/**/*.vue`，其中 `views/` 477 个） | 静态六语言前端 + 动态菜单 **624 个页面**（另有 6 目录 + 2363 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |
+| 前端 Vue 文件 | **679 个**（`plus-ui/src/**/*.vue`，其中 `views/` 477 个） | 静态六语言前端 + 动态菜单 **635 个页面**（另有 6 目录 + 2396 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |
 | 数据表 | **639 张**（`script/sql/**/*.sql` 去重） | **671 张**（db，不含 `_sqlx_migrations`） | 原版表已建 **639 / 639**（100.0%）；扩展表 **32** 张（国际化/对接/工作流/扩展模块） |
-| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **12132 条**；迁移至 **V59**；3 租户 / 50 角色 / 64 用户 | 六语言差异化能力 |
+| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **12270 条**；迁移至 **V60**；3 租户 / 51 角色 / 65 用户 | 六语言差异化能力 |
 
 > 口径说明：原版接口数按源码注解逐个解析（去注释；一个方法注解若声明多个 HTTP method 分别计数）；当前接口数按 `.route(...)` 注册的 HTTP 方法解析。两边的数字都可以用本脚本复跑核对。
 
@@ -122,7 +122,7 @@
 | `views/mes/ncr` | 6 |
 | `views/mes/dc` | 5 |
 
-- 当前 `sys_menu` 页面 624 个（六语言动态菜单，方案 B 静态页），按菜单 path 首段分布：`/ai-ops` 40、`/warehouse-ops` 38、`/warehouse-trace` 38、`/report` 37、`/wm` 33、`/equipment` 30、`/sales-master` 30、`/planning-lot` 30、`/system` 28、`/mes` 24、`/purchase-collab` 24、`/scheduler` 23、`/production-execution` 23、`/iot` 20、`/quality` 20、`/prd` 19、`/ai` 18、`/workflow` 16、`/integration` 16、`/ledger` 15、`/fin` 14、`/iot-network` 14、`/ai-memory` 13、`/ai-model` 11、`/sch` 9、`/ai-knowledge` 9、`/so` 8、`/pu` 6、`/im` 6、`/ai-quality` 5、`/bd` 4、`/pay` 2、`/index` 1
+- 当前 `sys_menu` 页面 635 个（六语言动态菜单，方案 B 静态页），按菜单 path 首段分布：`/ai-ops` 40、`/warehouse-ops` 38、`/warehouse-trace` 38、`/report` 37、`/wm` 33、`/equipment` 30、`/sales-master` 30、`/planning-lot` 30、`/system` 28、`/mes` 24、`/purchase-collab` 24、`/scheduler` 23、`/production-execution` 23、`/iot` 20、`/quality` 20、`/prd` 19、`/ai` 18、`/workflow` 16、`/integration` 16、`/ledger` 15、`/fin` 14、`/iot-network` 14、`/ai-memory` 13、`/ai-model` 11、`/iot-control` 11、`/sch` 9、`/ai-knowledge` 9、`/so` 8、`/pu` 6、`/im` 6、`/ai-quality` 5、`/bd` 4、`/pay` 2、`/index` 1
 
 ## 7. 下一批执行建议（由矩阵自动排序）
 

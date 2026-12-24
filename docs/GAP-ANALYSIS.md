@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 104 / BPMN 定时事件补全（2026-12-24）：
+> 1）迁移 `084_day104_bpmn_timer.sql`：`wf_bpmn_timer`；
+> 2）`api/src/erp/bpmn.rs`：`TimerSpec` 解析（timerSeconds / ISO 时长 / timerDate / timerCycle）、`timer_spec_of`；`run_token` 支持 `intermediateCatchEvent|timerCatchEvent|timer` 中间捕获等待与 `boundaryEvent` 定时挂接；`task_complete` / `finish_instance` / `settle_instance` 取消对应定时器；`run_due_timers` 扫描 `wf_bpmn_timer` 处理 CATCH / BOUNDARY / START（循环重排、挂起定义跳过、创建实例）；`def_create` / `def_action` 登记 START；新增 `timer_list`（`GET /wf/bpmn/timers`），实例详情增加 `timers`；
+> 3）新增 `backend/tools/phase105_test.py`（34 项），回归 95–105 265/0 + phase19 70/0 + phase92 29/0；默认 `--to` 更新为 105。
+> 仍待深化：报表 PDF、OpenAPI 扩展、预留超时释放、出库过账核销预留、报表布局保存/发布、数据作用域第二轮。
+
 > Day 103 / 行级数据作用域扩表（2026-12-24）：
 > 1）`api/src/rbac.rs`：`scoped_owners` / `ids_literal`；
 > 2）`api/src/erp/purchase.rs`（`ORDER_LIST_SELECT` + 列表/计数/导出作用域、创建归属取 auth）、`pu.rs`（路由转发、导出、转订单传 user_id）、`requisition.rs`（列表/计数/创建归属）、`production.rs`（工单列表/计数/创建归属）；

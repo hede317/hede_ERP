@@ -153,6 +153,160 @@ fn node_timer_seconds(node: &Value) -> Option<i64> {
     None
 }
 
+/// Day 104：BPMN 定时事件规格。
+/// - `seconds`：相对时长（now + seconds）；`at`：绝对时间（RFC3339 字符串）；
+/// - `repeat_remaining`：None=一次性；Some(-1)=无限循环；Some(n)=剩余 n 次。
+#[derive(Clone, Debug)]
+struct TimerSpec {
+    seconds: Option<i64>,
+    at: Option<String>,
+    repeat_remaining: Option<i32>,
+}
+
+fn parse_duration_part(part: &str, table: &[(char, i64)]) -> Option<i64> {
+    if part.is_empty() {
+        return Some(0);
+    }
+    let mut num = String::new();
+    let mut total = 0i64;
+    let mut any = false;
+    for ch in part.chars() {
+        if ch.is_ascii_digit() {
+            num.push(ch);
+        } else {
+            let mult = table.iter().find(|(c, _)| *c == ch).map(|(_, m)| *m)?;
+            if num.is_empty() {
+                return None;
+            }
+            let value: i64 = num.parse().ok()?;
+            total = total.checked_add(value.checked_mul(mult)?)?;
+            num.clear();
+            any = true;
+        }
+    }
+    if !num.is_empty() || (!any && !part.is_empty()) {
+        return None;
+    }
+    Some(total)
+}
+
+/// 解析 ISO-8601 时长（PT10S / PT1M30S / PT2H / P1D），亦兼容纯数字秒。
+fn parse_iso_duration_seconds(raw: &str) -> Option<i64> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Ok(value) = text.parse::<i64>() {
+        return if value > 0 { Some(value) } else { None };
+    }
+    let upper = text.to_ascii_uppercase();
+    let body = upper.strip_prefix('P')?;
+    if body.is_empty() {
+        return None;
+    }
+    let (date_part, time_part) = match body.split_once('T') {
+        Some((d, t)) => (d, Some(t)),
+        None => (body, None),
+    };
+    let days = parse_duration_part(date_part, &[('D', 86_400)])?;
+    let mut total = days.checked_mul(86_400)?;
+    if let Some(time) = time_part {
+        if time.is_empty() {
+            return None;
+        }
+        total = total.checked_add(parse_duration_part(time, &[('H', 3_600), ('M', 60), ('S', 1)])?)?;
+    }
+    if total > 0 { Some(total) } else { None }
+}
+
+fn normalize_timer_date(value: &Value) -> Option<String> {
+    if let Some(number) = value.as_i64() {
+        let dt = if number > 100_000_000_000 {
+            chrono::DateTime::<chrono::Utc>::from_timestamp_millis(number)?
+        } else {
+            chrono::DateTime::<chrono::Utc>::from_timestamp(number, 0)?
+        };
+        return Some(dt.to_rfc3339());
+    }
+    let text = value.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(text) {
+        return Some(dt.with_timezone(&chrono::Utc).to_rfc3339());
+    }
+    for fmt in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"] {
+        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(text, fmt) {
+            return Some(naive.and_utc().to_rfc3339());
+        }
+    }
+    if let Ok(number) = text.parse::<i64>() {
+        return normalize_timer_date(&json!(number));
+    }
+    None
+}
+
+/// 解析 `timerCycle`：`R3/PT1S`（共 3 次）、`R/PT1S`（无限循环）、`R0/PT1S`（无限循环）。
+fn parse_timer_cycle(raw: &str) -> Option<TimerSpec> {
+    let text = raw.trim();
+    let body = text.strip_prefix('R').or_else(|| text.strip_prefix('r'))?;
+    let (count_text, dur_text) = body.split_once('/')?;
+    let seconds = parse_iso_duration_seconds(dur_text)?;
+    let repeat = if count_text.trim().is_empty() {
+        -1
+    } else {
+        let count: i32 = count_text.trim().parse().ok()?;
+        if count <= 0 { -1 } else { count }
+    };
+    Some(TimerSpec { seconds: Some(seconds), at: None, repeat_remaining: Some(repeat) })
+}
+
+/// 统一解析节点上的定时配置：绝对时间 > 循环 > ISO 时长 > 秒数。
+fn timer_spec_of(node: &Value) -> Option<TimerSpec> {
+    let timer_obj = node.get("timer");
+    for key in ["timerDate", "timer_date", "timerAt", "timer_at"] {
+        if let Some(raw) = node.get(key) {
+            if let Some(at) = normalize_timer_date(raw) {
+                return Some(TimerSpec { seconds: None, at: Some(at), repeat_remaining: None });
+            }
+        }
+    }
+    if let Some(obj) = timer_obj {
+        for key in ["date", "at"] {
+            if let Some(raw) = obj.get(key) {
+                if let Some(at) = normalize_timer_date(raw) {
+                    return Some(TimerSpec { seconds: None, at: Some(at), repeat_remaining: None });
+                }
+            }
+        }
+    }
+    for key in ["timerCycle", "timer_cycle"] {
+        if let Some(raw) = node.get(key).and_then(Value::as_str) {
+            if let Some(spec) = parse_timer_cycle(raw) {
+                return Some(spec);
+            }
+        }
+    }
+    if let Some(raw) = timer_obj.and_then(|obj| obj.get("cycle")).and_then(Value::as_str) {
+        if let Some(spec) = parse_timer_cycle(raw) {
+            return Some(spec);
+        }
+    }
+    for key in ["timerDuration", "timer_duration"] {
+        if let Some(raw) = node.get(key).and_then(Value::as_str) {
+            if let Some(seconds) = parse_iso_duration_seconds(raw) {
+                return Some(TimerSpec { seconds: Some(seconds), at: None, repeat_remaining: None });
+            }
+        }
+    }
+    if let Some(raw) = timer_obj.and_then(|obj| obj.get("duration")).and_then(Value::as_str) {
+        if let Some(seconds) = parse_iso_duration_seconds(raw) {
+            return Some(TimerSpec { seconds: Some(seconds), at: None, repeat_remaining: None });
+        }
+    }
+    node_timer_seconds(node).map(|seconds| TimerSpec { seconds: Some(seconds), at: None, repeat_remaining: None })
+}
+
 /// 单据审批联动：BPMN 实例完成/终止时回写业务单据（当前支持 business_key = "SO:{so_id}" 的销售订单审批）。
 async fn sync_business_document(
     conn: &mut sqlx::PgConnection,
@@ -263,6 +417,7 @@ async fn finish_instance(
     status: &str,
     tenant: &str,
 ) -> Result<(), sqlx::Error> {
+    cancel_instance_timers(conn, instance_id, tenant).await?;
     util::exec(
         conn,
         "UPDATE wf_bpmn_instance SET status = $2, end_time = now() WHERE instance_id = CAST($1 AS bigint)",
@@ -516,6 +671,159 @@ async fn complete_tokens_at_node(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Day 104：BPMN 定时事件（中间捕获 / 边界事件节点 / 定时启动）
+// ---------------------------------------------------------------------------
+
+async fn insert_timer_row(
+    conn: &mut sqlx::PgConnection,
+    tenant: &str,
+    def_id: Option<i64>,
+    instance_id: Option<i64>,
+    node_id: &str,
+    attached_node_id: Option<&str>,
+    token_id: Option<i64>,
+    kind: &str,
+    spec: &TimerSpec,
+) -> Result<i64, sqlx::Error> {
+    let timer_id = util::next_id(conn, "wf_bpmn_timer", "timer_id").await?;
+    util::exec(
+        conn,
+        "INSERT INTO wf_bpmn_timer (timer_id, tenant_id, def_id, instance_id, node_id, attached_node_id, token_id, kind, due_time, interval_seconds, repeat_remaining, status, create_time) \
+         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS bigint), $5, $6, CAST($7 AS bigint), $8, \
+            CASE WHEN CAST($9 AS bigint) IS NOT NULL THEN now() + (CAST($9 AS bigint) * interval '1 second') ELSE CAST($10 AS timestamptz) END, \
+            CAST($11 AS bigint), CAST($12 AS integer), 'PENDING', now())",
+        &[
+            util::opt(timer_id),
+            util::opt(tenant),
+            def_id.map(|v| v.to_string()),
+            instance_id.map(|v| v.to_string()),
+            util::opt(node_id),
+            attached_node_id.map(|v| v.to_string()),
+            token_id.map(|v| v.to_string()),
+            util::opt(kind),
+            spec.seconds.map(|v| v.to_string()),
+            spec.at.clone(),
+            spec.seconds.map(|v| v.to_string()),
+            spec.repeat_remaining.map(|v| v.to_string()),
+        ],
+    )
+    .await?;
+    Ok(timer_id)
+}
+
+/// 为挂接在人工任务上的边界定时事件节点（`type: "boundaryEvent"` + `attachedToRef`）登记定时器。
+async fn arm_boundary_timers(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    def: &Value,
+    attached_node_id: &str,
+    token_id: Option<i64>,
+    tenant: &str,
+) -> Result<(), sqlx::Error> {
+    let Some(nodes) = def.get("nodes").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for node in nodes {
+        if node.get("type").and_then(Value::as_str) != Some("boundaryEvent") {
+            continue;
+        }
+        let attached = node
+            .get("attachedToRef")
+            .or_else(|| node.get("attached_to_ref"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if attached != attached_node_id {
+            continue;
+        }
+        let Some(boundary_id) = node.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(spec) = timer_spec_of(node) else {
+            continue;
+        };
+        let existing = util::scalar(
+            conn,
+            "SELECT 1::text FROM wf_bpmn_timer WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 \
+               AND kind = 'BOUNDARY' AND status = 'PENDING' AND tenant_id = $3 LIMIT 1",
+            &[util::opt(instance_id), util::opt(boundary_id), util::opt(tenant)],
+        )
+        .await?;
+        if existing.is_none() {
+            insert_timer_row(conn, tenant, None, Some(instance_id), boundary_id, Some(attached_node_id), token_id, "BOUNDARY", &spec).await?;
+        }
+    }
+    Ok(())
+}
+
+/// 节点正常完成/驳回离开时取消挂接其上的边界定时器。
+async fn cancel_boundary_timers(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    attached_node_id: &str,
+    tenant: &str,
+) -> Result<(), sqlx::Error> {
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_timer SET status = 'CANCELLED' \
+         WHERE instance_id = CAST($1 AS bigint) AND attached_node_id = $2 AND kind = 'BOUNDARY' AND status = 'PENDING' AND tenant_id = $3",
+        &[util::opt(instance_id), util::opt(attached_node_id), util::opt(tenant)],
+    )
+    .await?;
+    Ok(())
+}
+
+/// 实例结束（完成/终止）时取消全部待触发定时器。
+async fn cancel_instance_timers(
+    conn: &mut sqlx::PgConnection,
+    instance_id: i64,
+    tenant: &str,
+) -> Result<(), sqlx::Error> {
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_timer SET status = 'CANCELLED' \
+         WHERE instance_id = CAST($1 AS bigint) AND status = 'PENDING' AND tenant_id = $2",
+        &[util::opt(instance_id), util::opt(tenant)],
+    )
+    .await?;
+    Ok(())
+}
+
+/// 为流程定义中的定时启动节点（`type: "start"` 且带定时配置）登记 START 定时器（每个定义+节点一条记录）。
+async fn arm_start_timers(
+    conn: &mut sqlx::PgConnection,
+    tenant: &str,
+    def_id: i64,
+    def_key: &str,
+    def: &Value,
+) -> Result<(), sqlx::Error> {
+    let _ = def_key;
+    let Some(nodes) = def.get("nodes").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for node in nodes {
+        if node.get("type").and_then(Value::as_str) != Some("start") {
+            continue;
+        }
+        let Some(node_id) = node.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(spec) = timer_spec_of(node) else {
+            continue;
+        };
+        let existing = util::scalar(
+            conn,
+            "SELECT 1::text FROM wf_bpmn_timer WHERE def_id = CAST($1 AS bigint) AND node_id = $2 AND kind = 'START' AND tenant_id = $3 LIMIT 1",
+            &[util::opt(def_id), util::opt(node_id), util::opt(tenant)],
+        )
+        .await?;
+        if existing.is_none() {
+            insert_timer_row(conn, tenant, Some(def_id), None, node_id, None, None, "START", &spec).await?;
+        }
+    }
+    Ok(())
+}
+
 /// 令牌结束后结算实例：无活跃令牌且无待办任务时置 COMPLETED 并记录结束时间。
 async fn settle_instance(
     conn: &mut sqlx::PgConnection,
@@ -538,6 +846,7 @@ async fn settle_instance(
     if pending > 0 {
         return Ok("RUNNING".to_string());
     }
+    cancel_instance_timers(conn, instance_id, tenant).await?;
     util::exec(
         conn,
         "UPDATE wf_bpmn_instance SET current_node_id = $2, status = 'COMPLETED', end_time = now() WHERE instance_id = CAST($1 AS bigint)",
@@ -649,6 +958,43 @@ async fn run_token(
                 let status = settle_instance(conn, instance_id, &node_id, tenant).await?;
                 return Ok(json!({"status": status, "nodeId": node_id}));
             }
+            "intermediateCatchEvent" | "timerCatchEvent" | "timer" => {
+                let Some(spec) = timer_spec_of(node) else {
+                    return Err(util::bad(hede_ERP_common::i18n::Locale::Zh, "bill.required"));
+                };
+                let existing = util::scalar(
+                    conn,
+                    "SELECT due_time::text FROM wf_bpmn_timer WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 \
+                       AND token_id = CAST($3 AS bigint) AND kind = 'CATCH' AND status = 'PENDING' AND tenant_id = $4 ORDER BY timer_id DESC LIMIT 1",
+                    &[
+                        util::opt(instance_id),
+                        util::opt(&node_id),
+                        util::opt(token_id),
+                        util::opt(tenant),
+                    ],
+                )
+                .await?;
+                let due = match existing {
+                    Some(text) => text,
+                    None => {
+                        let new_timer_id = insert_timer_row(conn, tenant, None, Some(instance_id), &node_id, None, Some(token_id), "CATCH", &spec).await?;
+                        util::scalar(
+                            conn,
+                            "SELECT due_time::text FROM wf_bpmn_timer WHERE timer_id = CAST($1 AS bigint)",
+                            &[util::opt(new_timer_id)],
+                        )
+                        .await?
+                        .unwrap_or_default()
+                    }
+                };
+                util::exec(
+                    conn,
+                    "UPDATE wf_bpmn_instance SET current_node_id = $2 WHERE instance_id = CAST($1 AS bigint)",
+                    &[util::opt(instance_id), util::opt(&node_id)],
+                )
+                .await?;
+                return Ok(json!({"status": "WAITING", "nodeId": node_id, "timerDue": due}));
+            }
             "userTask" => {
                 let existing = util::scalar(
                     conn,
@@ -665,6 +1011,7 @@ async fn run_token(
                 if existing.is_none() {
                     create_user_task(conn, instance_id, &node_id, node, tenant, Some(token_id), vars).await?;
                 }
+                arm_boundary_timers(conn, instance_id, def, &node_id, Some(token_id), tenant).await?;
                 util::exec(
                     conn,
                     "UPDATE wf_bpmn_instance SET current_node_id = $2 WHERE instance_id = CAST($1 AS bigint)",
@@ -716,7 +1063,11 @@ const INSTANCE_SELECT: &str = "SELECT row_to_json(t)::text FROM ( \
              FROM wf_bpmn_task t WHERE t.instance_id = i.instance_id), '[]'::json) AS tasks, \
            COALESCE((SELECT json_agg(json_build_object('token_id', tk.token_id, 'node_id', tk.node_id, 'status', tk.status, \
                'create_time', tk.create_time) ORDER BY tk.token_id) \
-             FROM wf_bpmn_token tk WHERE tk.instance_id = i.instance_id AND tk.status = 'ACTIVE'), '[]'::json) AS tokens \
+             FROM wf_bpmn_token tk WHERE tk.instance_id = i.instance_id AND tk.status = 'ACTIVE'), '[]'::json) AS tokens, \
+           COALESCE((SELECT json_agg(json_build_object('timer_id', tm.timer_id, 'kind', tm.kind, 'node_id', tm.node_id, \
+               'attached_node_id', tm.attached_node_id, 'due_time', tm.due_time, 'interval_seconds', tm.interval_seconds, \
+               'repeat_remaining', tm.repeat_remaining, 'status', tm.status) ORDER BY tm.timer_id) \
+             FROM wf_bpmn_timer tm WHERE tm.instance_id = i.instance_id AND tm.status = 'PENDING'), '[]'::json) AS timers \
     FROM wf_bpmn_instance i WHERE i.instance_id = CAST($1 AS bigint) AND i.tenant_id = $2) t";
 
 async fn instance_detail(
@@ -853,6 +1204,7 @@ pub async fn def_create(
     .await?
     .map(|row| parse_definition_row(&row))
     .unwrap_or(Value::Null);
+    arm_start_timers(conn, &auth.tenant_id, def_id, &def_key, &parsed).await?;
     tx.commit().await?;
     let mut row = row;
     if let Some(obj) = row.as_object_mut() {
@@ -883,6 +1235,23 @@ pub async fn def_action(
     .await?;
     if affected == 0 {
         return Err(util::not_found(locale, "bill.not_found"));
+    }
+    if target == "ACTIVE" {
+        if let Some(def_row) = util::one(
+            &mut conn,
+            "SELECT row_to_json(t)::text FROM (SELECT def_id, def_key, bpmn_json FROM wf_bpmn_definition WHERE def_id = CAST($1 AS bigint)) t",
+            &[util::opt(def_id)],
+        )
+        .await?
+        {
+            let def_key_value = def_row.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
+            let def: Value = def_row
+                .get("bpmn_json")
+                .and_then(Value::as_str)
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
+            arm_start_timers(&mut conn, &auth.tenant_id, def_id, &def_key_value, &def).await?;
+        }
     }
     let row = util::one(
         &mut conn,
@@ -1208,6 +1577,7 @@ pub async fn task_complete(
     .await?;
     let edges = edges_from(&def, &node_id);
     if decision == "REJECT" {
+        cancel_boundary_timers(conn, instance_id, &node_id, &auth.tenant_id).await?;
         // 驳回：优先走带 decision 条件的驳回边；否则立即终止实例并取消同实例所有待办（含会签未完成任务）
         let mut reject_next: Option<String> = None;
         for edge in &edges {
@@ -1262,6 +1632,7 @@ pub async fn task_complete(
         tx.commit().await?;
         return Ok(Json(ApiEnvelope::ok(json!({"status": "WAITING", "countersignPending": pending, "instance": row}))));
     }
+    cancel_boundary_timers(conn, instance_id, &node_id, &auth.tenant_id).await?;
     match pick_edge(&edges, &vars).map(edge_target) {
         Some(next) if !next.is_empty() => {
             if let Some(tid) = token_id {
@@ -1287,6 +1658,16 @@ pub async fn task_complete(
     let row = instance_detail(conn, locale, instance_id, &auth.tenant_id).await?;
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(json!({"status": row.get("status"), "instance": row}))))
+}
+
+async fn mark_timer_fired(conn: &mut sqlx::PgConnection, timer_id: i64) -> Result<(), sqlx::Error> {
+    util::exec(
+        conn,
+        "UPDATE wf_bpmn_timer SET status = 'FIRED', fire_time = now() WHERE timer_id = CAST($1 AS bigint)",
+        &[util::opt(timer_id)],
+    )
+    .await?;
+    Ok(())
 }
 
 /// 定时边界事件扫描（POST /api/v1/erp/wf/bpmn/timers/run，以及后台调度 worker 复用）
@@ -1388,11 +1769,231 @@ pub async fn run_due_timers(
             }
         }
     }
+    // Day 104：定时启动事件登记——确保全部 ACTIVE 定义的 timer start 节点都有 START 定时器
+    let defs = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT def_id, tenant_id, def_key, bpmn_json FROM wf_bpmn_definition \
+         WHERE del_flag = '0' AND status = 'ACTIVE' AND (CAST($1 AS text) IS NULL OR tenant_id = $1)) t",
+        &[tenant_id.map(str::to_string)],
+    )
+    .await?;
+    for d in &defs {
+        let d_tenant = d.get("tenant_id").and_then(Value::as_str).unwrap_or("000000").to_string();
+        let d_id = d.get("def_id").and_then(util::value_as_i64).unwrap_or(0);
+        let d_key = d.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
+        let d_def: Value = d
+            .get("bpmn_json")
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
+        arm_start_timers(conn, &d_tenant, d_id, &d_key, &d_def).await?;
+    }
+
+    // Day 104：中间定时捕获 / 边界事件节点 / 定时启动事件（wf_bpmn_timer）
+    let timer_rows = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT timer_id, tenant_id, def_id, instance_id, node_id, attached_node_id, token_id, kind, interval_seconds, repeat_remaining, due_time::text AS due_time \
+           FROM wf_bpmn_timer WHERE (CAST($1 AS text) IS NULL OR tenant_id = $1) AND status = 'PENDING' AND due_time <= now() \
+           ORDER BY timer_id FOR UPDATE SKIP LOCKED) t",
+        &[tenant_id.map(str::to_string)],
+    )
+    .await?;
+    let mut fired: Vec<Value> = Vec::new();
+    for trow in &timer_rows {
+        let t_tenant = trow.get("tenant_id").and_then(Value::as_str).unwrap_or("").to_string();
+        let timer_id = trow.get("timer_id").and_then(util::value_as_i64).unwrap_or(0);
+        let kind = trow.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+        let node_id = trow.get("node_id").and_then(Value::as_str).unwrap_or("").to_string();
+        let attached = trow.get("attached_node_id").and_then(Value::as_str).unwrap_or("").to_string();
+        let token_id = trow.get("token_id").and_then(util::value_as_i64);
+        let instance_id = trow.get("instance_id").and_then(util::value_as_i64);
+        let def_id_col = trow.get("def_id").and_then(util::value_as_i64);
+        let interval = trow.get("interval_seconds").and_then(util::value_as_i64);
+        let repeat = trow.get("repeat_remaining").and_then(util::value_as_i64);
+        let more = repeat == Some(-1) || repeat.map(|n| n > 1).unwrap_or(false);
+        let rearm_sql = "UPDATE wf_bpmn_timer SET repeat_remaining = CASE WHEN repeat_remaining = -1 THEN -1 ELSE repeat_remaining - 1 END, \
+             due_time = due_time + (CAST($2 AS bigint) * interval '1 second') WHERE timer_id = CAST($1 AS bigint)";
+
+        if kind == "START" {
+            let Some(def_id) = def_id_col else {
+                util::exec(conn, "UPDATE wf_bpmn_timer SET status = 'CANCELLED' WHERE timer_id = CAST($1 AS bigint)", &[util::opt(timer_id)]).await?;
+                continue;
+            };
+            let Some(def_row) = util::one(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT def_id, def_key, status, del_flag, bpmn_json FROM wf_bpmn_definition WHERE def_id = CAST($1 AS bigint)) t",
+                &[util::opt(def_id)],
+            )
+            .await?
+            else {
+                util::exec(conn, "UPDATE wf_bpmn_timer SET status = 'CANCELLED' WHERE timer_id = CAST($1 AS bigint)", &[util::opt(timer_id)]).await?;
+                continue;
+            };
+            if def_row.get("del_flag").and_then(Value::as_str) == Some("1") {
+                util::exec(conn, "UPDATE wf_bpmn_timer SET status = 'CANCELLED' WHERE timer_id = CAST($1 AS bigint)", &[util::opt(timer_id)]).await?;
+                continue;
+            }
+            if def_row.get("status").and_then(Value::as_str) != Some("ACTIVE") {
+                continue;
+            }
+            let def_key = def_row.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
+            let def: Value = def_row
+                .get("bpmn_json")
+                .and_then(Value::as_str)
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
+            let variables = node_of(&def, &node_id)
+                .and_then(|node| node.get("variables"))
+                .filter(|value| value.is_object())
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let variables_text = variables.to_string();
+            let new_instance_id = util::next_id(conn, "wf_bpmn_instance", "instance_id").await?;
+            util::exec(
+                conn,
+                "INSERT INTO wf_bpmn_instance (instance_id, tenant_id, def_id, def_key, current_node_id, status, variables, starter_name, create_time) \
+                 VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, 'RUNNING', CAST($6 AS jsonb), 'timer', now())",
+                &[
+                    util::opt(new_instance_id),
+                    util::opt(&t_tenant),
+                    util::opt(def_id),
+                    util::opt(&def_key),
+                    util::opt(&node_id),
+                    util::opt(&variables_text),
+                ],
+            )
+            .await?;
+            let _ = advance_instance(conn, new_instance_id, &def, &node_id, &variables, &t_tenant).await;
+            if more && interval.unwrap_or(0) > 0 {
+                util::exec(conn, rearm_sql, &[util::opt(timer_id), interval.map(|v| v.to_string())]).await?;
+            } else {
+                mark_timer_fired(conn, timer_id).await?;
+            }
+            fired.push(json!({
+                "timerId": timer_id,
+                "kind": "START",
+                "instanceId": new_instance_id,
+                "nodeId": node_id,
+                "defKey": def_key,
+                "rearmed": more,
+                "tenantId": t_tenant,
+            }));
+            continue;
+        }
+
+        let Some(instance_id) = instance_id else {
+            util::exec(conn, "UPDATE wf_bpmn_timer SET status = 'CANCELLED' WHERE timer_id = CAST($1 AS bigint)", &[util::opt(timer_id)]).await?;
+            continue;
+        };
+        let Some(inst) = util::one(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT i.status, i.variables::text AS variables, x.bpmn_json::text AS bpmn_json \
+             FROM wf_bpmn_instance i LEFT JOIN wf_bpmn_definition x ON x.def_id = i.def_id WHERE i.instance_id = CAST($1 AS bigint)) t",
+            &[util::opt(instance_id)],
+        )
+        .await?
+        else {
+            util::exec(conn, "UPDATE wf_bpmn_timer SET status = 'CANCELLED' WHERE timer_id = CAST($1 AS bigint)", &[util::opt(timer_id)]).await?;
+            continue;
+        };
+        if inst.get("status").and_then(Value::as_str) != Some("RUNNING") {
+            util::exec(conn, "UPDATE wf_bpmn_timer SET status = 'CANCELLED' WHERE timer_id = CAST($1 AS bigint)", &[util::opt(timer_id)]).await?;
+            continue;
+        }
+        let def: Value = inst
+            .get("bpmn_json")
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_else(|| json!({"nodes": [], "edges": []}));
+        let vars: Value = inst
+            .get("variables")
+            .and_then(Value::as_str)
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_else(|| json!({}));
+
+        if kind == "BOUNDARY" {
+            util::exec(
+                conn,
+                "UPDATE wf_bpmn_task SET status = 'CANCELLED', decision = 'TIMEOUT', complete_time = now() \
+                 WHERE instance_id = CAST($1 AS bigint) AND node_id = $2 AND status = 'PENDING' AND tenant_id = $3",
+                &[util::opt(instance_id), util::opt(&attached), util::opt(&t_tenant)],
+            )
+            .await?;
+            mark_timer_fired(conn, timer_id).await?;
+            let mut advanced = false;
+            if let Some(tid) = token_id {
+                let active = util::scalar(conn, "SELECT 1::text FROM wf_bpmn_token WHERE token_id = CAST($1 AS bigint) AND status = 'ACTIVE'", &[util::opt(tid)]).await?;
+                if active.is_some() {
+                    move_token(conn, tid, &node_id).await?;
+                    let _ = run_token(conn, instance_id, &def, tid, &node_id, &vars, &t_tenant).await;
+                    advanced = true;
+                }
+            }
+            if !advanced {
+                let _ = advance_instance(conn, instance_id, &def, &node_id, &vars, &t_tenant).await;
+            }
+            fired.push(json!({
+                "timerId": timer_id,
+                "kind": "BOUNDARY",
+                "instanceId": instance_id,
+                "nodeId": node_id,
+                "attachedNodeId": attached,
+                "tenantId": t_tenant,
+            }));
+            continue;
+        }
+
+        // CATCH：中间定时捕获事件
+        if more && interval.unwrap_or(0) > 0 {
+            util::exec(conn, rearm_sql, &[util::opt(timer_id), interval.map(|v| v.to_string())]).await?;
+            fired.push(json!({
+                "timerId": timer_id,
+                "kind": "CATCH",
+                "instanceId": instance_id,
+                "nodeId": node_id,
+                "rearmed": true,
+                "tenantId": t_tenant,
+            }));
+            continue;
+        }
+        mark_timer_fired(conn, timer_id).await?;
+        let edges = edges_from(&def, &node_id);
+        let target = pick_edge(&edges, &vars).map(edge_target).unwrap_or_default();
+        if !target.is_empty() {
+            let mut advanced = false;
+            if let Some(tid) = token_id {
+                let active = util::scalar(conn, "SELECT 1::text FROM wf_bpmn_token WHERE token_id = CAST($1 AS bigint) AND status = 'ACTIVE'", &[util::opt(tid)]).await?;
+                if active.is_some() {
+                    move_token(conn, tid, &target).await?;
+                    let _ = run_token(conn, instance_id, &def, tid, &target, &vars, &t_tenant).await;
+                    advanced = true;
+                }
+            }
+            if !advanced {
+                let _ = advance_instance(conn, instance_id, &def, &target, &vars, &t_tenant).await;
+            }
+        } else {
+            if let Some(tid) = token_id {
+                let _ = complete_token(conn, tid).await;
+            }
+            let _ = settle_instance(conn, instance_id, &node_id, &t_tenant).await;
+        }
+        fired.push(json!({
+            "timerId": timer_id,
+            "kind": "CATCH",
+            "instanceId": instance_id,
+            "nodeId": node_id,
+            "nextNodeId": target,
+            "tenantId": t_tenant,
+        }));
+    }
     tx.commit().await?;
     Ok(json!({
         "checked": rows.len(),
         "escalated": escalated,
         "overdue": overdue,
+        "timerChecked": timer_rows.len(),
+        "fired": fired,
     }))
 }
 
@@ -1405,6 +2006,66 @@ pub async fn timer_run(
     let _ = locale::resolve(&headers, query.lang.as_deref());
     let result = run_due_timers(&state.pool, Some(&auth.tenant_id)).await?;
     Ok(Json(ApiEnvelope::ok(result)))
+}
+
+#[derive(Debug, serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TimerQuery {
+    lang: Option<String>,
+    page: Option<i64>,
+    page_size: Option<i64>,
+    status: Option<String>,
+    kind: Option<String>,
+    instance_id: Option<i64>,
+}
+
+/// Day 104：定时器台账查询（GET /api/v1/erp/wf/bpmn/timers）。
+pub async fn timer_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<TimerQuery>,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let page = query.page.unwrap_or(1).max(1);
+    let page_size = query.page_size.unwrap_or(20).clamp(1, 200);
+    let status = query.status.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(|v| v.to_uppercase());
+    let kind = query.kind.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(|v| v.to_uppercase());
+    let instance_param = query.instance_id.map(|v| v.to_string());
+    let mut conn = state.pool.acquire().await?;
+    let total = util::scalar(
+        &mut conn,
+        "SELECT COUNT(*)::text FROM wf_bpmn_timer WHERE tenant_id = $1 \
+           AND (CAST($2 AS text) IS NULL OR status = $2) \
+           AND (CAST($3 AS text) IS NULL OR kind = $3) \
+           AND (CAST($4 AS bigint) IS NULL OR instance_id = CAST($4 AS bigint))",
+        &[util::opt(&auth.tenant_id), status.clone(), kind.clone(), instance_param.clone()],
+    )
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i64>()
+    .unwrap_or(0);
+    let items = util::rows(
+        &mut conn,
+        "SELECT row_to_json(t)::text FROM (SELECT timer_id, tenant_id, def_id, instance_id, node_id, attached_node_id, token_id, kind, \
+               due_time, interval_seconds, repeat_remaining, status, create_time, fire_time, \
+               (due_time <= now() AND status = 'PENDING') AS overdue \
+         FROM wf_bpmn_timer WHERE tenant_id = $1 \
+           AND (CAST($2 AS text) IS NULL OR status = $2) \
+           AND (CAST($3 AS text) IS NULL OR kind = $3) \
+           AND (CAST($4 AS bigint) IS NULL OR instance_id = CAST($4 AS bigint)) \
+         ORDER BY timer_id DESC LIMIT CAST($5 AS bigint) OFFSET CAST($6 AS bigint)) t",
+        &[
+            util::opt(&auth.tenant_id),
+            status,
+            kind,
+            instance_param,
+            util::opt(page_size),
+            util::opt((page - 1) * page_size),
+        ],
+    )
+    .await?;
+    Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "page": page, "page_size": page_size}))))
 }
 
 /// Day 14：销售订单提交审批（创建 business_key = "SO:{so_id}" 的 BPMN 实例并占位 select_flow_id）。

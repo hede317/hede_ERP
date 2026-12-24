@@ -666,6 +666,7 @@ pub fn router() -> Router<AppState> {
         .route("/wf/bpmn/instances/{id}/terminate", post(bpmn::instance_terminate))
         .route("/wf/bpmn/tasks", get(bpmn::task_list))
         .route("/wf/bpmn/tasks/{id}/actions/complete", post(bpmn::task_complete))
+        .route("/wf/bpmn/timers", get(bpmn::timer_list))
         .route("/wf/bpmn/timers/run", post(bpmn::timer_run))
         .route("/qc/ipqc", get(mes_ext::ipqc_list).post(mes_ext::ipqc_create))
         .route("/qc/ipqc/{id}", get(mes_ext::ipqc_get).put(mes_ext::ipqc_update).delete(mes_ext::ipqc_remove))

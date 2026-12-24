@@ -1,5 +1,13 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 113 / 数据作用域扩表第二轮（2026-12-24）：
+> 1）`bill.rs` 新增 `list_scoped`/`export_scoped`/`create_scoped`，`insert_header` 支持写入当前用户 `create_by`/`create_dept` 与归属人列；
+> 2）`so.rs` 销售报价/销售合同/销售退货（`sales_rep_id`）与销售发票（`create_by`）接入行级作用域；
+> 3）`pu.rs` 采购合同/采购发票/采购退货（`create_by`）接入行级作用域；
+> 4）SELF/DEPT/CUSTOM/ALL 列表与导出同口径过滤，admin 不受限；创建归属取当前登录用户；
+> 5）新增 `backend/tools/phase114_test.py`（79 项），回归 95–114 20 suites / 599 passed 全绿；默认 `--to` 更新为 114。
+> 仍待深化：Day 114 收尾（全量回归 / 文档总览）。
+
 > Day 112 / 报表拖拽布局（看板）保存与发布（2026-12-24）：
 > 1）新增 `api/src/report_dashboard.rs` 并接入 `/api/v1/report/dashboards/*`，真实读写 `rpt_dashboard`/`rpt_dashboard_version`/`rpt_dashboard_favorite`；
 > 2）布局规范化与校验（cols/rowHeight/gap、widget id/type/坐标/宽高边界/重叠/config/reportId 存在性）与草稿创建/更新（revision 递增）、列表搜索分页、详情、删除级联；

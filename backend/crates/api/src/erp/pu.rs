@@ -22,16 +22,74 @@ use super::purchase_docs::{CONTRACT, EVALUATION, INVOICE, PURCHASE_RETURN};
 use super::requisition;
 use super::util::{self, ListQuery};
 
+
+macro_rules! scoped_doc_api {
+    ($spec:ident, $list:ident, $get:ident, $create:ident, $update:ident, $remove:ident, $export:ident, $resource:expr, $owner:expr) => {
+        pub async fn $list(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Extension(auth): Extension<AuthContext>,
+        ) -> ApiResult<Value> {
+            bill::list_scoped(State(state), headers, Query(query), &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+        pub async fn $get(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Path(id): Path<i64>,
+            Extension(auth): Extension<AuthContext>,
+        ) -> ApiResult<Value> {
+            bill::get(State(state), headers, Query(query), id, &$spec, &auth.tenant_id).await
+        }
+        pub async fn $create(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Extension(auth): Extension<AuthContext>,
+            Json(body): Json<Value>,
+        ) -> ApiResult<Value> {
+            bill::create_scoped(State(state), headers, Query(query), body, &$spec, &auth.tenant_id, &auth, $owner).await
+        }
+        pub async fn $update(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Extension(auth): Extension<AuthContext>,
+            Json(body): Json<Value>,
+        ) -> ApiResult<Value> {
+            bill::update_root(State(state), headers, Query(query), body, &$spec, &auth.tenant_id).await
+        }
+        pub async fn $remove(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Path(ids): Path<String>,
+            Extension(auth): Extension<AuthContext>,
+        ) -> ApiResult<Value> {
+            bill::remove_many(State(state), headers, Query(query), ids, &$spec, &auth.tenant_id).await
+        }
+        pub async fn $export(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Extension(auth): Extension<AuthContext>,
+        ) -> Result<Response, ApiError> {
+            bill::export_scoped(State(state), headers, Query(query), &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+    };
+}
+
 // ---------------------------------------------------------------------------
 // 基础单据：合同 / 发票 / 退货 / 供应商评价（复用 BillSpec）
 // ---------------------------------------------------------------------------
 
-crate::master_api!(CONTRACT, pu_contract_list, pu_contract_get, pu_contract_create,
-    pu_contract_update, pu_contract_remove, pu_contract_export);
-crate::master_api!(INVOICE, pu_invoice_list, pu_invoice_get, pu_invoice_create,
-    pu_invoice_update, pu_invoice_remove, pu_invoice_export);
-crate::master_api!(PURCHASE_RETURN, pu_return_list, pu_return_get, pu_return_create,
-    pu_return_update, pu_return_remove, pu_return_export);
+scoped_doc_api!(CONTRACT, pu_contract_list, pu_contract_get, pu_contract_create,
+    pu_contract_update, pu_contract_remove, pu_contract_export, "pu_contract", "create_by");
+scoped_doc_api!(INVOICE, pu_invoice_list, pu_invoice_get, pu_invoice_create,
+    pu_invoice_update, pu_invoice_remove, pu_invoice_export, "pu_invoice", "create_by");
+scoped_doc_api!(PURCHASE_RETURN, pu_return_list, pu_return_get, pu_return_create,
+    pu_return_update, pu_return_remove, pu_return_export, "pu_purchase_return", "create_by");
 crate::master_api!(EVALUATION, pu_evaluation_list, pu_evaluation_get, pu_evaluation_create,
     pu_evaluation_update, pu_evaluation_remove, pu_evaluation_export);
 

@@ -20,6 +20,64 @@ use super::bill::{self, BillSpec, Field, Kind};
 use super::sales_docs::{PRICELIST, QUOTATION, SCONTRACT, SINVOICE, SRETURN};
 use super::util::{self, ListQuery};
 
+
+macro_rules! scoped_doc_api {
+    ($spec:ident, $list:ident, $get:ident, $create:ident, $update:ident, $remove:ident, $export:ident, $resource:expr, $owner:expr) => {
+        pub async fn $list(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Extension(auth): Extension<AuthContext>,
+        ) -> ApiResult<Value> {
+            bill::list_scoped(State(state), headers, Query(query), &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+        pub async fn $get(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Path(id): Path<i64>,
+            Extension(auth): Extension<AuthContext>,
+        ) -> ApiResult<Value> {
+            bill::get(State(state), headers, Query(query), id, &$spec, &auth.tenant_id).await
+        }
+        pub async fn $create(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Extension(auth): Extension<AuthContext>,
+            Json(body): Json<Value>,
+        ) -> ApiResult<Value> {
+            bill::create_scoped(State(state), headers, Query(query), body, &$spec, &auth.tenant_id, &auth, $owner).await
+        }
+        pub async fn $update(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Extension(auth): Extension<AuthContext>,
+            Json(body): Json<Value>,
+        ) -> ApiResult<Value> {
+            bill::update_root(State(state), headers, Query(query), body, &$spec, &auth.tenant_id).await
+        }
+        pub async fn $remove(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Path(ids): Path<String>,
+            Extension(auth): Extension<AuthContext>,
+        ) -> ApiResult<Value> {
+            bill::remove_many(State(state), headers, Query(query), ids, &$spec, &auth.tenant_id).await
+        }
+        pub async fn $export(
+            State(state): State<AppState>,
+            headers: HeaderMap,
+            Query(query): Query<ListQuery>,
+            Extension(auth): Extension<AuthContext>,
+        ) -> Result<Response, ApiError> {
+            bill::export_scoped(State(state), headers, Query(query), &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+    };
+}
+
 fn tenant_and(table: &str, tenant: &str) -> String {
     if table == "sys_tenant" { String::new() } else { format!(" AND tenant_id = '{}'", tenant.replace('\'', "''")) }
 }
@@ -60,16 +118,16 @@ async fn status_of(conn: &mut PgConnection, table: &str, pk: &str, id: i64, tena
 // 报价 / 合同 / 价格表 / 退货 / 发票（BillSpec）
 // ---------------------------------------------------------------------------
 
-crate::master_api!(QUOTATION, so_quotation_list, so_quotation_get, so_quotation_create,
-    so_quotation_update, so_quotation_remove, so_quotation_export);
-crate::master_api!(SCONTRACT, so_contract_list, so_contract_get, so_contract_create,
-    so_contract_update, so_contract_remove, so_contract_export);
+scoped_doc_api!(QUOTATION, so_quotation_list, so_quotation_get, so_quotation_create,
+    so_quotation_update, so_quotation_remove, so_quotation_export, "so_quotation", "sales_rep_id");
+scoped_doc_api!(SCONTRACT, so_contract_list, so_contract_get, so_contract_create,
+    so_contract_update, so_contract_remove, so_contract_export, "so_contract", "sales_rep_id");
 crate::master_api!(PRICELIST, so_price_list_list, so_price_list_get, so_price_list_create,
     so_price_list_update, so_price_list_remove, so_price_list_export);
-crate::master_api!(SRETURN, so_return_list, so_return_get, so_return_create,
-    so_return_update, so_return_remove, so_return_export);
-crate::master_api!(SINVOICE, so_invoice_list, so_invoice_get, so_invoice_create,
-    so_invoice_update, so_invoice_remove, so_invoice_export);
+scoped_doc_api!(SRETURN, so_return_list, so_return_get, so_return_create,
+    so_return_update, so_return_remove, so_return_export, "so_return", "sales_rep_id");
+scoped_doc_api!(SINVOICE, so_invoice_list, so_invoice_get, so_invoice_create,
+    so_invoice_update, so_invoice_remove, so_invoice_export, "so_invoice", "create_by");
 
 // ---------------------------------------------------------------------------
 // 客户订单

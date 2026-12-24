@@ -5,6 +5,7 @@
 
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
+use axum::response::Response;
 use axum::Json;
 use hede_ERP_common::i18n::Locale;
 use hede_ERP_common::ApiEnvelope;
@@ -330,6 +331,7 @@ async fn insert_header(
     spec: &BillSpec,
     body: &Value,
     tenant: &str,
+    creator: Option<(i64, Option<i64>, &str)>,
 ) -> Result<i64, ApiError> {
     let id = util::next_id(conn, spec.table, spec.pk).await?;
     let mut cols: Vec<String> = vec![spec.pk.to_string()];
@@ -340,8 +342,24 @@ async fn insert_header(
         cols.push("tenant_id".to_string());
         vals.push(format!("'{}'", esc_tenant(tenant)));
     }
-    cols.push("create_by".to_string());
-    vals.push("1".to_string());
+    if let Some((uid, dept_id, owner_col)) = creator {
+        cols.push("create_by".to_string());
+        params.push(Some(uid.to_string()));
+        vals.push(format!("CAST(${} AS bigint)", params.len()));
+        if !spec.fields.iter().any(|field| field.col == "create_dept") {
+            cols.push("create_dept".to_string());
+            params.push(dept_id.map(|d| d.to_string()));
+            vals.push(format!("CAST(${} AS bigint)", params.len()));
+        }
+        if owner_col != "create_by" && owner_col != "create_dept" && !spec.fields.iter().any(|field| field.col == owner_col) {
+            cols.push(owner_col.to_string());
+            params.push(Some(uid.to_string()));
+            vals.push(format!("CAST(${} AS bigint)", params.len()));
+        }
+    } else {
+        cols.push("create_by".to_string());
+        vals.push("1".to_string());
+    }
     cols.push("create_time".to_string());
     vals.push("now()".to_string());
     cols.push("del_flag".to_string());
@@ -1019,7 +1037,7 @@ pub async fn create(
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
-    let id = insert_header(conn, locale, spec, &body, tenant).await.map_err(|err| duplicate_or(err, locale))?;
+    let id = insert_header(conn, locale, spec, &body, tenant, None).await.map_err(|err| duplicate_or(err, locale))?;
     save_lines(conn, locale, spec, id, &body, tenant).await.map_err(|err| duplicate_or(err, locale))?;
     let row = detail(conn, locale, spec, id, tenant).await?;
     tx.commit().await?;
@@ -1250,4 +1268,164 @@ macro_rules! bill_api {
             crate::erp::bill::action(axum::extract::State(state), headers, axum::extract::Query(query), id, &action, &$spec, &auth.tenant_id).await
         }
     };
+}
+
+
+// ---------------------------------------------------------------------------
+// Day 113：带行级数据作用域的通用单据查询 / 导出 / 创建（sales / purchase 文档第二轮）
+// ---------------------------------------------------------------------------
+
+fn scope_condition(table: &str, owner_col: &str, dept_col: &str, user_idx: usize, dept_idx: usize) -> String {
+    format!(
+        " AND (CAST(${user_idx} AS bigint[]) IS NULL OR {table}.{owner_col} = ANY(CAST(${user_idx} AS bigint[])) \
+         OR (CAST(${dept_idx} AS bigint[]) IS NOT NULL AND {table}.{dept_col} = ANY(CAST(${dept_idx} AS bigint[]))))"
+    )
+}
+
+/// 列表查询 + 行级数据作用域（资源 resource：ALL / SELF / DEPT / CUSTOM，归属 owner_col / dept_col）。
+pub async fn list_scoped(
+    state: State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    spec: &'static BillSpec,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    resource: &str,
+    owner_col: &str,
+    dept_col: &str,
+) -> ApiResult<Value> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let (page, page_size) = query.paging();
+    let kw = query.kw();
+    let status = if spec.status_col.is_empty() { None } else { query.status() };
+    let mut where_sql = format!("del_flag = '0'{} AND ({})", tenant_and(spec.table, tenant), spec.search);
+    let mut count_params: Vec<Option<String>> = vec![kw.clone()];
+    let mut list_params: Vec<Option<String>> = vec![kw.clone()];
+    if !spec.status_col.is_empty() {
+        let idx = count_params.len() + 1;
+        where_sql.push_str(&format!(
+            " AND (CAST(${idx} AS text) IS NULL OR CAST({}.{} AS text) = ${idx})",
+            spec.table, spec.status_col
+        ));
+        count_params.push(status.clone());
+        list_params.push(status);
+    }
+    let (owners, depts) = crate::rbac::scoped_owners(&state.pool, auth, resource).await;
+    let user_filter = crate::rbac::ids_literal(owners);
+    let dept_filter = crate::rbac::ids_literal(depts);
+    let u_idx = count_params.len() + 1;
+    let d_idx = u_idx + 1;
+    let cond = scope_condition(spec.table, owner_col, dept_col, u_idx, d_idx);
+    where_sql.push_str(&cond);
+    count_params.push(user_filter.clone());
+    count_params.push(dept_filter.clone());
+    list_params.push(user_filter);
+    list_params.push(dept_filter);
+    let mut conn = state.pool.acquire().await?;
+    let count_sql = format!("SELECT COUNT(*)::text FROM {} WHERE {}", spec.table, where_sql);
+    let total = util::scalar(&mut conn, &count_sql, &count_params)
+        .await?
+        .unwrap_or_else(|| "0".to_string())
+        .parse::<i64>()
+        .unwrap_or(0);
+    let limit_idx = list_params.len() + 1;
+    let offset_idx = limit_idx + 1;
+    list_params.push(util::opt(page_size));
+    list_params.push(util::opt((page - 1) * page_size));
+    let extra = if spec.extra_select.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", spec.extra_select)
+    };
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT {}{} FROM {} WHERE {} ORDER BY {} DESC LIMIT CAST(${} AS bigint) OFFSET CAST(${} AS bigint)) t",
+        spec.select, extra, spec.table, where_sql, spec.pk, limit_idx, offset_idx
+    );
+    let items = util::rows(&mut conn, &sql, &list_params).await?;
+    Ok(Json(ApiEnvelope::ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }))))
+}
+
+/// 导出 XLSX + 行级数据作用域（与列表同口径）。
+pub async fn export_scoped(
+    state: State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    spec: &'static BillSpec,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    resource: &str,
+    owner_col: &str,
+    dept_col: &str,
+) -> Result<Response, ApiError> {
+    let _ = locale::resolve(&headers, query.lang.as_deref());
+    let kw = query.kw();
+    let status = if spec.status_col.is_empty() { None } else { query.status() };
+    let mut where_sql = format!("del_flag = '0'{} AND ({})", tenant_and(spec.table, tenant), spec.search);
+    let mut params: Vec<Option<String>> = vec![kw];
+    if !spec.status_col.is_empty() {
+        let idx = params.len() + 1;
+        where_sql.push_str(&format!(
+            " AND (CAST(${idx} AS text) IS NULL OR CAST({}.{} AS text) = ${idx})",
+            spec.table, spec.status_col
+        ));
+        params.push(status);
+    }
+    let (owners, depts) = crate::rbac::scoped_owners(&state.pool, auth, resource).await;
+    let u_idx = params.len() + 1;
+    let d_idx = u_idx + 1;
+    where_sql.push_str(&scope_condition(spec.table, owner_col, dept_col, u_idx, d_idx));
+    params.push(crate::rbac::ids_literal(owners));
+    params.push(crate::rbac::ids_literal(depts));
+    let extra = if spec.extra_select.is_empty() { String::new() } else { format!(", {}", spec.extra_select) };
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT {}{} FROM {} WHERE {} ORDER BY {} DESC LIMIT 5000) t",
+        spec.select, extra, spec.table, where_sql, spec.pk
+    );
+    let mut conn = state.pool.acquire().await?;
+    let rows = util::rows(&mut conn, &sql, &params).await?;
+    let columns: Vec<String> = match rows.first().and_then(Value::as_object) {
+        Some(map) => map.keys().cloned().collect(),
+        None => spec.select.split(',').map(|c| c.trim().split('.').last().unwrap_or("").trim().trim_matches('"').to_string()).filter(|c| !c.is_empty()).collect(),
+    };
+    let cols: Vec<(&str, &str)> = columns.iter().map(|name| (name.as_str(), name.as_str())).collect();
+    let filename = format!("{}.xlsx", spec.table);
+    super::wm_master::xlsx_response(&rows, &cols, spec.table, &filename).await
+}
+
+/// 创建单据并写入当前登录用户归属（create_by/create_dept，以及 owner_col 如 sales_rep_id）。
+pub async fn create_scoped(
+    state: State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    body: Value,
+    spec: &'static BillSpec,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    owner_col: &str,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let dept_id: Option<i64> = sqlx::query_scalar(
+        "SELECT dept_id FROM sys_user WHERE user_id = $1 AND tenant_id = $2 LIMIT 1",
+    )
+    .bind(auth.user_id)
+    .bind(&auth.tenant_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .ok()
+    .flatten()
+    .flatten();
+    let id = insert_header(conn, locale, spec, &body, tenant, Some((auth.user_id, dept_id, owner_col)))
+        .await
+        .map_err(|err| duplicate_or(err, locale))?;
+    save_lines(conn, locale, spec, id, &body, tenant).await.map_err(|err| duplicate_or(err, locale))?;
+    let row = detail(conn, locale, spec, id, tenant).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(row)))
 }

@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 102 / 成本结转跨期间与跨科目（2026-12-24）：
+> 1）迁移 `083_day102_cost_rule.sql`：`fin_cost_account_rule`；
+> 2）`api/src/erp/finance_day8.rs`：`cost_carryover` 支持 `period` 单期间 / `periods` 多期间 / `splitByPeriod` 自动分组（每期独立凭证、原子回滚、关账与缺期间校验），按仓库规则（专属→默认→6401/1405，仅 enabled）汇总多科目借贷行并重算余额；新增 `cost_account_rule_list/create/remove`（upsert、科目校验、软删）；`api/src/erp/mod.rs` 注册 `/fin/cost-account-rules` 路由；
+> 3）新增 `backend/tools/phase103_test.py`（31 项：规则 CRUD、单期间/多期间/跨科目三行凭证、关账/缺期间/原子回滚/幂等），phase19 70/0 回归；`run_all_phase_tests.py` 默认 `--to` 更新为 103。
+> 仍待深化：AQL×IPQC/OQC、报表拖拽设计器与 PDF、OpenAPI 扩展（销售/仓储/采购）、预留超时自动释放、出库过账核销预留、数据作用域扩表。
+
 > Day 101 / AQL 抽样 × IQC 检验联动（2026-12-24）：
 > 1）迁移 `082_day101_iqc_aql.sql`：`qc_iqc` 增 `sampling_plan_id / sampling_plan_code / aql / accept_qty / reject_qty`；
 > 2）`api/src/erp/mes_ext.rs`：抽出 `resolve_sampling_plan`（物料专属优先、通用回退、lot_min 降序）；`api/src/erp/day7_docs.rs`：`iqc_create_auto`（未给 sampleQty 且未 autoAql=false 时自动匹配 IQC/ALL ACTIVE 方案带入阈值）、`iqc_judge`（`POST /qc/iqcs/{id}/judge`，PENDING 可判，defect<=accept PASS 否则 FAIL，defect>sample 400，缺阈值 `qc.aql_basis_missing`）；IQC_FIELDS/select 暴露新列；`bill::detail` 改为 `pub(crate)`；`api/src/erp/mod.rs` 换创建路由并加 judge 路由；`common/i18n.rs` 新增 `qc.aql_basis_missing`；

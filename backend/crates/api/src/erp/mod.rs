@@ -763,6 +763,8 @@ pub fn router() -> Router<AppState> {
         .route("/fin/depreciations/run", post(finance_day8::depreciation_run))
         .route("/fin/depreciations/post", post(finance_day8::depreciation_post))
         .route("/fin/cost-carryover", post(finance_day8::cost_carryover))
+        .route("/fin/cost-account-rules", get(finance_day8::cost_account_rule_list).post(finance_day8::cost_account_rule_create))
+        .route("/fin/cost-account-rules/{id}", axum::routing::delete(finance_day8::cost_account_rule_remove))
         .route("/fin/settlements", get(finance_day8::settlement_list).post(finance_day8::settlement_create))
         .route("/fin/settlements/{id}", axum::routing::delete(finance_day8::settlement_remove))
         // ---- Day 8：仓储预留 / 序列号规则 / 序列号台账 ----

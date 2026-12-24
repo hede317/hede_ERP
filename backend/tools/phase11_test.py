@@ -244,7 +244,7 @@ check("keeper routers exclude 报表中心", "报表中心" not in ktxt, ktxt[:8
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 33 groups / 635 pages", st == 200 and len(data) == 33 and leaf == 635, (len(data), leaf))
+check("admin routers 34 groups / 644 pages", st == 200 and len(data) == 34 and leaf == 644, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("routers localized (Report Center)", "Report Center" in atxt, atxt[:80])
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)

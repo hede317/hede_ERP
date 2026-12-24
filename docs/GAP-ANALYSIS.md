@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 106 / OpenAPI 销售域扩展（2026-12-24）：
+> 1）新增 `api/src/openapi_sales.rs`：`sales_paths()` 登记 72 个新路径（销售订单补充/客户订单/报价/合同/价格表/退货/发票/报表/定价 + 配置驱动单据 + 客户信用）；`api/src/openapi.rs` 合并路径并把英文翻译应用到 summary/description/response；
+> 2）OpenAPI paths 49→127，`/so/*` 78 路径 110 操作，全部带路径参数声明、列表查询参数与 requestBody；
+> 3）新增 `backend/tools/phase107_test.py`（24 项），回归 95–107 306/0；默认 `--to` 更新为 107。
+> 仍待深化：OpenAPI 仓储+采购域、预留超时释放、出库过账核销预留、事件失败批量重试、AQL 联动 IPQC/OQC、报表布局保存发布、数据作用域第二轮。
+
 > Day 105 / 报表 PDF 导出（2026-12-24）：
 > 1）新增 `api/src/pdf.rs`（纯 Rust PDF 1.4，STSong-Light + UniGB-UCS2-H，A4 分页/表格线/列宽/页脚）；
 > 2）`api/src/report.rs`：运行时导出与重试支持 `pdf`，新增 `GET /report/batches/{id}/pdf` 批量合并导出；`api/src/erp/report_extra.rs` 的报表运行支持 `format=pdf`；

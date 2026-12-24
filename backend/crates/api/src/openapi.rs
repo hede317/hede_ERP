@@ -177,7 +177,7 @@ pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, St
             "/api/v1/modules": {"get": {"summary": "已登记模块", "responses": {"200": {"description": "ok"}}}},
             "/api/v1/erp/bd/material/list": {
                 "get": {
-                    "summary": "物料分页列表",
+                    "summary": "物料分页列表", "description": "物料分页列表",
                     "parameters": [
                         {"name": "keyword", "in": "query", "schema": {"type": "string"}},
                         {"name": "status", "in": "query", "schema": {"type": "integer"}},
@@ -197,7 +197,7 @@ pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, St
             },
             "/api/v1/erp/so/orderheader/list": {
                 "get": {
-                    "summary": "销售订单分页列表",
+                    "summary": "销售订单分页列表", "description": "销售订单分页列表",
                     "parameters": [
                         {"name": "keyword", "in": "query", "schema": {"type": "string"}},
                         {"name": "status", "in": "query", "schema": {"type": "string"}},
@@ -208,15 +208,15 @@ pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, St
                 }
             },
             "/api/v1/erp/so/orderheader": {
-                "post": {"summary": "新增销售订单（草稿）", "responses": {"201": {"description": "已创建"}}},
-                "put": {"summary": "修改销售订单（仅草稿/驳回）", "responses": {"200": {"description": "已更新"}}}
+                "post": {"summary": "新增销售订单（草稿）", "description": "新增销售订单（草稿）", "requestBody": {"required": false, "content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"201": {"description": "已创建"}}},
+                "put": {"summary": "修改销售订单（仅草稿/驳回）", "description": "修改销售订单（仅草稿/驳回）", "requestBody": {"required": false, "content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"200": {"description": "已更新"}}}
             },
             "/api/v1/erp/so/orderheader/{soId}": {
-                "get": {"summary": "销售订单详情（表头+行）", "responses": {"200": {"description": "详情"}}}
+                "get": {"summary": "销售订单详情（表头+行）", "description": "销售订单详情（表头+行）", "parameters": [{"name": "soId", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}], "responses": {"200": {"description": "详情"}}}
             },
-            "/api/v1/erp/so/orderheader/confirm/{soId}": {"put": {"summary": "确认销售订单", "responses": {"200": {"description": "已确认"}}}},
-            "/api/v1/erp/so/orderheader/cancel/{soId}": {"put": {"summary": "取消销售订单", "responses": {"200": {"description": "已取消"}}}},
-            "/api/v1/erp/so/orderheader/close/{soId}": {"put": {"summary": "关闭销售订单", "responses": {"200": {"description": "已关闭"}}}},
+            "/api/v1/erp/so/orderheader/confirm/{soId}": {"put": {"summary": "确认销售订单", "description": "确认销售订单", "parameters": [{"name": "soId", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}], "requestBody": {"required": false, "content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"200": {"description": "已确认"}}}},
+            "/api/v1/erp/so/orderheader/cancel/{soId}": {"put": {"summary": "取消销售订单", "description": "取消销售订单", "parameters": [{"name": "soId", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}], "requestBody": {"required": false, "content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"200": {"description": "已取消"}}}},
+            "/api/v1/erp/so/orderheader/close/{soId}": {"put": {"summary": "关闭销售订单", "description": "关闭销售订单", "parameters": [{"name": "soId", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}], "requestBody": {"required": false, "content": {"application/json": {"schema": {"type": "object"}}}}, "responses": {"200": {"description": "已关闭"}}}},
             "/api/v1/integration/webhooks": {
                 "get": {"summary": "Webhook 订阅列表", "responses": {"200": {"description": "列表"}}},
                 "post": {"summary": "创建 Webhook 订阅", "responses": {"201": {"description": "已创建"}}}
@@ -239,15 +239,16 @@ pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, St
             },
             "/api/v1/integration/mcp/rpc": {"post": {"summary": "MCP JSON-RPC 入口（initialize / tools/list / tools/call）", "responses": {"200": {"description": "JSON-RPC 响应"}}}},
             "/erp/bd/material/list": {"get": {"summary": "原 Vue 兼容：物料列表（rows/total）", "responses": {"200": {"description": "RuoYi 风格响应"}}}},
-            "/erp/so/orderheader/list": {"get": {"summary": "原 Vue 兼容：销售订单列表（rows/total）", "responses": {"200": {"description": "RuoYi 风格响应"}}}}
+            "/erp/so/orderheader/list": {"get": {"summary": "原 Vue 兼容：销售订单列表（rows/total）", "description": "原 Vue 兼容：销售订单列表（rows/total）", "responses": {"200": {"description": "RuoYi 风格响应"}}}}
         }
     });
-    if let (Some(paths), Some(extra)) = (
-        doc.get_mut("paths").and_then(Value::as_object_mut),
-        extended_paths().as_object(),
-    ) {
-        for (path, item) in extra {
-            paths.insert(path.clone(), item.clone());
+    if let Some(paths) = doc.get_mut("paths").and_then(Value::as_object_mut) {
+        for source in [extended_paths(), crate::openapi_sales::sales_paths()] {
+            if let Some(extra) = source.as_object() {
+                for (path, item) in extra {
+                    paths.insert(path.clone(), item.clone());
+                }
+            }
         }
     }
     if matches!(loc, Locale::En) {
@@ -259,8 +260,15 @@ pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, St
                 let Some(ops) = item.as_object_mut() else { continue; };
                 for (_, op) in ops.iter_mut() {
                     if let Some(summary) = op.get("summary").and_then(Value::as_str).map(str::to_string) {
-                        if let Some((_, english)) = EN_SUMMARIES.iter().find(|(zh, _)| *zh == summary) {
+                        if let Some((_, english)) = EN_SUMMARIES
+                            .iter()
+                            .chain(crate::openapi_sales::SALES_EN_SUMMARIES.iter())
+                            .find(|(zh, _)| *zh == summary)
+                        {
                             op["summary"] = json!(english);
+                            if op.get("description").and_then(Value::as_str) == Some(summary.as_str()) {
+                                op["description"] = json!(english);
+                            }
                         }
                     }
                     if let Some(responses) = op.get_mut("responses").and_then(Value::as_object_mut) {
@@ -279,7 +287,14 @@ pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, St
                                     "回答" => "Answer",
                                     "JSON-RPC 响应" => "JSON-RPC response",
                                     "RuoYi 风格响应" => "RuoYi-style response",
-                                    other => other,
+                                    "已确认" => "Confirmed",
+                                    "已取消" => "Cancelled",
+                                    "已关闭" => "Closed",
+                                    other => crate::openapi_sales::SALES_EN_RESPONSES
+                                        .iter()
+                                        .find(|(zh, _)| *zh == other)
+                                        .map(|(_, en)| *en)
+                                        .unwrap_or(other),
                                 };
                                 response["description"] = json!(english);
                             }

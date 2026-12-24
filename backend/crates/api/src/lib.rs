@@ -24,6 +24,7 @@ pub mod iot_video;
 pub mod legacy;
 pub mod locale;
 pub mod openapi;
+pub mod openapi_sales;
 pub mod pay_core;
 pub mod pdf;
 pub mod pda;

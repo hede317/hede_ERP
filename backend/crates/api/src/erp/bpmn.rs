@@ -185,6 +185,15 @@ async fn sync_business_document(
     };
     match status {
         "COMPLETED" => {
+            // Day 96：记录审批前状态，DRAFT -> APPROVED 时联动自动预留库存。
+            let prev_status: Option<String> = sqlx::query_scalar(
+                "SELECT order_status FROM so_sales_order_header \
+                 WHERE so_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'",
+            )
+            .bind(so_id)
+            .bind(tenant)
+            .fetch_optional(&mut *conn)
+            .await?;
             util::exec(
                 conn,
                 "UPDATE so_sales_order_header SET select_flow_id = NULL, \
@@ -193,6 +202,45 @@ async fn sync_business_document(
                 &[util::opt(so_id), util::opt(tenant)],
             )
             .await?;
+            if prev_status.as_deref() == Some("DRAFT") {
+                let so_no: Option<String> = sqlx::query_scalar(
+                    "SELECT so_no FROM so_sales_order_header \
+                     WHERE so_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0'",
+                )
+                .bind(so_id)
+                .bind(tenant)
+                .fetch_optional(&mut *conn)
+                .await?;
+                if let Some(so_no) = so_no {
+                    sqlx::query("SAVEPOINT so_approve_reserve")
+                        .execute(&mut *conn)
+                        .await?;
+                    match hede_ERP_infra::repositories::stock_reservation::reserve_for_sales_order(
+                        conn,
+                        tenant,
+                        &so_no,
+                        so_id,
+                        hede_ERP_common::i18n::Locale::Zh,
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            sqlx::query("RELEASE SAVEPOINT so_approve_reserve")
+                                .execute(&mut *conn)
+                                .await?;
+                        }
+                        Err(err) => {
+                            sqlx::query("ROLLBACK TO SAVEPOINT so_approve_reserve")
+                                .execute(&mut *conn)
+                                .await?;
+                            sqlx::query("RELEASE SAVEPOINT so_approve_reserve")
+                                .execute(&mut *conn)
+                                .await?;
+                            tracing::warn!(so_id, %err, "auto reserve on approval skipped");
+                        }
+                    }
+                }
+            }
         }
         "TERMINATED" => {
             util::exec(

@@ -80,15 +80,6 @@ const EN_SUMMARIES: &[(&str, &str)] = &[
 /// B-8/B-9/P-1 新增端点的 OpenAPI 摘要（独立构造避免单个 json! 字面量展开层级过深）。
 fn extended_paths() -> Value {
     json!({
-        "/api/v1/erp/wm/sc-issue": {"post": {"summary": "委外发料单创建", "responses": {"200": {"description": "发料单ID"}}}},
-        "/api/v1/erp/wm/sc-issue/list/{subcontractId}": {"get": {"summary": "委外发料单列表", "responses": {"200": {"description": "列表"}}}},
-        "/api/v1/erp/wm/sc-issue/post/{issueId}": {"put": {"summary": "委外发料单过账", "responses": {"200": {"description": "过账结果"}}}},
-        "/api/v1/erp/wm/sc-receive": {"post": {"summary": "委外收货单创建", "responses": {"200": {"description": "收货单ID"}}}},
-        "/api/v1/erp/wm/sc-receive/list/{subcontractId}": {"get": {"summary": "委外收货单列表", "responses": {"200": {"description": "列表"}}}},
-        "/api/v1/erp/wm/sc-receive/{receiveId}/dispositions": {
-            "get": {"summary": "拒收处置视图", "responses": {"200": {"description": "处置视图"}}},
-            "post": {"summary": "登记拒收处置", "responses": {"200": {"description": "处置结果"}}}
-        },
         "/erp/wm/arrivalnotice/certified": {"post": {"summary": "认证到货通知创建", "responses": {"200": {"description": "通知结果"}}}},
         "/erp/wm/receive/certified/draft": {"post": {"summary": "认证收货草稿创建", "responses": {"200": {"description": "收货结果"}}}},
         "/erp/wm/receive/certified/execute/{receiveId}": {"post": {"summary": "认证收货过账", "responses": {"200": {"description": "过账结果"}}}},
@@ -242,8 +233,9 @@ pub async fn openapi(headers: HeaderMap, Query(params): Query<HashMap<String, St
             "/erp/so/orderheader/list": {"get": {"summary": "原 Vue 兼容：销售订单列表（rows/total）", "description": "原 Vue 兼容：销售订单列表（rows/total）", "responses": {"200": {"description": "RuoYi 风格响应"}}}}
         }
     });
+    let is_en = matches!(loc, Locale::En);
     if let Some(paths) = doc.get_mut("paths").and_then(Value::as_object_mut) {
-        for source in [extended_paths(), crate::openapi_sales::sales_paths()] {
+        for source in [extended_paths(), crate::openapi_sales::sales_paths(), crate::openapi_wm_pu::wm_pu_paths(is_en)] {
             if let Some(extra) = source.as_object() {
                 for (path, item) in extra {
                     paths.insert(path.clone(), item.clone());

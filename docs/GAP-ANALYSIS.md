@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 107 / OpenAPI 仓储+采购域扩展（2026-12-24）：
+> 1）新增 `api/src/openapi_wm_pu.rs`：`ROUTES` 静态表 382 路径 / 501 操作（仓储 258、采购 124），`wm_pu_paths(en)` 生成 paths 并自动补路径参数、列表查询参数、请求体与响应描述；`api/src/openapi.rs` 合并并按 locale 输出中英文；
+> 2）OpenAPI 127→503 paths / 666 operations；移除 6 条旧 sc-issue/sc-receive 手写重复登记；
+> 3）新增 `backend/tools/phase108_test.py`（33 项），回归 95–108 339/0；默认 `--to` 更新为 108。
+> 仍待深化：预留超时释放、销售出库过账核销预留、事件失败批量重试、AQL 联动 IPQC/OQC、报表布局保存发布、数据作用域第二轮。
+
 > Day 106 / OpenAPI 销售域扩展（2026-12-24）：
 > 1）新增 `api/src/openapi_sales.rs`：`sales_paths()` 登记 72 个新路径（销售订单补充/客户订单/报价/合同/价格表/退货/发票/报表/定价 + 配置驱动单据 + 客户信用）；`api/src/openapi.rs` 合并路径并把英文翻译应用到 summary/description/response；
 > 2）OpenAPI paths 49→127，`/so/*` 78 路径 110 操作，全部带路径参数声明、列表查询参数与 requestBody；

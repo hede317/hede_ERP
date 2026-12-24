@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 119 / Day 115–119 收尾与全量回归（2026-12-24）：
+> 1）Day 115–118 五个批次全部落地：数据作用域详情/改/删闭环、财务/质检/设备 7 表扩表、销售/采购/财务按钮权限强制补漏、OpenAPI 报表/系统/监控域扩展；
+> 2）收尾修复 `bill::remove_scoped` 保留单删 `ensure_editable` 状态锁定（phase12 IQC PASS 删除恢复 400 locked），phase14 Redis 断言兼容 memory fallback；
+> 3）新增 `backend/tools/phase120_test.py`（51 项），`run_all` 默认 `--to 120`，114 个 phase 脚本覆盖 2–40,43–88,92–120；
+> 4）全量回归 phase2–120：114 suites / 6,607 passed / 0 failed；冒烟 50/50；
+> 下一阶段方向：其余专用模块（质检 IPQC/OQC、设备动作、仓储细粒度按钮）按钮权限补漏、PDA/MES/IoT/AI 等集成域 OpenAPI 扩展、更多业务表数据作用域深化。
+
 > Day 118 / OpenAPI 报表/系统域扩展（2026-12-24）：
 > 1）新增 `backend/crates/api/src/openapi_report_sys.rs` 并注册到 `lib.rs`/`openapi.rs`，`/openapi.json` 总路径 504 → 757；
 > 2）报表中心 `/api/v1/report/*` 80 路径 / 94 操作、系统管理 `/api/v1/system/*` 156 路径、系统监控 `/api/v1/monitor/*` 17 路径全部登记；

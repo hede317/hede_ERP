@@ -1381,7 +1381,7 @@ macro_rules! scoped_bill_api {
             axum::extract::Path(id): axum::extract::Path<i64>,
             axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
         ) -> crate::error::ApiResult<serde_json::Value> {
-            crate::erp::bill::remove_many_scoped(axum::extract::State(state), headers, axum::extract::Query(query), id.to_string(), &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+            crate::erp::bill::remove_scoped(axum::extract::State(state), headers, axum::extract::Query(query), id, &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
         }
         pub async fn $action(
             axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
@@ -1672,6 +1672,26 @@ pub async fn remove_many_scoped(
     }
     drop(conn);
     remove_many(State(state), headers, query, ids, spec, tenant).await
+}
+
+/// Day 116/119：按路径主键删除 + 行级数据作用域校验，并保留原单删的状态锁定校验（ensure_editable）。
+pub async fn remove_scoped(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    id: i64,
+    spec: &'static BillSpec,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    resource: &str,
+    owner_col: &str,
+    dept_col: &str,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    ensure_scoped_access(&mut conn, &state.pool, locale, spec, id, tenant, auth, resource, owner_col, dept_col).await?;
+    drop(conn);
+    remove(State(state), headers, query, id, spec, tenant).await
 }
 
 /// Day 116：按路径主键更新 + 行级数据作用域校验（适用于 PUT /xxx/{id} 的 BillSpec 资源）。

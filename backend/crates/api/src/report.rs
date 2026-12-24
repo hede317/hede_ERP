@@ -55,8 +55,12 @@ pub fn router() -> Router<AppState> {
         .route("/report/datasets/providers", get(dispatch))
         .route("/report/datasets/versions/{id}", get(dispatch))
         .route("/report/datasets/versions/{id}/diff", get(dispatch))
+        .route("/report/datasets/{id}", get(dispatch))
+        .route("/report/datasets/{id}", put(dispatch))
+        .route("/report/datasets/{id}", delete(dispatch))
         .route("/report/datasets/{id}/sample", post(dispatch))
         .route("/report/datasets/{id}/state", put(dispatch))
+        .route("/report/datasets/{id}/versions", post(dispatch))
         .route("/report/definitions", get(dispatch))
         .route("/report/definitions", post(dispatch))
         .route("/report/definitions/preview", post(dispatch))
@@ -169,6 +173,12 @@ async fn handle_report(
     }
     if first == "queries" {
         return queries_response(state, auth, method, rel, query, body).await;
+    }
+    if first == "datasets" {
+        return datasets_response(state, auth, method, rel, query, body).await;
+    }
+    if first == "subscriptions" {
+        return subscriptions_response(state, auth, method, rel, query, body).await;
     }
     if first == "acl" {
         return Ok(Json(ApiEnvelope::ok(json!({ "acl": [], "path": rel }))));
@@ -1200,6 +1210,311 @@ async fn queries_response(
             .bind(&auth.tenant_id).bind(&status).bind(query_id).execute(&mut *conn).await?;
         let row = fetch_query_row(&mut conn, &auth.tenant_id, query_id).await?.unwrap_or(Value::Null);
         return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::bad(Locale::Zh, "report.route_not_supported"))
+}
+
+// ==================== Day 127：数据集真实 CRUD / 版本 / 抽样 / 状态 / 差异 ====================
+
+async fn fetch_dataset_row(conn: &mut sqlx::PgConnection, tenant: &str, dataset_id: i64) -> Result<Option<Value>, ApiError> {
+    util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_dataset WHERE tenant_id = $1 AND dataset_id = CAST($2 AS bigint)) t",
+        &[util::opt(tenant), util::opt(dataset_id)]).await.map_err(ApiError::from)
+}
+
+async fn fetch_dataset_version(conn: &mut sqlx::PgConnection, tenant: &str, version_id: i64) -> Result<Option<Value>, ApiError> {
+    util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_dataset_version WHERE tenant_id = $1 AND version_id = CAST($2 AS bigint)) t",
+        &[util::opt(tenant), util::opt(version_id)]).await.map_err(ApiError::from)
+}
+
+async fn datasets_response(
+    state: &AppState,
+    auth: &AuthContext,
+    method: &str,
+    rel: &str,
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await?;
+    let segments: Vec<&str> = rel.split('/').collect();
+    let get_q = |key: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v.to_string()).unwrap_or_default();
+    if segments.len() == 2 && segments[1] == "providers" && method == "GET" {
+        return Ok(Json(ApiEnvelope::ok(json!({"items": [
+            {"providerCode": "postgres", "name": "PostgreSQL", "version": 1, "supportsSampling": true, "supportsSql": true},
+            {"providerCode": "duckdb", "name": "DuckDB", "version": 1, "supportsSampling": true, "supportsSql": true},
+            {"providerCode": "csv", "name": "CSV", "version": 1, "supportsSampling": true, "supportsSql": false},
+            {"providerCode": "excel", "name": "Excel", "version": 1, "supportsSampling": true, "supportsSql": false},
+            {"providerCode": "api", "name": "REST API", "version": 1, "supportsSampling": true, "supportsSql": false}
+        ], "total": 5}))));
+    }
+    if segments.len() == 1 && method == "GET" {
+        let page = query_i64(query, "page", 1).max(1);
+        let page_size = query_i64(query, "pageSize", 10).clamp(1, 500);
+        let offset = (page - 1) * page_size;
+        let status = get_q("status"); let keyword = get_q("keyword"); let provider = get_q("providerCode");
+        let items = util::rows(&mut conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_dataset WHERE tenant_id = $1 \
+             AND ($2 = '' OR status = $2) AND ($3 = '' OR provider_code = $3) \
+             AND ($4 = '' OR code ILIKE '%' || $4 || '%' OR name ILIKE '%' || $4 || '%') \
+             ORDER BY dataset_id DESC LIMIT CAST($5 AS bigint) OFFSET CAST($6 AS bigint)) t",
+            &[util::opt(&auth.tenant_id), util::opt(&status), util::opt(&provider), util::opt(&keyword), util::opt(page_size), util::opt(offset)]).await?;
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rpt_dataset WHERE tenant_id = $1 AND ($2 = '' OR status = $2) AND ($3 = '' OR provider_code = $3) AND ($4 = '' OR code ILIKE '%' || $4 || '%' OR name ILIKE '%' || $4 || '%')")
+            .bind(&auth.tenant_id).bind(&status).bind(&provider).bind(&keyword).fetch_one(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "page": page, "pageSize": page_size}))));
+    }
+    if segments.len() == 1 && method == "POST" {
+        let code = body_text(body, &["code", "datasetCode"]).unwrap_or_default();
+        let name = body_text(body, &["name", "datasetName"]).unwrap_or_default();
+        if code.trim().is_empty() || name.trim().is_empty() { return Err(util::bad(Locale::Zh, "report.dataset.code_name_required")); }
+        let provider = body_text(body, &["providerCode", "provider_code", "provider"]).unwrap_or_else(|| "postgres".to_string());
+        let status = body_text(body, &["status"]).unwrap_or_else(|| "DRAFT".to_string());
+        let id = next_table_id(&mut conn, "SELECT COALESCE(MAX(dataset_id), 0) + 1 FROM rpt_dataset").await?;
+        sqlx::query("INSERT INTO rpt_dataset (dataset_id, code, name, provider_code, published_version_id, status, tenant_id, create_dept, create_by, create_time, update_by, update_time) \
+            VALUES (CAST($1 AS bigint), $2, $3, $4, NULL, $5, $6, CAST($7 AS bigint), CAST($8 AS bigint), now(), CAST($8 AS bigint), now())")
+            .bind(id).bind(&code).bind(&name).bind(&provider).bind(&status).bind(&auth.tenant_id).bind(&auth.user_id).bind(&auth.user_id).execute(&mut *conn).await?;
+        if let Some(desc) = body_text(body, &["descriptorJson", "descriptor_json", "descriptor"]) {
+            let ver_id = next_table_id(&mut conn, "SELECT COALESCE(MAX(version_id), 0) + 1 FROM rpt_dataset_version").await?;
+            let checksum: String = sqlx::query_scalar("SELECT md5($1)").bind(&desc).fetch_one(&mut *conn).await.unwrap_or_default();
+            sqlx::query("INSERT INTO rpt_dataset_version (version_id, dataset_id, version_no, provider_code, provider_version, descriptor_json, checksum, tenant_id, create_dept, create_by, create_time, update_by, update_time) \
+                VALUES (CAST($1 AS bigint), CAST($2 AS bigint), 1, $3, 1, $4, $5, $6, CAST($7 AS bigint), CAST($8 AS bigint), now(), CAST($8 AS bigint), now())")
+                .bind(ver_id).bind(id).bind(&provider).bind(&desc).bind(&checksum).bind(&auth.tenant_id).bind(&auth.user_id).bind(&auth.user_id).execute(&mut *conn).await?;
+        }
+        let row = fetch_dataset_row(&mut conn, &auth.tenant_id, id).await?.unwrap_or(Value::Null);
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if segments.len() >= 3 && segments[1] == "versions" {
+        let Some(version_id) = path_id(&segments, 2) else { return Err(util::not_found(Locale::Zh, "bill.not_found")); };
+        let ver = fetch_dataset_version(&mut conn, &auth.tenant_id, version_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if segments.len() == 3 && method == "GET" { return Ok(Json(ApiEnvelope::ok(ver))); }
+        if segments.len() == 4 && segments[3] == "diff" && method == "GET" {
+            let dataset_id = ver.get("dataset_id").and_then(Value::as_i64).unwrap_or(0);
+            let other_id = query_i64(query, "otherVersionId", 0);
+            let other = if other_id > 0 { fetch_dataset_version(&mut conn, &auth.tenant_id, other_id).await? } else {
+                let prev_no = ver.get("version_no").and_then(Value::as_i64).unwrap_or(1) - 1;
+                util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_dataset_version WHERE tenant_id = $1 AND dataset_id = CAST($2 AS bigint) AND version_no = CAST($3 AS bigint)) t",
+                    &[util::opt(&auth.tenant_id), util::opt(dataset_id), util::opt(prev_no)]).await.map_err(ApiError::from)?
+            };
+            let a: Value = serde_json::from_str(ver.get("descriptor_json").and_then(Value::as_str).unwrap_or("{}")).unwrap_or(Value::Null);
+            let b: Value = other.as_ref().and_then(|o| o.get("descriptor_json")).and_then(Value::as_str).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+            let mut added = Vec::new(); let mut removed = Vec::new(); let mut changed = Vec::new();
+            if let (Some(ao), Some(bo)) = (a.as_object(), b.as_object()) {
+                for (k, v) in ao { match bo.get(k) { None => added.push(k.clone()), Some(old) if old != v => changed.push(k.clone()), _ => {} } }
+                for k in bo.keys() { if !ao.contains_key(k) { removed.push(k.clone()); } }
+            }
+            return Ok(Json(ApiEnvelope::ok(json!({"versionId": version_id, "compareVersionId": other.as_ref().and_then(|o| o.get("version_id")).cloned().unwrap_or(Value::Null), "changes": {"added": added, "removed": removed, "changed": changed}}))));
+        }
+    }
+    let Some(dataset_id) = path_id(&segments, 1) else { return Err(util::not_found(Locale::Zh, "bill.not_found")); };
+    if segments.len() == 3 && segments[2] == "versions" && method == "POST" {
+        let existing = fetch_dataset_row(&mut conn, &auth.tenant_id, dataset_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let desc = body_text(body, &["descriptorJson", "descriptor_json", "descriptor"]).unwrap_or_else(|| "{}".to_string());
+        let provider = body_text(body, &["providerCode", "provider_code"]).unwrap_or_else(|| existing.get("provider_code").and_then(Value::as_str).unwrap_or("postgres").to_string());
+        let next_no: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(version_no), 0) + 1 FROM rpt_dataset_version WHERE tenant_id = $1 AND dataset_id = CAST($2 AS bigint)")
+            .bind(&auth.tenant_id).bind(dataset_id).fetch_one(&mut *conn).await?;
+        let provider_version: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(provider_version), 0) + 1 FROM rpt_dataset_version WHERE tenant_id = $1 AND dataset_id = CAST($2 AS bigint)")
+            .bind(&auth.tenant_id).bind(dataset_id).fetch_one(&mut *conn).await?;
+        let version_id = next_table_id(&mut conn, "SELECT COALESCE(MAX(version_id), 0) + 1 FROM rpt_dataset_version").await?;
+        let checksum: String = sqlx::query_scalar("SELECT md5($1)").bind(&desc).fetch_one(&mut *conn).await.unwrap_or_default();
+        sqlx::query("INSERT INTO rpt_dataset_version (version_id, dataset_id, version_no, provider_code, provider_version, descriptor_json, checksum, tenant_id, create_dept, create_by, create_time, update_by, update_time) \
+            VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, $7, $8, CAST($9 AS bigint), CAST($10 AS bigint), now(), CAST($10 AS bigint), now())")
+            .bind(version_id).bind(dataset_id).bind(next_no).bind(&provider).bind(provider_version).bind(&desc).bind(&checksum).bind(&auth.tenant_id).bind(&auth.user_id).bind(&auth.user_id).execute(&mut *conn).await?;
+        let publish = body.get("publish").and_then(Value::as_bool).unwrap_or(true);
+        if publish {
+            sqlx::query("UPDATE rpt_dataset SET published_version_id = CAST($2 AS bigint), status = 'PUBLISHED', update_by = CAST($3 AS bigint), update_time = now() WHERE tenant_id = $1 AND dataset_id = CAST($4 AS bigint)")
+                .bind(&auth.tenant_id).bind(version_id).bind(&auth.user_id).bind(dataset_id).execute(&mut *conn).await?;
+        }
+        let ver = fetch_dataset_version(&mut conn, &auth.tenant_id, version_id).await?.unwrap_or(Value::Null);
+        return Ok(Json(ApiEnvelope::ok(json!({"version": ver, "published": publish}))));
+    }
+    let existing = fetch_dataset_row(&mut conn, &auth.tenant_id, dataset_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    if segments.len() == 2 {
+        if method == "GET" {
+            let versions = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT version_id, version_no, provider_code, provider_version, checksum, create_time FROM rpt_dataset_version WHERE tenant_id = $1 AND dataset_id = CAST($2 AS bigint) ORDER BY version_no DESC) t",
+                &[util::opt(&auth.tenant_id), util::opt(dataset_id)]).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({"dataset": existing, "versions": versions}))));
+        }
+        if method == "PUT" {
+            let code = body_text(body, &["code"]).unwrap_or_else(|| existing.get("code").and_then(Value::as_str).unwrap_or("").to_string());
+            let name = body_text(body, &["name"]).unwrap_or_else(|| existing.get("name").and_then(Value::as_str).unwrap_or("").to_string());
+            let provider = body_text(body, &["providerCode", "provider_code"]).unwrap_or_else(|| existing.get("provider_code").and_then(Value::as_str).unwrap_or("postgres").to_string());
+            let status = body_text(body, &["status"]).unwrap_or_else(|| existing.get("status").and_then(Value::as_str).unwrap_or("DRAFT").to_string());
+            sqlx::query("UPDATE rpt_dataset SET code = $2, name = $3, provider_code = $4, status = $5, update_by = CAST($6 AS bigint), update_time = now() WHERE tenant_id = $1 AND dataset_id = CAST($7 AS bigint)")
+                .bind(&auth.tenant_id).bind(&code).bind(&name).bind(&provider).bind(&status).bind(&auth.user_id).bind(dataset_id).execute(&mut *conn).await?;
+            let row = fetch_dataset_row(&mut conn, &auth.tenant_id, dataset_id).await?.unwrap_or(Value::Null);
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            sqlx::query("DELETE FROM rpt_dataset_version WHERE tenant_id = $1 AND dataset_id = CAST($2 AS bigint)").bind(&auth.tenant_id).bind(dataset_id).execute(&mut *conn).await?;
+            sqlx::query("DELETE FROM rpt_dataset WHERE tenant_id = $1 AND dataset_id = CAST($2 AS bigint)").bind(&auth.tenant_id).bind(dataset_id).execute(&mut *conn).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({"deleted": 1, "datasetId": dataset_id}))));
+        }
+    }
+    if segments.len() == 3 && segments[2] == "sample" && method == "POST" {
+        let vid = existing.get("published_version_id").and_then(Value::as_i64).unwrap_or(0);
+        let ver = if vid > 0 { fetch_dataset_version(&mut conn, &auth.tenant_id, vid).await? } else {
+            util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_dataset_version WHERE tenant_id = $1 AND dataset_id = CAST($2 AS bigint) ORDER BY version_no DESC LIMIT 1) t",
+                &[util::opt(&auth.tenant_id), util::opt(dataset_id)]).await.map_err(ApiError::from)?
+        };
+        let Some(ver) = ver else { return Err(util::not_found(Locale::Zh, "report.dataset.no_version")); };
+        let desc: Value = serde_json::from_str(ver.get("descriptor_json").and_then(Value::as_str).unwrap_or("{}")).unwrap_or(Value::Null);
+        let limit = body_i64(body, &["limit", "pageSize"]).unwrap_or(20).clamp(1, 100) as usize;
+        let columns = desc.get("columns").cloned().unwrap_or_else(|| json!([]));
+        let rows: Vec<Value> = desc.get("sampleRows").or_else(|| desc.get("rows")).and_then(Value::as_array).cloned().unwrap_or_default().into_iter().take(limit).collect();
+        return Ok(Json(ApiEnvelope::ok(json!({"datasetId": dataset_id, "versionId": ver.get("version_id"), "providerCode": ver.get("provider_code"), "columns": columns, "rows": rows, "total": rows.len(), "limit": limit}))));
+    }
+    if segments.len() == 3 && segments[2] == "state" && method == "PUT" {
+        let status = body_text(body, &["status"]).unwrap_or_default().to_uppercase();
+        if !["DRAFT", "PUBLISHED", "ARCHIVED", "DISABLED"].contains(&status.as_str()) { return Err(util::bad(Locale::Zh, "report.invalid_status")); }
+        sqlx::query("UPDATE rpt_dataset SET status = $2, update_by = CAST($3 AS bigint), update_time = now() WHERE tenant_id = $1 AND dataset_id = CAST($4 AS bigint)")
+            .bind(&auth.tenant_id).bind(&status).bind(&auth.user_id).bind(dataset_id).execute(&mut *conn).await?;
+        let row = fetch_dataset_row(&mut conn, &auth.tenant_id, dataset_id).await?.unwrap_or(Value::Null);
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::bad(Locale::Zh, "report.route_not_supported"))
+}
+
+// ==================== Day 128：订阅真实 CRUD / 版本发布 / 调度查询 / 执行与取消重试 ====================
+
+async fn fetch_subscription_row(conn: &mut sqlx::PgConnection, tenant: &str, subscription_id: i64) -> Result<Option<Value>, ApiError> {
+    util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_subscription WHERE tenant_id = $1 AND subscription_id = CAST($2 AS bigint)) t",
+        &[util::opt(tenant), util::opt(subscription_id)]).await.map_err(ApiError::from)
+}
+
+async fn fetch_subscription_run(conn: &mut sqlx::PgConnection, tenant: &str, execution_id: i64) -> Result<Option<Value>, ApiError> {
+    util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_subscription_run WHERE tenant_id = $1 AND execution_id = CAST($2 AS bigint)) t",
+        &[util::opt(tenant), util::opt(execution_id)]).await.map_err(ApiError::from)
+}
+
+async fn subscriptions_response(
+    state: &AppState,
+    auth: &AuthContext,
+    method: &str,
+    rel: &str,
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await?;
+    let segments: Vec<&str> = rel.split('/').collect();
+    let get_q = |key: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v.to_string()).unwrap_or_default();
+    if segments.len() == 2 && segments[1] == "capabilities" && method == "GET" {
+        return Ok(Json(ApiEnvelope::ok(json!({"states": ["DRAFT", "PUBLISHED", "ACTIVE", "PAUSED", "ARCHIVED", "DISABLED"], "eventTypes": ["MANUAL", "SCHEDULED", "EVENT"], "retryableStates": ["FAILED", "CANCELLED"], "cancelableStates": ["QUEUED", "RUNNING"], "sources": ["dataset", "query", "report"]}))));
+    }
+    if segments.len() == 3 && segments[1] == "sources" && segments[2] == "v1" && method == "GET" {
+        return Ok(Json(ApiEnvelope::ok(json!({"version": "v1", "sources": [
+            {"type": "dataset", "label": "数据集", "fields": ["datasetId", "versionId"]},
+            {"type": "query", "label": "查询定义", "fields": ["queryId", "parameters"]},
+            {"type": "report", "label": "报表", "fields": ["reportId", "versionId", "format"]}
+        ]}))));
+    }
+    if segments.len() == 4 && segments[1] == "executions" && method == "POST" {
+        let Some(exec_id) = path_id(&segments, 2) else { return Err(util::not_found(Locale::Zh, "bill.not_found")); };
+        let action = if rel.ends_with("/cancel") { "cancel" } else { "retry" };
+        let run = fetch_subscription_run(&mut conn, &auth.tenant_id, exec_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let cur = run.get("state").and_then(Value::as_str).unwrap_or("");
+        if action == "cancel" {
+            if !["QUEUED", "RUNNING"].contains(&cur) { return Err(util::bad(Locale::Zh, "report.subscription.not_cancelable")); }
+            sqlx::query("UPDATE rpt_subscription_run SET state = 'CANCELLED', error_code = COALESCE(error_code, 'CANCELED_BY_USER') WHERE tenant_id = $1 AND execution_id = CAST($2 AS bigint)")
+                .bind(&auth.tenant_id).bind(exec_id).execute(&mut *conn).await?;
+        } else {
+            if !["FAILED", "CANCELLED"].contains(&cur) { return Err(util::bad(Locale::Zh, "report.subscription.not_retryable")); }
+            sqlx::query("UPDATE rpt_subscription_run SET state = 'QUEUED', attempts = attempts + 1, error_code = NULL, next_retry_at = NULL WHERE tenant_id = $1 AND execution_id = CAST($2 AS bigint)")
+                .bind(&auth.tenant_id).bind(exec_id).execute(&mut *conn).await?;
+        }
+        let row = fetch_subscription_run(&mut conn, &auth.tenant_id, exec_id).await?.unwrap_or(Value::Null);
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if segments.len() == 1 && method == "GET" {
+        let page = query_i64(query, "page", 1).max(1);
+        let page_size = query_i64(query, "pageSize", 10).clamp(1, 500);
+        let offset = (page - 1) * page_size;
+        let status = get_q("status"); let keyword = get_q("keyword");
+        let items = util::rows(&mut conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_subscription WHERE tenant_id = $1 \
+             AND ($2 = '' OR status = $2) AND ($3 = '' OR code ILIKE '%' || $3 || '%' OR name ILIKE '%' || $3 || '%') \
+             ORDER BY subscription_id DESC LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t",
+            &[util::opt(&auth.tenant_id), util::opt(&status), util::opt(&keyword), util::opt(page_size), util::opt(offset)]).await?;
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rpt_subscription WHERE tenant_id = $1 AND ($2 = '' OR status = $2) AND ($3 = '' OR code ILIKE '%' || $3 || '%' OR name ILIKE '%' || $3 || '%')")
+            .bind(&auth.tenant_id).bind(&status).bind(&keyword).fetch_one(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "page": page, "pageSize": page_size}))));
+    }
+    if segments.len() == 1 && method == "POST" {
+        let code = body_text(body, &["code"]).unwrap_or_default();
+        let name = body_text(body, &["name"]).unwrap_or_default();
+        if code.trim().is_empty() || name.trim().is_empty() { return Err(util::bad(Locale::Zh, "report.subscription.code_name_required")); }
+        let definition = body_text(body, &["definitionJson", "definition_json", "definition"]).unwrap_or_else(|| "{}".to_string());
+        if serde_json::from_str::<Value>(&definition).is_err() { return Err(util::bad(Locale::Zh, "report.invalid_definition")); }
+        let status = body_text(body, &["status"]).unwrap_or_else(|| "DRAFT".to_string());
+        let id = next_table_id(&mut conn, "SELECT COALESCE(MAX(subscription_id), 0) + 1 FROM rpt_subscription").await?;
+        sqlx::query("INSERT INTO rpt_subscription (subscription_id, tenant_id, code, name, definition_json, revision, published_version_id, status, create_dept, create_by, update_time) \
+            VALUES (CAST($1 AS bigint), $2, $3, $4, $5, 1, NULL, $6, CAST($7 AS bigint), CAST($7 AS bigint), now())")
+            .bind(id).bind(&auth.tenant_id).bind(&code).bind(&name).bind(&definition).bind(&status).bind(&auth.user_id).execute(&mut *conn).await?;
+        let row = fetch_subscription_row(&mut conn, &auth.tenant_id, id).await?.unwrap_or(Value::Null);
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    let Some(sub_id) = path_id(&segments, 1) else { return Err(util::not_found(Locale::Zh, "bill.not_found")); };
+    let existing = fetch_subscription_row(&mut conn, &auth.tenant_id, sub_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    if segments.len() == 2 && method == "GET" {
+        let versions = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT version_id, version_no, checksum, create_time FROM rpt_subscription_version WHERE tenant_id = $1 AND subscription_id = CAST($2 AS bigint) ORDER BY version_no DESC) t",
+            &[util::opt(&auth.tenant_id), util::opt(sub_id)]).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"subscription": existing, "versions": versions}))));
+    }
+    if segments.len() == 2 && method == "PUT" {
+        let code = body_text(body, &["code"]).unwrap_or_else(|| existing.get("code").and_then(Value::as_str).unwrap_or("").to_string());
+        let name = body_text(body, &["name"]).unwrap_or_else(|| existing.get("name").and_then(Value::as_str).unwrap_or("").to_string());
+        let definition = body_text(body, &["definitionJson", "definition_json", "definition"]).unwrap_or_else(|| existing.get("definition_json").and_then(Value::as_str).unwrap_or("{}").to_string());
+        if serde_json::from_str::<Value>(&definition).is_err() { return Err(util::bad(Locale::Zh, "report.invalid_definition")); }
+        sqlx::query("UPDATE rpt_subscription SET code = $2, name = $3, definition_json = $4, revision = revision + 1, update_time = now() WHERE tenant_id = $1 AND subscription_id = CAST($5 AS bigint)")
+            
+            .bind(&auth.tenant_id).bind(&code).bind(&name).bind(&definition).bind(sub_id).execute(&mut *conn).await?;
+        let row = fetch_subscription_row(&mut conn, &auth.tenant_id, sub_id).await?.unwrap_or(Value::Null);
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if segments.len() == 3 && segments[2] == "publish" && method == "POST" {
+        let definition = existing.get("definition_json").and_then(Value::as_str).unwrap_or("{}").to_string();
+        if serde_json::from_str::<Value>(&definition).is_err() { return Err(util::bad(Locale::Zh, "report.invalid_definition")); }
+        let next_no: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(version_no), 0) + 1 FROM rpt_subscription_version WHERE tenant_id = $1 AND subscription_id = CAST($2 AS bigint)")
+            .bind(&auth.tenant_id).bind(sub_id).fetch_one(&mut *conn).await?;
+        let version_id = next_table_id(&mut conn, "SELECT COALESCE(MAX(version_id), 0) + 1 FROM rpt_subscription_version").await?;
+        let checksum: String = sqlx::query_scalar("SELECT md5($1)").bind(&definition).fetch_one(&mut *conn).await.unwrap_or_default();
+        sqlx::query("INSERT INTO rpt_subscription_version (version_id, subscription_id, tenant_id, version_no, definition_json, dependency_json, checksum, create_by, create_time) \
+            VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, $7, CAST($8 AS bigint), now())")
+            .bind(version_id).bind(sub_id).bind(&auth.tenant_id).bind(next_no).bind(&definition).bind("[]").bind(&checksum).bind(&auth.user_id).execute(&mut *conn).await?;
+        sqlx::query("UPDATE rpt_subscription SET published_version_id = CAST($2 AS bigint), status = 'PUBLISHED', update_time = now() WHERE tenant_id = $1 AND subscription_id = CAST($3 AS bigint)")
+            
+            .bind(&auth.tenant_id).bind(version_id).bind(sub_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"versionId": version_id, "versionNo": next_no, "checksum": checksum, "subscription": fetch_subscription_row(&mut conn, &auth.tenant_id, sub_id).await?.unwrap_or(Value::Null)}))));
+    }
+    if segments.len() == 3 && segments[2] == "schedule" && method == "GET" {
+        let def: Value = serde_json::from_str(existing.get("definition_json").and_then(Value::as_str).unwrap_or("{}")).unwrap_or(Value::Null);
+        let schedule = def.get("schedule").cloned().unwrap_or_else(|| json!({"type": "manual", "cron": null}));
+        return Ok(Json(ApiEnvelope::ok(json!({"subscriptionId": sub_id, "status": existing.get("status"), "schedule": schedule, "definition": def}))));
+    }
+    if segments.len() == 3 && segments[2] == "run" && method == "POST" {
+        let exec_id = next_table_id(&mut conn, "SELECT COALESCE(MAX(execution_id), 0) + 1 FROM rpt_subscription_run").await?;
+        let version_id = existing.get("published_version_id").and_then(Value::as_i64).unwrap_or(0);
+        let scheduled_key = body_text(body, &["scheduledKey", "scheduled_key"]).unwrap_or_else(|| format!("manual-{}", exec_id));
+        let event_type = body_text(body, &["eventType", "event_type"]).unwrap_or_else(|| "MANUAL".to_string());
+        let recipient_id = body_i64(body, &["recipientId", "recipient_id"]).unwrap_or(0);
+        let def: Value = serde_json::from_str(existing.get("definition_json").and_then(Value::as_str).unwrap_or("{}")).unwrap_or(Value::Null);
+        let resolved_recipient = if recipient_id > 0 { recipient_id } else { def.get("recipientId").and_then(Value::as_i64).unwrap_or(0) };
+        sqlx::query("INSERT INTO rpt_subscription_run (execution_id, tenant_id, subscription_id, definition_version_id, scheduled_key, scheduled_instant, event_type, recipient_id, job_id, state, attempts, next_retry_at, error_code, create_time) \
+            VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS bigint), $5, now(), $6, CAST($7 AS bigint), NULL, 'QUEUED', 0, NULL, NULL, now())")
+            .bind(exec_id).bind(&auth.tenant_id).bind(sub_id).bind(version_id).bind(&scheduled_key).bind(&event_type).bind(resolved_recipient).execute(&mut *conn).await?;
+        let row = fetch_subscription_run(&mut conn, &auth.tenant_id, exec_id).await?.unwrap_or(Value::Null);
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if segments.len() == 3 && segments[2] == "executions" && method == "GET" {
+        let state = get_q("state");
+        let items = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_subscription_run WHERE tenant_id = $1 AND subscription_id = CAST($2 AS bigint) AND ($3 = '' OR state = $3) ORDER BY create_time DESC, execution_id DESC LIMIT 100) t",
+            &[util::opt(&auth.tenant_id), util::opt(sub_id), util::opt(&state)]).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": items.len()}))));
+    }
+    if segments.len() == 3 && segments[2] == "state" && method == "POST" {
+        let status = body_text(body, &["status"]).unwrap_or_default().to_uppercase();
+        if !["DRAFT", "PUBLISHED", "ACTIVE", "PAUSED", "ARCHIVED", "DISABLED"].contains(&status.as_str()) { return Err(util::bad(Locale::Zh, "report.invalid_status")); }
+        sqlx::query("UPDATE rpt_subscription SET status = $2, update_time = now() WHERE tenant_id = $1 AND subscription_id = CAST($3 AS bigint)")
+            
+            .bind(&auth.tenant_id).bind(&status).bind(sub_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(fetch_subscription_row(&mut conn, &auth.tenant_id, sub_id).await?.unwrap_or(Value::Null))));
     }
     Err(util::bad(Locale::Zh, "report.route_not_supported"))
 }

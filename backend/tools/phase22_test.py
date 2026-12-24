@@ -161,8 +161,8 @@ check("i18n coverage 1048 keys / 6288 entries x 6 zero missing",
 check("menu namespace keys 417", (ns.get("menu") or {}).get("keys", 0) >= 417, {k: v.get("keys") for k, v in ns.items()})
 st, r = call("/getRouters?lang=zh", token=admin)
 az = router_paths(r.get("data") or [])
-check("admin routers include 6 new wm pages (725 leaf)", all(p in az for p in [
-    "/wm/stocktaking", "/wm/reconciliation", "/wm/valuation", "/wm/material-return", "/wm/handover", "/wm/trace-audit"]) and len(az) == 725, (len(az), sorted(az.keys())[-8:]))
+check("admin routers include 6 new wm pages (729 leaf)", all(p in az for p in [
+    "/wm/stocktaking", "/wm/reconciliation", "/wm/valuation", "/wm/material-return", "/wm/handover", "/wm/trace-audit"]) and len(az) == 729, (len(az), sorted(az.keys())[-8:]))
 check("admin zh titles localized for Day17 pages", az.get("/wm/stocktaking") == "盘点计划" and az.get("/wm/reconciliation") == "库存对账" and az.get("/wm/trace-audit") == "追溯审计", {k: az.get(k) for k in ["/wm/stocktaking", "/wm/reconciliation", "/wm/trace-audit"]})
 st, r = call("/getRouters?lang=en", token=admin)
 ae = router_paths(r.get("data") or [])

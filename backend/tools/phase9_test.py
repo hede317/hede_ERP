@@ -185,7 +185,7 @@ check("keeper routers exclude 汇率管理 & 期间关账", "汇率管理" not i
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 29 groups / 594 pages", st == 200 and len(data) == 29 and leaf == 594, (len(data), leaf))
+check("admin routers 30 groups / 605 pages", st == 200 and len(data) == 30 and leaf == 605, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("routers localized (Exchange Rates / Period Closing / Aging Analysis / Cash Flow Statement)", all(x in atxt for x in ["Exchange Rates", "Period Closing", "Aging Analysis", "Cash Flow Statement"]), atxt[:100])
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)

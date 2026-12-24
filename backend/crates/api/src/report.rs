@@ -24,6 +24,11 @@ pub fn router() -> Router<AppState> {
         .route("/report/acl/{type}/{id}", put(dispatch))
         .route("/report/assets", get(dispatch))
         .route("/report/assets", post(dispatch))
+        .route("/report/assets/{id}", get(dispatch))
+        .route("/report/assets/{id}", put(dispatch))
+        .route("/report/assets/{id}", delete(dispatch))
+        .route("/report/assets/{id}/versions", post(dispatch))
+        .route("/report/assets/versions/{id}", get(dispatch))
         .route("/report/assets/versions/{id}/file", get(dispatch))
         .route("/report/assets/versions/{id}/metadata", get(dispatch))
         .route("/report/assets/{id}/state", post(dispatch))
@@ -188,6 +193,9 @@ async fn handle_report(
     }
     if first == "catalogs" {
         return catalogs_response(state, auth, method, rel, query, body).await;
+    }
+    if first == "assets" {
+        return assets_response(state, auth, method, rel, query, body).await;
     }
     if first == "bootstrap" {
         return Ok(Json(ApiEnvelope::ok(json!({ "bootstrapped": true, "catalogs": 0 }))));
@@ -1658,6 +1666,129 @@ async fn acl_response(
         let items = acl_list(&mut conn, &auth.tenant_id, rtype, rid).await?;
         let total = items.as_array().map(|a| a.len()).unwrap_or(0);
         return Ok(Json(ApiEnvelope::ok(json!({"resourceType": rtype, "resourceId": rid, "items": items, "total": total, "replaced": true}))));
+    }
+    Err(util::bad(Locale::Zh, "report.route_not_supported"))
+}
+
+// ==================== Day 130：报表资产真实 CRUD / 版本发布 / 元数据 / 文件 / 状态 ====================
+
+async fn fetch_asset_row(conn: &mut sqlx::PgConnection, tenant: &str, asset_id: i64) -> Result<Option<Value>, ApiError> {
+    util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_asset WHERE tenant_id = $1 AND asset_id = CAST($2 AS bigint)) t",
+        &[util::opt(tenant), util::opt(asset_id)]).await.map_err(ApiError::from)
+}
+
+async fn fetch_asset_version(conn: &mut sqlx::PgConnection, tenant: &str, version_id: i64) -> Result<Option<Value>, ApiError> {
+    util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_asset_version WHERE tenant_id = $1 AND version_id = CAST($2 AS bigint)) t",
+        &[util::opt(tenant), util::opt(version_id)]).await.map_err(ApiError::from)
+}
+
+async fn assets_response(
+    state: &AppState,
+    auth: &AuthContext,
+    method: &str,
+    rel: &str,
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await?;
+    let segments: Vec<&str> = rel.split('/').collect();
+    let get_q = |key: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v.to_string()).unwrap_or_default();
+    if segments.len() >= 3 && segments[1] == "versions" {
+        let Some(version_id) = path_id(&segments, 2) else { return Err(util::not_found(Locale::Zh, "bill.not_found")); };
+        let ver = fetch_asset_version(&mut conn, &auth.tenant_id, version_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if segments.len() == 3 && method == "GET" { return Ok(Json(ApiEnvelope::ok(ver))); }
+        if segments.len() == 4 && segments[3] == "metadata" && method == "GET" {
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "versionId": ver.get("version_id"), "assetId": ver.get("asset_id"),
+                "versionNo": ver.get("version_no"), "checksum": ver.get("checksum"),
+                "dependencyJson": ver.get("dependency_json"), "createTime": ver.get("create_time")
+            }))));
+        }
+        if segments.len() == 4 && segments[3] == "file" && method == "GET" {
+            let aid = ver.get("asset_id").and_then(Value::as_i64).unwrap_or(0);
+            let asset = fetch_asset_row(&mut conn, &auth.tenant_id, aid).await?;
+            let code = asset.as_ref().and_then(|a| a.get("code")).and_then(Value::as_str).unwrap_or("asset");
+            let vno = ver.get("version_no").and_then(Value::as_i64).unwrap_or(0);
+            let content = ver.get("definition_json").and_then(Value::as_str).unwrap_or("{}").to_string();
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "versionId": version_id, "assetId": aid, "filename": format!("{}-v{}.json", code, vno),
+                "contentType": "application/json", "checksum": ver.get("checksum"), "size": content.len(), "content": content
+            }))));
+        }
+    }
+    if segments.len() == 1 && method == "GET" {
+        let page = query_i64(query, "page", 1).max(1);
+        let page_size = query_i64(query, "pageSize", 10).clamp(1, 500);
+        let offset = (page - 1) * page_size;
+        let status = get_q("status"); let keyword = get_q("keyword");
+        let items = util::rows(&mut conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_asset WHERE tenant_id = $1 \
+             AND ($2 = '' OR status = $2) AND ($3 = '' OR code ILIKE '%' || $3 || '%' OR name ILIKE '%' || $3 || '%') \
+             ORDER BY asset_id DESC LIMIT CAST($4 AS bigint) OFFSET CAST($5 AS bigint)) t",
+            &[util::opt(&auth.tenant_id), util::opt(&status), util::opt(&keyword), util::opt(page_size), util::opt(offset)]).await?;
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rpt_asset WHERE tenant_id = $1 AND ($2 = '' OR status = $2) AND ($3 = '' OR code ILIKE '%' || $3 || '%' OR name ILIKE '%' || $3 || '%')")
+            .bind(&auth.tenant_id).bind(&status).bind(&keyword).fetch_one(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "page": page, "pageSize": page_size}))));
+    }
+    if segments.len() == 1 && method == "POST" {
+        let code = body_text(body, &["code"]).unwrap_or_default();
+        let name = body_text(body, &["name"]).unwrap_or_default();
+        if code.trim().is_empty() || name.trim().is_empty() { return Err(util::bad(Locale::Zh, "report.asset.code_name_required")); }
+        let definition = body_text(body, &["definitionJson", "definition_json", "definition"]).unwrap_or_else(|| "{}".to_string());
+        if serde_json::from_str::<Value>(&definition).is_err() { return Err(util::bad(Locale::Zh, "report.invalid_definition")); }
+        let status = body_text(body, &["status"]).unwrap_or_else(|| "DRAFT".to_string());
+        if !["DRAFT", "PUBLISHED", "ACTIVE", "PAUSED", "ARCHIVED", "DISABLED"].contains(&status.as_str()) { return Err(util::bad(Locale::Zh, "report.invalid_status")); }
+        let id = next_table_id(&mut conn, "SELECT COALESCE(MAX(asset_id), 0) + 1 FROM rpt_asset").await?;
+        sqlx::query("INSERT INTO rpt_asset (asset_id, tenant_id, code, name, definition_json, revision, published_version_id, status, create_dept, create_by, update_time) \
+            VALUES (CAST($1 AS bigint), $2, $3, $4, $5, 1, NULL, $6, CAST($7 AS bigint), CAST($7 AS bigint), now())")
+            .bind(id).bind(&auth.tenant_id).bind(&code).bind(&name).bind(&definition).bind(&status).bind(&auth.user_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(fetch_asset_row(&mut conn, &auth.tenant_id, id).await?.unwrap_or(Value::Null))));
+    }
+    let Some(asset_id) = path_id(&segments, 1) else { return Err(util::not_found(Locale::Zh, "bill.not_found")); };
+    let existing = fetch_asset_row(&mut conn, &auth.tenant_id, asset_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    if segments.len() == 2 && method == "GET" {
+        let versions = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT version_id, version_no, checksum, create_time FROM rpt_asset_version WHERE tenant_id = $1 AND asset_id = CAST($2 AS bigint) ORDER BY version_no DESC) t",
+            &[util::opt(&auth.tenant_id), util::opt(asset_id)]).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"asset": existing, "versions": versions}))));
+    }
+    if segments.len() == 2 && method == "PUT" {
+        let code = body_text(body, &["code"]).unwrap_or_else(|| existing.get("code").and_then(Value::as_str).unwrap_or("").to_string());
+        let name = body_text(body, &["name"]).unwrap_or_else(|| existing.get("name").and_then(Value::as_str).unwrap_or("").to_string());
+        let definition = body_text(body, &["definitionJson", "definition_json", "definition"]).unwrap_or_else(|| existing.get("definition_json").and_then(Value::as_str).unwrap_or("{}").to_string());
+        if serde_json::from_str::<Value>(&definition).is_err() { return Err(util::bad(Locale::Zh, "report.invalid_definition")); }
+        sqlx::query("UPDATE rpt_asset SET code = $2, name = $3, definition_json = $4, revision = revision + 1, update_time = now() WHERE tenant_id = $1 AND asset_id = CAST($5 AS bigint)")
+            .bind(&auth.tenant_id).bind(&code).bind(&name).bind(&definition).bind(asset_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(fetch_asset_row(&mut conn, &auth.tenant_id, asset_id).await?.unwrap_or(Value::Null))));
+    }
+    if segments.len() == 2 && method == "DELETE" {
+        let refs: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(CASE WHEN COALESCE(definition_json, '') ILIKE '%\"assetId\"%' || CAST($2 AS text) || '%' THEN 1 ELSE 0 END), 0) FROM rpt_batch WHERE tenant_id = $1 AND status NOT IN ('ARCHIVED', 'DISABLED')")
+            .bind(&auth.tenant_id).bind(asset_id).fetch_one(&mut *conn).await.unwrap_or(0);
+        if refs > 0 { return Err(util::bad(Locale::Zh, "report.asset.in_use")); }
+        sqlx::query("DELETE FROM rpt_asset_version WHERE tenant_id = $1 AND asset_id = CAST($2 AS bigint)").bind(&auth.tenant_id).bind(asset_id).execute(&mut *conn).await?;
+        sqlx::query("DELETE FROM rpt_asset WHERE tenant_id = $1 AND asset_id = CAST($2 AS bigint)").bind(&auth.tenant_id).bind(asset_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"deleted": 1, "assetId": asset_id}))));
+    }
+    if segments.len() == 3 && segments[2] == "versions" && method == "POST" {
+        let definition = existing.get("definition_json").and_then(Value::as_str).unwrap_or("{}").to_string();
+        if serde_json::from_str::<Value>(&definition).is_err() { return Err(util::bad(Locale::Zh, "report.invalid_definition")); }
+        let next_no: i32 = sqlx::query_scalar("SELECT COALESCE(MAX(version_no), 0) + 1 FROM rpt_asset_version WHERE tenant_id = $1 AND asset_id = CAST($2 AS bigint)")
+            .bind(&auth.tenant_id).bind(asset_id).fetch_one(&mut *conn).await?;
+        let version_id = next_table_id(&mut conn, "SELECT COALESCE(MAX(version_id), 0) + 1 FROM rpt_asset_version").await?;
+        let checksum: String = sqlx::query_scalar("SELECT md5($1)").bind(&definition).fetch_one(&mut *conn).await.unwrap_or_default();
+        sqlx::query("INSERT INTO rpt_asset_version (version_id, asset_id, tenant_id, version_no, definition_json, dependency_json, checksum, create_by, create_time) \
+            VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, $7, CAST($8 AS bigint), now())")
+            .bind(version_id).bind(asset_id).bind(&auth.tenant_id).bind(next_no).bind(&definition).bind("[]").bind(&checksum).bind(&auth.user_id).execute(&mut *conn).await?;
+        sqlx::query("UPDATE rpt_asset SET published_version_id = CAST($2 AS bigint), status = 'PUBLISHED', update_time = now() WHERE tenant_id = $1 AND asset_id = CAST($3 AS bigint)")
+            .bind(&auth.tenant_id).bind(version_id).bind(asset_id).execute(&mut *conn).await?;
+        let ver = fetch_asset_version(&mut conn, &auth.tenant_id, version_id).await?.unwrap_or(Value::Null);
+        return Ok(Json(ApiEnvelope::ok(json!({"version": ver, "asset": fetch_asset_row(&mut conn, &auth.tenant_id, asset_id).await?.unwrap_or(Value::Null)}))));
+    }
+    if segments.len() == 3 && segments[2] == "state" && method == "POST" {
+        let status = body_text(body, &["status"]).unwrap_or_default().to_uppercase();
+        if !["DRAFT", "PUBLISHED", "ACTIVE", "PAUSED", "ARCHIVED", "DISABLED"].contains(&status.as_str()) { return Err(util::bad(Locale::Zh, "report.invalid_status")); }
+        sqlx::query("UPDATE rpt_asset SET status = $2, update_time = now() WHERE tenant_id = $1 AND asset_id = CAST($3 AS bigint)")
+            .bind(&auth.tenant_id).bind(&status).bind(asset_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(fetch_asset_row(&mut conn, &auth.tenant_id, asset_id).await?.unwrap_or(Value::Null))));
     }
     Err(util::bad(Locale::Zh, "report.route_not_supported"))
 }

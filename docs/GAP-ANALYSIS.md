@@ -1,5 +1,13 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 112 / 报表拖拽布局（看板）保存与发布（2026-12-24）：
+> 1）新增 `api/src/report_dashboard.rs` 并接入 `/api/v1/report/dashboards/*`，真实读写 `rpt_dashboard`/`rpt_dashboard_version`/`rpt_dashboard_favorite`；
+> 2）布局规范化与校验（cols/rowHeight/gap、widget id/type/坐标/宽高边界/重叠/config/reportId 存在性）与草稿创建/更新（revision 递增）、列表搜索分页、详情、删除级联；
+> 3）发布生成版本快照（version_no 自增 + sha256 checksum + 依赖报表清单），已发布查询、版本列表、sources 去重、收藏与状态机（DRAFT/PUBLISHED/ARCHIVED）；
+> 4）`render` 支持默认已发布 / 草稿 preview / 历史 versionId，text/kpi/table/chart 组件复用 SQL 数据集与字段级脱敏；
+> 5）新增 `backend/tools/phase113_test.py`（63 项），回归 95–113 19 suites / 520 passed 全绿；默认 `--to` 更新为 113。
+> 仍待深化：数据作用域扩表第二轮、收尾全量回归与文档总览。
+
 > Day 111 / AQL 联动 IPQC、OQC（2026-12-24）：
 > 1）`migrations/087_day111_qc_aql_ipqc_oqc.sql` 为 `qc_ipqc`、`qc_oqc` 增加 `sampling_plan_id/sampling_plan_code/aql/accept_qty/reject_qty`；
 > 2）`api/src/erp/mes_ext.rs`：`ipqc_create_auto`/`oqc_create_auto` 创建时按批量与检验类型匹配 ACTIVE 抽样方案（专用优先、ALL 兜底、显式 sampleQty/autoAql=false 跳过）；

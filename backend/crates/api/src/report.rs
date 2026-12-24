@@ -43,11 +43,13 @@ pub fn router() -> Router<AppState> {
         .route("/report/dashboards/sources/{versionId}", get(dispatch))
         .route("/report/dashboards/{id}", get(dispatch))
         .route("/report/dashboards/{id}", put(dispatch))
+        .route("/report/dashboards/{id}", delete(dispatch))
         .route("/report/dashboards/{id}/favorite", put(dispatch))
         .route("/report/dashboards/{id}/publish", post(dispatch))
         .route("/report/dashboards/{id}/published", get(dispatch))
         .route("/report/dashboards/{id}/render", post(dispatch))
         .route("/report/dashboards/{id}/state", post(dispatch))
+        .route("/report/dashboards/{id}/versions", get(dispatch))
         .route("/report/datasets", get(dispatch))
         .route("/report/datasets", post(dispatch))
         .route("/report/datasets/providers", get(dispatch))
@@ -169,6 +171,9 @@ async fn handle_report(
     }
     if first == "runtime" {
         return runtime_response(state, auth, method, rel, query, body).await;
+    }
+    if first == "dashboards" {
+        return crate::report_dashboard::handle(state, auth, method, rel, query, body).await;
     }
     if first == "batches" && method == "GET" && rel.ends_with("/pdf") {
         return batch_pdf_response(state, auth, rel).await;

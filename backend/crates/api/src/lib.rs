@@ -30,6 +30,7 @@ pub mod pay_core;
 pub mod pdf;
 pub mod pda;
 pub mod report;
+pub mod report_dashboard;
 pub mod rbac;
 pub mod routes;
 pub mod search;

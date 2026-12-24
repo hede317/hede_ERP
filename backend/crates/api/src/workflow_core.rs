@@ -298,6 +298,30 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
             return Some(Ok(Json(ApiEnvelope::ok(json!({ "processId": pid, "nodes": rows, "edges": [] })))));
         }
     }
+    if method == "GET" && first == "flowConfig" {
+        let action = segments.get(1).copied().unwrap_or("");
+        if action == "list" {
+            let model_id = qp(query_str, "modelId");
+            let node_key = qp(query_str, "nodeKey");
+            let app_type = qp(query_str, "appType");
+            let rows: Vec<Value> = if !model_id.is_empty() {
+                util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_flow_config WHERE model_id = $1 ORDER BY id DESC LIMIT 500) t", &[util::opt(&model_id)]).await.unwrap_or_default()
+            } else if !node_key.is_empty() {
+                util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_flow_config WHERE node_key = $1 ORDER BY id DESC LIMIT 500) t", &[util::opt(&node_key)]).await.unwrap_or_default()
+            } else if !app_type.is_empty() {
+                util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_flow_config WHERE app_type = $1 ORDER BY id DESC LIMIT 500) t", &[util::opt(&app_type)]).await.unwrap_or_default()
+            } else {
+                util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_flow_config ORDER BY id DESC LIMIT 500) t", &[]).await.unwrap_or_default()
+            };
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "items": rows, "total": rows.len() })))));
+        }
+        if action == "getConfigRule" {
+            let cid: i64 = qp(query_str, "configId").parse().ok().or_else(|| qp(query_str, "id").parse().ok()).unwrap_or(0);
+            if cid <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
+            if fetch_by_pk(&mut conn, "wf_flow_config", "id", cid).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+            return Some(Ok(Json(ApiEnvelope::ok(flow_config_rules_json(&mut conn, cid).await))));
+        }
+    }
     if method == "GET" && first == "deploy" && segments.get(1).copied() == Some("form") {
         let did = pct_decode(last);
         let rows = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_deploy_form WHERE deploy_id = $1 ORDER BY form_key, node_key) t", &[util::opt(&did)]).await.unwrap_or_default();
@@ -430,6 +454,14 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         return Some(list_rows(&mut conn, &auth.tenant_id, table, &cols, query_str).await.map(|v| Json(ApiEnvelope::ok(v))));
     }
     if method == "DELETE" {
+        if first == "flowConfig" {
+            let id: i64 = if last.chars().all(|c| c.is_ascii_digit()) && !last.is_empty() { last.parse().unwrap_or(0) } else { body_id(body, "id").unwrap_or(0) };
+            if id <= 0 || fetch_by_pk(&mut conn, "wf_flow_config", "id", id).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+            let _ = util::exec(&mut conn, "DELETE FROM wf_operate_rule WHERE config_id = CAST($1 AS bigint)", &[util::opt(id)]).await;
+            let _ = util::exec(&mut conn, "DELETE FROM wf_custom_rule WHERE config_id = CAST($1 AS bigint)", &[util::opt(id)]).await;
+            let _ = util::exec(&mut conn, "DELETE FROM wf_flow_config WHERE id = CAST($1 AS bigint)", &[util::opt(id)]).await;
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "deleted": 1, "id": id, "rulesDeleted": true })))));
+        }
         if first == "task" && last == "delete" {
             let ids: Vec<i64> = body.get("taskIds").or_else(|| body.get("task_ids")).and_then(Value::as_array).map(|a| a.iter().filter_map(util::value_as_i64).collect()).unwrap_or_else(|| body_id(body, "task_id").into_iter().collect());
             for id in &ids { let _ = util::exec(&mut conn, "DELETE FROM wf_bpmn_task WHERE tenant_id = $1 AND task_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(id)]).await; }
@@ -457,6 +489,54 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         } else { body_id(body, pk).unwrap_or(0) };
         if id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
         return Some(delete_row(&mut conn, table, pk, id, &cols).await.map(|v| Json(ApiEnvelope::ok(v))));
+    }
+    if method == "POST" && first == "flowConfig" {
+        let action = segments.get(1).copied().unwrap_or("");
+        if action == "editConfigRule" {
+            let cid = body_id(body, "config_id").unwrap_or(0);
+            if cid <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
+            if fetch_by_pk(&mut conn, "wf_flow_config", "id", cid).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+            let operate = body.get("operateRules").or_else(|| body.get("operate_rules")).and_then(Value::as_array).cloned().unwrap_or_default();
+            let custom = body.get("customRules").or_else(|| body.get("custom_rules")).and_then(Value::as_array).cloned().unwrap_or_default();
+            for (i, r) in operate.iter().enumerate() {
+                if r.get("opeType").or_else(|| r.get("ope_type")).and_then(Value::as_str).unwrap_or("").is_empty() {
+                    return Some(Err(util::bad(Locale::Zh, "workflow.required_missing")));
+                }
+                let _ = i;
+            }
+            for r in custom.iter() {
+                if r.get("colCode").or_else(|| r.get("col_code")).and_then(Value::as_str).unwrap_or("").is_empty() {
+                    return Some(Err(util::bad(Locale::Zh, "workflow.required_missing")));
+                }
+            }
+            let _ = util::exec(&mut conn, "DELETE FROM wf_operate_rule WHERE config_id = CAST($1 AS bigint)", &[util::opt(cid)]).await;
+            let _ = util::exec(&mut conn, "DELETE FROM wf_custom_rule WHERE config_id = CAST($1 AS bigint)", &[util::opt(cid)]).await;
+            for (i, r) in operate.iter().enumerate() {
+                let ope_type = r.get("opeType").or_else(|| r.get("ope_type")).and_then(Value::as_str).unwrap_or("").to_string();
+                let ope_name = r.get("opeName").or_else(|| r.get("ope_name")).and_then(Value::as_str).unwrap_or("").to_string();
+                let enable = r.get("isEnable").or_else(|| r.get("is_enable")).map(|v| if v.is_string() { v.as_str().unwrap().to_string() } else { v.to_string() }).unwrap_or_else(|| "0".to_string());
+                let sort = r.get("sort").and_then(util::value_as_i64).unwrap_or((i + 1) as i64);
+                let _ = util::exec(&mut conn, "INSERT INTO wf_operate_rule (config_id, ope_type, ope_name, is_enable, sort, create_by, create_time) VALUES (CAST($1 AS bigint), $2, $3, $4, CAST($5 AS integer), $6, now())", &[util::opt(cid), util::opt(&ope_type), util::opt(&ope_name), util::opt(&enable), util::opt(sort), util::opt(auth.user_id.to_string())]).await;
+            }
+            for (i, r) in custom.iter().enumerate() {
+                let col_code = r.get("colCode").or_else(|| r.get("col_code")).and_then(Value::as_str).unwrap_or("").to_string();
+                let col_name = r.get("colName").or_else(|| r.get("col_name")).and_then(Value::as_str).unwrap_or("").to_string();
+                let java_type = r.get("javaType").or_else(|| r.get("java_type")).and_then(Value::as_str).unwrap_or("String").to_string();
+                let java_field = r.get("javaField").or_else(|| r.get("java_field")).and_then(Value::as_str).unwrap_or("").to_string();
+                let attr = r.get("attribute").map(|v| if v.is_string() { v.as_str().unwrap().to_string() } else { v.to_string() }).unwrap_or_else(|| "1".to_string());
+                let sort = r.get("sort").and_then(util::value_as_i64).unwrap_or((i + 1) as i64);
+                let _ = util::exec(&mut conn, "INSERT INTO wf_custom_rule (config_id, col_code, col_name, java_type, java_field, attribute, sort, create_by, create_time) VALUES (CAST($1 AS bigint), $2, $3, $4, $5, $6, CAST($7 AS integer), $8, now())", &[util::opt(cid), util::opt(&col_code), util::opt(&col_name), util::opt(&java_type), util::opt(&java_field), util::opt(&attr), util::opt(sort), util::opt(auth.user_id.to_string())]).await;
+            }
+            return Some(Ok(Json(ApiEnvelope::ok(flow_config_rules_json(&mut conn, cid).await))));
+        }
+        if action.is_empty() {
+            let model_id = body.get("modelId").or_else(|| body.get("model_id")).and_then(Value::as_str).unwrap_or("").to_string();
+            let node_key = body.get("nodeKey").or_else(|| body.get("node_key")).and_then(Value::as_str).unwrap_or("").to_string();
+            if model_id.is_empty() || node_key.is_empty() { return Some(Err(util::bad(Locale::Zh, "workflow.required_missing"))); }
+            let mut b2 = body.clone();
+            if let Some(o) = b2.as_object_mut() { o.insert("modelId".into(), json!(model_id)); o.insert("nodeKey".into(), json!(node_key)); }
+            return Some(insert_row(&mut conn, auth, "wf_flow_config", "id", &cols, &b2).await.map(|v| Json(ApiEnvelope::ok(v))));
+        }
     }
     if method == "POST" && first == "form" && segments.get(1).copied() == Some("addDeployForm") {
         let did = body.get("deployId").or_else(|| body.get("deploy_id")).and_then(Value::as_str).map(str::to_string).filter(|x| !x.is_empty()).or_else(|| body_id(body, "deploy_id").map(|v| v.to_string())).unwrap_or_default();
@@ -738,6 +818,14 @@ async fn instance_detail_json(conn: &mut sqlx::PgConnection, tenant: &str, insta
     let definition = fetch_by_pk(conn, "wf_bpmn_definition", "def_id", def_id).await.ok().flatten();
     let copies = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_copy WHERE instance_id = $1 ORDER BY copy_id DESC LIMIT 100) t", &[util::opt(&instance_id.to_string())]).await.unwrap_or_default();
     Some(json!({ "instance": inst, "tasks": tasks, "definition": definition, "copies": copies }))
+}
+
+async fn flow_config_rules_json(conn: &mut sqlx::PgConnection, id: i64) -> Value {
+    let config = fetch_by_pk(conn, "wf_flow_config", "id", id).await.ok().flatten().unwrap_or(Value::Null);
+    let operate = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_operate_rule WHERE config_id = CAST($1 AS bigint) ORDER BY sort NULLS LAST, id) t", &[util::opt(id)]).await.unwrap_or_default();
+    let custom = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_custom_rule WHERE config_id = CAST($1 AS bigint) ORDER BY sort NULLS LAST, id) t", &[util::opt(id)]).await.unwrap_or_default();
+    let defaults = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_default_operate ORDER BY sort NULLS LAST, id) t", &[]).await.unwrap_or_default();
+    json!({ "config": config, "operateRules": operate, "customRules": custom, "defaultOperates": defaults })
 }
 
 async fn create_task_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, instance_id: i64, node_id: &str, task_name: &str, assignee_id: i64) -> Result<Value, ApiError> {

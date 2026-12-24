@@ -1,5 +1,7 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 138 / 流程配置与规则（2026-12-25）：flowConfig CRUD/过滤、getConfigRule/editConfigRule 整表替换与级联删除真实化，`phase139_test.py` 25/0。
+
 > Day 137 / 任务高级动作与流程表单（2026-12-25）：加签/多人加签/跳转/人工任务/退回列表/首发起人/结束活动，按数据启动、ddtobpmn 与部署表单绑定真实落库，`phase138_test.py` 31/0。
 
 > Day 136 / 工作流查询与实例详情（2026-12-25）：流程/待办/认领/已办/抄送列表、实例详情、流程变量、操作历史、流程图与流程 XML 全部真实化，`phase137_test.py` 26/0。

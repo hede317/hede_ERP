@@ -298,6 +298,27 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
             return Some(Ok(Json(ApiEnvelope::ok(json!({ "processId": pid, "nodes": rows, "edges": [] })))));
         }
     }
+    if method == "GET" && first == "deploy" && segments.get(1).copied() == Some("form") {
+        let did = pct_decode(last);
+        let rows = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_deploy_form WHERE deploy_id = $1 ORDER BY form_key, node_key) t", &[util::opt(&did)]).await.unwrap_or_default();
+        return Some(Ok(Json(ApiEnvelope::ok(json!({ "deployId": did, "items": rows, "total": rows.len() })))));
+    }
+    if method == "GET" && first == "process" && segments.get(1).copied() == Some("getProcessForm") {
+        let mut did = qp(query_str, "deployId");
+        if did.is_empty() { did = qp(query_str, "definitionId"); }
+        if did.is_empty() { did = qp(query_str, "processDefId"); }
+        if did.is_empty() {
+            let iid: i64 = qp(query_str, "instanceId").parse().unwrap_or(0);
+            if let Some(inst) = fetch_instance(&mut conn, &auth.tenant_id, iid).await.ok().flatten() { did = inst.get("def_id").and_then(util::value_as_i64).map(|v| v.to_string()).unwrap_or_default(); }
+        }
+        let node = qp(query_str, "nodeKey");
+        let rows: Vec<Value> = if !node.is_empty() {
+            util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_deploy_form WHERE deploy_id = $1 AND node_key = $2 ORDER BY form_key) t", &[util::opt(&did), util::opt(&node)]).await.unwrap_or_default()
+        } else {
+            util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_deploy_form WHERE deploy_id = $1 ORDER BY node_key, form_key) t", &[util::opt(&did)]).await.unwrap_or_default()
+        };
+        return Some(Ok(Json(ApiEnvelope::ok(json!({ "deployId": did, "nodeKey": node, "items": rows, "total": rows.len() })))));
+    }
     if method == "GET" && (first == "model" || first == "deploy") {
         if (first == "model" && segments.get(1).copied() == Some("bpmnXml")) || (first == "deploy" && segments.get(1).copied() == Some("bpmnXml")) {
             let id: i64 = last.parse().unwrap_or(0);
@@ -437,8 +458,118 @@ pub async fn handle(state: &AppState, auth: &AuthContext, method: &str, path: &s
         if id <= 0 { return Some(Err(util::bad(Locale::Zh, "bill.not_found"))); }
         return Some(delete_row(&mut conn, table, pk, id, &cols).await.map(|v| Json(ApiEnvelope::ok(v))));
     }
+    if method == "POST" && first == "form" && segments.get(1).copied() == Some("addDeployForm") {
+        let did = body.get("deployId").or_else(|| body.get("deploy_id")).and_then(Value::as_str).map(str::to_string).filter(|x| !x.is_empty()).or_else(|| body_id(body, "deploy_id").map(|v| v.to_string())).unwrap_or_default();
+        let fkey = body.get("formKey").or_else(|| body.get("form_key")).and_then(Value::as_str).unwrap_or("").to_string();
+        if did.is_empty() || fkey.is_empty() { return Some(Err(util::bad(Locale::Zh, "workflow.required_missing"))); }
+        let nkey = body.get("nodeKey").or_else(|| body.get("node_key")).and_then(Value::as_str).unwrap_or("start").to_string();
+        let fname = body.get("formName").or_else(|| body.get("form_name")).and_then(Value::as_str).unwrap_or("").to_string();
+        let nname = body.get("nodeName").or_else(|| body.get("node_name")).and_then(Value::as_str).unwrap_or("").to_string();
+        let content = body.get("content").map(|v| if v.is_string() { v.as_str().unwrap().to_string() } else { v.to_string() }).unwrap_or_default();
+        let tname = body.get("tableName").or_else(|| body.get("table_name")).and_then(Value::as_str).map(str::to_string);
+        let _ = util::exec(&mut conn, "INSERT INTO wf_deploy_form (deploy_id, form_key, node_key, form_name, node_name, content, table_name) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (deploy_id, form_key, node_key) DO UPDATE SET form_name = EXCLUDED.form_name, node_name = EXCLUDED.node_name, content = EXCLUDED.content, table_name = EXCLUDED.table_name", &[util::opt(&did), util::opt(&fkey), util::opt(&nkey), util::opt(&fname), util::opt(&nname), util::opt(&content), util::opt(tname.unwrap_or_default())]).await;
+        let row = util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_deploy_form WHERE deploy_id = $1 AND form_key = $2 AND node_key = $3) t", &[util::opt(&did), util::opt(&fkey), util::opt(&nkey)]).await.ok().flatten().unwrap_or(Value::Null);
+        return Some(Ok(Json(ApiEnvelope::ok(row))));
+    }
+    if method == "POST" && first == "process" && segments.get(1).copied() == Some("startByDataId") {
+        let data_id = segments.get(2).copied().unwrap_or("").to_string();
+        let flow_ref = segments.get(3).copied().unwrap_or("").to_string();
+        let service_name = segments.get(4).copied().unwrap_or("").to_string();
+        let def = if let Ok(did) = flow_ref.parse::<i64>() {
+            util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_bpmn_definition WHERE tenant_id = $1 AND def_id = CAST($2 AS bigint) AND COALESCE(del_flag,'0') = '0') t", &[util::opt(&auth.tenant_id), util::opt(did)]).await.ok().flatten()
+        } else {
+            util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_bpmn_definition WHERE tenant_id = $1 AND def_key = $2 AND COALESCE(del_flag,'0') = '0' ORDER BY (status = 'ACTIVE') DESC, version DESC, def_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&flow_ref)]).await.ok().flatten()
+        };
+        let def = match def { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+        let def_id = def.get("def_id").and_then(util::value_as_i64).unwrap_or(0);
+        let def_key = def.get("def_key").and_then(Value::as_str).unwrap_or("").to_string();
+        let inst_id = match next_id(&mut conn, "wf_bpmn_instance", "instance_id").await { Ok(v) => v, Err(e) => return Some(Err(ApiError::from(e))) };
+        let vars = body.get("variables").cloned().unwrap_or_else(|| json!({}));
+        let vars_str = if vars.is_string() { vars.as_str().unwrap().to_string() } else { vars.to_string() };
+        let bkey = if data_id.is_empty() { format!("biz-{}", inst_id) } else { data_id.clone() };
+        let _ = util::exec(&mut conn, "INSERT INTO wf_bpmn_instance (instance_id, tenant_id, def_id, def_key, business_key, current_node_id, status, variables, starter_id, starter_name, create_time) VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, 'start', 'RUNNING', CAST($6 AS jsonb), CAST($7 AS bigint), $8, now())", &[util::opt(inst_id), util::opt(&auth.tenant_id), util::opt(def_id), util::opt(&def_key), util::opt(&bkey), util::opt(vars_str), util::opt(auth.user_id), util::opt(&auth.user_name)]).await;
+        let mut row = fetch_instance(&mut conn, &auth.tenant_id, inst_id).await.ok().flatten().unwrap_or(Value::Null);
+        if let Some(o) = row.as_object_mut() { o.insert("serviceName".into(), json!(service_name)); o.insert("dataId".into(), json!(data_id)); }
+        return Some(Ok(Json(ApiEnvelope::ok(row))));
+    }
+    if method == "POST" && first == "process" && segments.get(1).copied() == Some("ddtobpmn") {
+        let v = body.get("bpmnJson").or_else(|| body.get("bpmn_json")).or_else(|| body.get("flowData")).cloned().unwrap_or(Value::Null);
+        let s = if v.is_string() { v.as_str().unwrap().to_string() } else if v.is_null() { String::new() } else { v.to_string() };
+        if s.is_empty() { return Some(Err(util::bad(Locale::Zh, "workflow.invalid_json"))); }
+        let parsed: Value = match serde_json::from_str(&s) { Ok(x) => x, Err(_) => return Some(Err(util::bad(Locale::Zh, "workflow.invalid_json"))) };
+        let nodes = parsed.get("nodes").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
+        let edges = parsed.get("edges").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
+        return Some(Ok(Json(ApiEnvelope::ok(json!({ "converted": true, "nodeCount": nodes, "edgeCount": edges, "bpmnJson": s })))));
+    }
     if method == "POST" && first == "task" {
         let action = segments.get(1).copied().unwrap_or("");
+        if action == "addSign" || action == "multiInstanceAddSign" || action == "jump" || action == "userTask" || action == "returnList" || action == "isFirstInitiator" || action == "deleteActivityAndJoin" {
+            if action == "addSign" || action == "multiInstanceAddSign" {
+                let tid = body_id(body, "task_id").unwrap_or(0);
+                let task = match fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+                let iid = task.get("instance_id").and_then(util::value_as_i64).unwrap_or(0);
+                let node = body.get("nodeId").or_else(|| body.get("node_id")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("{}_add", task.get("node_id").and_then(Value::as_str).unwrap_or("task")));
+                let tname = format!("{}-加签", task.get("task_name").and_then(Value::as_str).unwrap_or("任务"));
+                let mut assignees: Vec<i64> = Vec::new();
+                if action == "multiInstanceAddSign" {
+                    if let Some(arr) = body.get("assigneeIds").or_else(|| body.get("assignee_ids")).or_else(|| body.get("userIds")).and_then(Value::as_array) { assignees = arr.iter().filter_map(util::value_as_i64).filter(|x| *x > 0).collect(); }
+                }
+                if assignees.is_empty() { let a = body_id(body, "assignee_id").unwrap_or(0); if a > 0 { assignees.push(a); } }
+                if assignees.is_empty() { return Some(Err(util::bad(Locale::Zh, "workflow.assignee_required"))); }
+                let mut created = Vec::new();
+                for a in assignees {
+                    let row = match create_task_row(&mut conn, &auth, iid, &node, &tname, a).await { Ok(v) => v, Err(e) => return Some(Err(e)) };
+                    created.push(row);
+                }
+                if action == "addSign" { return Some(Ok(Json(ApiEnvelope::ok(created.into_iter().next().unwrap_or(Value::Null))))); }
+                let n = created.len();
+                return Some(Ok(Json(ApiEnvelope::ok(json!({ "created": n, "items": created })))));
+            }
+            if action == "jump" {
+                let tid = body_id(body, "task_id").unwrap_or(0);
+                let _task = match fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+                let target = body.get("targetNodeId").or_else(|| body.get("target_node_id")).or_else(|| body.get("nodeId")).or_else(|| body.get("node_id")).and_then(Value::as_str).unwrap_or("").to_string();
+                if target.is_empty() { return Some(Err(util::bad(Locale::Zh, "workflow.required_missing"))); }
+                let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET node_id = $2, status = 'PENDING', decision = NULL, comment = NULL, complete_time = NULL, complete_by = NULL WHERE tenant_id = $1 AND task_id = CAST($3 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(&target), util::opt(tid)]).await;
+                let row = fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten().unwrap_or(Value::Null);
+                return Some(Ok(Json(ApiEnvelope::ok(row))));
+            }
+            if action == "userTask" {
+                let iid = body_id(body, "instance_id").unwrap_or(0);
+                if iid <= 0 || fetch_instance(&mut conn, &auth.tenant_id, iid).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+                let assignee = body_id(body, "assignee_id").unwrap_or(0);
+                if assignee <= 0 { return Some(Err(util::bad(Locale::Zh, "workflow.assignee_required"))); }
+                let node = body.get("nodeId").or_else(|| body.get("node_id")).and_then(Value::as_str).unwrap_or("userTask").to_string();
+                let name = body.get("taskName").or_else(|| body.get("task_name")).and_then(Value::as_str).unwrap_or("人工任务").to_string();
+                let row = match create_task_row(&mut conn, &auth, iid, &node, &name, assignee).await { Ok(v) => v, Err(e) => return Some(Err(e)) };
+                return Some(Ok(Json(ApiEnvelope::ok(row))));
+            }
+            if action == "returnList" {
+                let tid = body_id(body, "task_id").unwrap_or(0);
+                let iid = if tid > 0 {
+                    let task = match fetch_by_pk(&mut conn, table, pk, tid).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+                    task.get("instance_id").and_then(util::value_as_i64).unwrap_or(0)
+                } else { body_id(body, "instance_id").unwrap_or(0) };
+                if iid <= 0 || fetch_instance(&mut conn, &auth.tenant_id, iid).await.ok().flatten().is_none() { return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))); }
+                let rows = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT task_id, instance_id, node_id, task_name, assignee_id, assignee_name, status, decision, complete_time FROM wf_bpmn_task WHERE tenant_id = $1 AND instance_id = CAST($2 AS bigint) ORDER BY task_id) t", &[util::opt(&auth.tenant_id), util::opt(iid)]).await.unwrap_or_default();
+                return Some(Ok(Json(ApiEnvelope::ok(json!({ "instanceId": iid, "items": rows, "total": rows.len() })))));
+            }
+            if action == "isFirstInitiator" {
+                let data_id = pct_decode(last);
+                let inst = util::one(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_bpmn_instance WHERE tenant_id = $1 AND business_key = $2 ORDER BY instance_id ASC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&data_id)]).await.ok().flatten();
+                let inst = match inst { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+                let sid = inst.get("starter_id").and_then(util::value_as_i64).unwrap_or(0);
+                return Some(Ok(Json(ApiEnvelope::ok(json!({ "dataId": data_id, "instanceId": inst.get("instance_id"), "starterId": sid, "firstInitiator": sid == auth.user_id })))));
+            }
+            // deleteActivityAndJoin
+            let iid: i64 = last.parse().unwrap_or(0);
+            let inst = match fetch_instance(&mut conn, &auth.tenant_id, iid).await.ok().flatten() { Some(v) => v, None => return Some(Err(util::not_found(Locale::Zh, "bill.not_found"))) };
+            let cancelled: i64 = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT task_id FROM wf_bpmn_task WHERE tenant_id = $1 AND instance_id = CAST($2 AS bigint) AND status IN ('PENDING','CLAIMED')) t", &[util::opt(&auth.tenant_id), util::opt(iid)]).await.unwrap_or_default().len() as i64;
+            let _ = util::exec(&mut conn, "UPDATE wf_bpmn_task SET status = 'CANCELLED' WHERE tenant_id = $1 AND instance_id = CAST($2 AS bigint) AND status IN ('PENDING','CLAIMED')", &[util::opt(&auth.tenant_id), util::opt(iid)]).await;
+            let _ = util::exec(&mut conn, "UPDATE wf_bpmn_instance SET status = 'STOPPED', end_time = now() WHERE tenant_id = $1 AND instance_id = CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(iid)]).await;
+            let row = fetch_instance(&mut conn, &auth.tenant_id, iid).await.ok().flatten().unwrap_or(Value::Null);
+            return Some(Ok(Json(ApiEnvelope::ok(json!({ "instanceId": iid, "cancelledTasks": cancelled, "instance": inst, "status": row.get("status"), "endTime": row.get("end_time") })))));
+        }
         let task_id = body_id(body, "task_id").or_else(|| {
             if segments.len() >= 3 && segments[2].chars().all(|c| c.is_ascii_digit()) { segments[2].parse::<i64>().ok() } else { last.parse::<i64>().ok() }
         }).unwrap_or(0);
@@ -607,6 +738,13 @@ async fn instance_detail_json(conn: &mut sqlx::PgConnection, tenant: &str, insta
     let definition = fetch_by_pk(conn, "wf_bpmn_definition", "def_id", def_id).await.ok().flatten();
     let copies = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_copy WHERE instance_id = $1 ORDER BY copy_id DESC LIMIT 100) t", &[util::opt(&instance_id.to_string())]).await.unwrap_or_default();
     Some(json!({ "instance": inst, "tasks": tasks, "definition": definition, "copies": copies }))
+}
+
+async fn create_task_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, instance_id: i64, node_id: &str, task_name: &str, assignee_id: i64) -> Result<Value, ApiError> {
+    let tid = next_id(conn, "wf_bpmn_task", "task_id").await?;
+    let aname = format!("user-{}", assignee_id);
+    let _ = util::exec(conn, "INSERT INTO wf_bpmn_task (task_id, tenant_id, instance_id, node_id, task_name, assignee_id, assignee_name, status, create_time) VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, CAST($6 AS bigint), $7, 'PENDING', now())", &[util::opt(tid), util::opt(&auth.tenant_id), util::opt(instance_id), util::opt(node_id), util::opt(task_name), util::opt(assignee_id), util::opt(&aname)]).await;
+    fetch_by_pk(conn, "wf_bpmn_task", "task_id", tid).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
 }
 
 async fn fetch_instance(conn: &mut sqlx::PgConnection, tenant: &str, instance_id: i64) -> Result<Option<Value>, ApiError> {

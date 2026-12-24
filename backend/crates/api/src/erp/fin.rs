@@ -138,8 +138,8 @@ static VOUCHER: BillSpec = BillSpec {
     actions: &[],
 };
 
-crate::master_api!(VOUCHER, gl_voucher_list, gl_voucher_get, gl_voucher_create,
-    gl_voucher_update, gl_voucher_remove, gl_voucher_export);
+crate::scoped_master_api!(VOUCHER, gl_voucher_list, gl_voucher_get, gl_voucher_create,
+    gl_voucher_update, gl_voucher_remove, gl_voucher_export, "gl_voucher", "create_by");
 
 pub async fn gl_voucher_post(
     State(state): State<AppState>,
@@ -147,11 +147,12 @@ pub async fn gl_voucher_post(
     Path(voucher_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    let _ = (headers, auth);
+    let locale = locale::resolve(&headers, None);
     let mut conn = state.pool.acquire().await?;
+    bill::ensure_scoped_access(&mut conn, &state.pool, locale, &VOUCHER, voucher_id, &auth.tenant_id, &auth, "gl_voucher", "create_by", "create_dept").await?;
     let status = util::scalar(&mut conn, "SELECT status::text FROM gl_voucher WHERE voucher_id = CAST($1 AS bigint)", &[util::opt(voucher_id)]).await?.unwrap_or_default();
     if status != "DRAFT" {
-        return Err(util::bad(locale::resolve(&HeaderMap::new(), None), "fin.invalid_status"));
+        return Err(util::bad(locale, "fin.invalid_status"));
     }
     util::exec(&mut conn, "UPDATE gl_voucher SET status = 'POSTED', posted_time = now(), update_time = now() WHERE voucher_id = CAST($1 AS bigint)", &[util::opt(voucher_id)]).await?;
     Ok(Json(ApiEnvelope::ok(json!({ "voucherId": voucher_id, "status": "POSTED" }))))
@@ -162,8 +163,9 @@ pub async fn gl_voucher_unpost(
     Path(voucher_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    let _ = auth;
+    let locale = locale::resolve(&HeaderMap::new(), None);
     let mut conn = state.pool.acquire().await?;
+    bill::ensure_scoped_access(&mut conn, &state.pool, locale, &VOUCHER, voucher_id, &auth.tenant_id, &auth, "gl_voucher", "create_by", "create_dept").await?;
     util::exec(&mut conn, "UPDATE gl_voucher SET status = 'DRAFT', posted_time = NULL, update_time = now() WHERE voucher_id = CAST($1 AS bigint) AND status = 'POSTED'", &[util::opt(voucher_id)]).await?;
     Ok(Json(ApiEnvelope::ok(json!({ "voucherId": voucher_id, "status": "DRAFT" }))))
 }
@@ -173,8 +175,9 @@ pub async fn gl_voucher_cancel(
     Path(voucher_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    let _ = auth;
+    let locale = locale::resolve(&HeaderMap::new(), None);
     let mut conn = state.pool.acquire().await?;
+    bill::ensure_scoped_access(&mut conn, &state.pool, locale, &VOUCHER, voucher_id, &auth.tenant_id, &auth, "gl_voucher", "create_by", "create_dept").await?;
     util::exec(&mut conn, "UPDATE gl_voucher SET status = 'CANCELLED', update_time = now() WHERE voucher_id = CAST($1 AS bigint) AND status = 'DRAFT'", &[util::opt(voucher_id)]).await?;
     Ok(Json(ApiEnvelope::ok(json!({ "voucherId": voucher_id, "status": "CANCELLED" }))))
 }
@@ -469,14 +472,22 @@ static RECEIPT: BillSpec = BillSpec {
     extra_select: "", search: "(CAST($1 AS text) IS NULL OR receipt_no ILIKE '%' || $1 || '%' OR COALESCE(payer_name, '') ILIKE '%' || $1 || '%' OR COALESCE(remark, '') ILIKE '%' || $1 || '%')",
     lookups: &[], fields: RECEIPT_FIELDS, lines: None, sums: &[], actions: RECEIPT_ACTIONS,
 };
-crate::master_api!(RECEIPT, fin_receipt_list, fin_receipt_get, fin_receipt_create,
-    fin_receipt_update, fin_receipt_remove, fin_receipt_export);
+crate::scoped_master_api!(RECEIPT, fin_receipt_list, fin_receipt_get, fin_receipt_create,
+    fin_receipt_update, fin_receipt_remove, fin_receipt_export, "fin_receipt", "create_by");
 
 pub async fn fin_receipt_confirm(State(state): State<AppState>, Path(receipt_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
-    bill::action(State(state), HeaderMap::new(), Query(ListQuery::default()), receipt_id, "confirm", &RECEIPT, &auth.tenant_id).await
+    let headers = HeaderMap::new();
+    let mut conn = state.pool.acquire().await?;
+    bill::ensure_scoped_access(&mut conn, &state.pool, locale::resolve(&headers, None), &RECEIPT, receipt_id, &auth.tenant_id, &auth, "fin_receipt", "create_by", "create_dept").await?;
+    drop(conn);
+    bill::action(State(state), headers, Query(ListQuery::default()), receipt_id, "confirm", &RECEIPT, &auth.tenant_id).await
 }
 pub async fn fin_receipt_cancel(State(state): State<AppState>, Path(receipt_id): Path<i64>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
-    bill::action(State(state), HeaderMap::new(), Query(ListQuery::default()), receipt_id, "cancel", &RECEIPT, &auth.tenant_id).await
+    let headers = HeaderMap::new();
+    let mut conn = state.pool.acquire().await?;
+    bill::ensure_scoped_access(&mut conn, &state.pool, locale::resolve(&headers, None), &RECEIPT, receipt_id, &auth.tenant_id, &auth, "fin_receipt", "create_by", "create_dept").await?;
+    drop(conn);
+    bill::action(State(state), headers, Query(ListQuery::default()), receipt_id, "cancel", &RECEIPT, &auth.tenant_id).await
 }
 pub async fn fin_receipt_partner_options(State(state): State<AppState>, Extension(auth): Extension<AuthContext>) -> ApiResult<Value> {
     let mut conn = state.pool.acquire().await?;

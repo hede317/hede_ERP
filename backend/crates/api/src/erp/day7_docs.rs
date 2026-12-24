@@ -206,7 +206,7 @@ static PAY_ORDER: BillSpec = BillSpec {
     actions: PAY_ACTIONS,
 };
 
-bill_api!(IQC, iqc_list, iqc_get, iqc_create, iqc_update, iqc_remove, iqc_action);
+crate::scoped_bill_api!(IQC, iqc_list, iqc_get, iqc_create, iqc_update, iqc_remove, iqc_action, "qc_iqc", "create_by");
 
 fn json_text(body: &Value, camel_key: &str, snake_key: &str) -> Option<String> {
     match body.get(camel_key).or_else(|| body.get(snake_key)) {
@@ -270,7 +270,7 @@ pub async fn iqc_create_auto(
             }
         }
     }
-    crate::erp::bill::create(State(state), headers, Query(query), body, &IQC, &auth.tenant_id).await
+    crate::erp::bill::create_scoped(State(state), headers, Query(query), body, &IQC, &auth.tenant_id, &auth, "create_by").await
 }
 
 /// Day 101：IQC AQL 判定（POST /api/v1/erp/qc/iqcs/{id}/judge，body 可带 `defectQty` / `inspectorName`）。
@@ -287,6 +287,7 @@ pub async fn iqc_judge(
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
+    crate::erp::bill::ensure_scoped_access(conn, &state.pool, locale, &IQC, id, &auth.tenant_id, &auth, "qc_iqc", "create_by", "create_dept").await?;
     let Some(row) = util::one(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT iqc_id, status, quantity::text AS quantity, sample_qty::text AS sample_qty, \
@@ -336,7 +337,7 @@ pub async fn iqc_judge(
     tx.commit().await?;
     Ok(Json(ApiEnvelope::ok(updated)))
 }
-bill_api!(EQUIPMENT, equipment_list, equipment_get, equipment_create, equipment_update, equipment_remove, equipment_action);
+crate::scoped_bill_api!(EQUIPMENT, equipment_list, equipment_get, equipment_create, equipment_update, equipment_remove, equipment_action, "eq_equipment", "create_by");
 bill_api!(IOT_DEVICE, iot_list, iot_get, iot_create, iot_update, iot_remove, iot_action);
 bill_api!(AI_DOC, aidoc_list, aidoc_get, aidoc_create, aidoc_update, aidoc_remove, aidoc_action);
 bill_api!(IM_MESSAGE, im_list, im_get, im_create, im_update, im_remove, im_action);

@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 116 / 数据作用域扩表第三轮（财务/质检/设备 7 表）（2026-12-24）：
+> 1）新增通用宏 `scoped_master_api!`（body 主键 + 导出）与 `scoped_bill_api!`（路径主键 + action），`bill.rs` 补 `update_scoped`/`action_scoped` 并开放 crate 内 `ensure_scoped_access`；
+> 2）接入 `gl_voucher`、`fin_receipt`、`fa_asset`、`qc_iqc`、`qc_ipqc`、`qc_oqc`、`eq_equipment` 共 7 表，归属 `create_by`/`create_dept`；
+> 3）创建按当前用户写归属；凭证过账/反过账/取消、收款确认/取消、资产处置、IQC/IPQC/OQC 判定均在动作前校验归属；
+> 4）新增 `backend/tools/phase117_test.py`（114 项），覆盖 7 表 SELF/ALL 列表 total、详情/改/删越权 403、创建归属 2|103、admin、404、6 个自定义动作 403 与 2 个 scoped 导出；默认 `--to` 更新为 117；
+> 仍待深化：其余业务模块扩表、单据动作接口扩展、按钮权限后端强制补漏。
+
 > Day 115 / 数据作用域访问闭环（详情/更新/删除）（2026-12-24）：
 > 1）`bill.rs` 新增 `ensure_scoped_access`（404 先判存在、再按 ALL 放行或归属人/部门匹配，不命中 403 `auth.forbidden`）；
 > 2）新增 `get_scoped`/`update_root_scoped`/`remove_many_scoped`；批量删除先全量校验，越权任一 ID 即整体拒绝、不部分删除；

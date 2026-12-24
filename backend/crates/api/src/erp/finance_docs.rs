@@ -65,4 +65,4 @@ pub(crate) static ASSET: BillSpec = BillSpec {
 };
 
 bill_api!(RATE, rate_list, rate_get, rate_create, rate_update, rate_remove, rate_action);
-bill_api!(ASSET, asset_list, asset_get, asset_create, asset_update, asset_remove, asset_action);
+crate::scoped_bill_api!(ASSET, asset_list, asset_get, asset_create, asset_update, asset_remove, asset_action, "fa_asset", "create_by");

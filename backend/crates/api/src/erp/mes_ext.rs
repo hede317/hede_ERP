@@ -166,8 +166,8 @@ static ANDON: BillSpec = BillSpec {
     actions: ANDON_ACTIONS,
 };
 
-bill_api!(IPQC, ipqc_list, ipqc_get, ipqc_create, ipqc_update, ipqc_remove, ipqc_action);
-bill_api!(OQC, oqc_list, oqc_get, oqc_create, oqc_update, oqc_remove, oqc_action);
+crate::scoped_bill_api!(IPQC, ipqc_list, ipqc_get, ipqc_create, ipqc_update, ipqc_remove, ipqc_action, "qc_ipqc", "create_by");
+crate::scoped_bill_api!(OQC, oqc_list, oqc_get, oqc_create, oqc_update, oqc_remove, oqc_action, "qc_oqc", "create_by");
 bill_api!(
     EQ_INSPECTION,
     eqinspection_list,
@@ -360,7 +360,7 @@ pub async fn ipqc_create_auto(
             }
         }
     }
-    super::bill::create(State(state), headers, Query(query), body, &IPQC, &auth.tenant_id).await
+    super::bill::create_scoped(State(state), headers, Query(query), body, &IPQC, &auth.tenant_id, &auth, "create_by").await
 }
 
 /// Day 111：OQC 创建（AQL 抽样联动）——未显式提供 sampleQty 且未关闭 autoAql 时，
@@ -382,7 +382,7 @@ pub async fn oqc_create_auto(
             }
         }
     }
-    super::bill::create(State(state), headers, Query(query), body, &OQC, &auth.tenant_id).await
+    super::bill::create_scoped(State(state), headers, Query(query), body, &OQC, &auth.tenant_id, &auth, "create_by").await
 }
 
 /// Day 111：IPQC AQL 判定（POST /api/v1/erp/qc/ipqc/{id}/judge）。
@@ -399,6 +399,7 @@ pub async fn ipqc_judge(
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
+    super::bill::ensure_scoped_access(conn, &state.pool, locale, &IPQC, id, &auth.tenant_id, &auth, "qc_ipqc", "create_by", "create_dept").await?;
     let Some(row) = util::one(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT ipqc_id, status, sample_qty::text AS sample_qty, defect_qty::text AS defect_qty, \
@@ -467,6 +468,7 @@ pub async fn oqc_judge(
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
+    super::bill::ensure_scoped_access(conn, &state.pool, locale, &OQC, id, &auth.tenant_id, &auth, "qc_oqc", "create_by", "create_dept").await?;
     let Some(row) = util::one(
         conn,
         "SELECT row_to_json(t)::text FROM (SELECT oqc_id, status, sample_qty::text AS sample_qty, defect_qty::text AS defect_qty, \

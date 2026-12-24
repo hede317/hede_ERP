@@ -1271,8 +1271,132 @@ macro_rules! bill_api {
 }
 
 
+// ---------------------------------------------------------------------------
+// Day 116：可复用行级作用域 API 宏（第三轮扩表：财务 / 质检 / 设备）
+// ---------------------------------------------------------------------------
+
+/// 主键在 body 的 BillSpec 资源（如会计凭证、收款单）：list/get/create/update/remove/export 全链路带作用域。
+#[macro_export]
+macro_rules! scoped_master_api {
+    ($spec:ident, $list:ident, $get:ident, $create:ident, $update:ident, $remove:ident, $export:ident, $resource:expr, $owner:expr) => {
+        pub async fn $list(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::list_scoped(axum::extract::State(state), headers, axum::extract::Query(query), &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+        pub async fn $get(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Path(id): axum::extract::Path<i64>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::get_scoped(axum::extract::State(state), headers, axum::extract::Query(query), id, &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+        pub async fn $create(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+            axum::Json(body): axum::Json<serde_json::Value>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::create_scoped(axum::extract::State(state), headers, axum::extract::Query(query), body, &$spec, &auth.tenant_id, &auth, $owner).await
+        }
+        pub async fn $update(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+            axum::Json(body): axum::Json<serde_json::Value>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::update_root_scoped(axum::extract::State(state), headers, axum::extract::Query(query), body, &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+        pub async fn $remove(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Path(ids): axum::extract::Path<String>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::remove_many_scoped(axum::extract::State(state), headers, axum::extract::Query(query), ids, &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+        pub async fn $export(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+        ) -> Result<axum::response::Response, crate::error::ApiError> {
+            crate::erp::bill::export_scoped(axum::extract::State(state), headers, axum::extract::Query(query), &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+    };
+}
+
+/// 主键在路径的 BillSpec 资源（如固定资产、IQC/IPQC/OQC、设备台账）：list/get/create/update/remove/action 全链路带作用域。
+#[macro_export]
+macro_rules! scoped_bill_api {
+    ($spec:ident, $list:ident, $get:ident, $create:ident, $update:ident, $remove:ident, $action:ident, $resource:expr, $owner:expr) => {
+        pub async fn $list(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::list_scoped(axum::extract::State(state), headers, axum::extract::Query(query), &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+        pub async fn $get(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Path(id): axum::extract::Path<i64>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::get_scoped(axum::extract::State(state), headers, axum::extract::Query(query), id, &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+        pub async fn $create(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+            axum::Json(body): axum::Json<serde_json::Value>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::create_scoped(axum::extract::State(state), headers, axum::extract::Query(query), body, &$spec, &auth.tenant_id, &auth, $owner).await
+        }
+        pub async fn $update(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Path(id): axum::extract::Path<i64>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+            axum::Json(body): axum::Json<serde_json::Value>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::update_scoped(axum::extract::State(state), headers, axum::extract::Query(query), id, body, &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+        pub async fn $remove(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Path(id): axum::extract::Path<i64>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::remove_many_scoped(axum::extract::State(state), headers, axum::extract::Query(query), id.to_string(), &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+        pub async fn $action(
+            axum::extract::State(state): axum::extract::State<crate::routes::AppState>,
+            headers: axum::http::HeaderMap,
+            axum::extract::Query(query): axum::extract::Query<crate::erp::util::ListQuery>,
+            axum::extract::Path((id, action)): axum::extract::Path<(i64, String)>,
+            axum::extract::Extension(auth): axum::extract::Extension<crate::rbac::AuthContext>,
+        ) -> crate::error::ApiResult<serde_json::Value> {
+            crate::erp::bill::action_scoped(axum::extract::State(state), headers, axum::extract::Query(query), id, &action, &$spec, &auth.tenant_id, &auth, $resource, $owner, "create_dept").await
+        }
+    };
+}
+
 /// Day 115：单据级作用域校验——记录存在但不在当前用户数据作用域内返回 403 auth.forbidden，不存在返回 404 bill.not_found。
-async fn ensure_scoped_access(
+pub(crate) async fn ensure_scoped_access(
     conn: &mut PgConnection,
     pool: &sqlx::PgPool,
     locale: Locale,
@@ -1548,4 +1672,46 @@ pub async fn remove_many_scoped(
     }
     drop(conn);
     remove_many(State(state), headers, query, ids, spec, tenant).await
+}
+
+/// Day 116：按路径主键更新 + 行级数据作用域校验（适用于 PUT /xxx/{id} 的 BillSpec 资源）。
+pub async fn update_scoped(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    id: i64,
+    body: Value,
+    spec: &'static BillSpec,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    resource: &str,
+    owner_col: &str,
+    dept_col: &str,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    ensure_scoped_access(&mut conn, &state.pool, locale, spec, id, tenant, auth, resource, owner_col, dept_col).await?;
+    drop(conn);
+    update(State(state), headers, query, id, body, spec, tenant).await
+}
+
+/// Day 116：单据状态动作 + 行级数据作用域校验（先校验归属，再执行动作）。
+pub async fn action_scoped(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    query: Query<ListQuery>,
+    id: i64,
+    action_name: &str,
+    spec: &'static BillSpec,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    resource: &str,
+    owner_col: &str,
+    dept_col: &str,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut conn = state.pool.acquire().await?;
+    ensure_scoped_access(&mut conn, &state.pool, locale, spec, id, tenant, auth, resource, owner_col, dept_col).await?;
+    drop(conn);
+    action(State(state), headers, query, id, action_name, spec, tenant).await
 }

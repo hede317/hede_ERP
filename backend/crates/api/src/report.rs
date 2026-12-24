@@ -37,6 +37,9 @@ pub fn router() -> Router<AppState> {
         .route("/report/bootstrap", post(dispatch))
         .route("/report/catalogs", get(dispatch))
         .route("/report/catalogs", post(dispatch))
+        .route("/report/catalogs/{id}", get(dispatch))
+        .route("/report/catalogs/{id}", put(dispatch))
+        .route("/report/catalogs/{id}", delete(dispatch))
         .route("/report/dashboards", get(dispatch))
         .route("/report/dashboards", post(dispatch))
         .route("/report/dashboards/favorites", get(dispatch))
@@ -181,7 +184,10 @@ async fn handle_report(
         return subscriptions_response(state, auth, method, rel, query, body).await;
     }
     if first == "acl" {
-        return Ok(Json(ApiEnvelope::ok(json!({ "acl": [], "path": rel }))));
+        return acl_response(state, auth, method, rel, body).await;
+    }
+    if first == "catalogs" {
+        return catalogs_response(state, auth, method, rel, query, body).await;
     }
     if first == "bootstrap" {
         return Ok(Json(ApiEnvelope::ok(json!({ "bootstrapped": true, "catalogs": 0 }))));
@@ -1515,6 +1521,143 @@ async fn subscriptions_response(
             
             .bind(&auth.tenant_id).bind(&status).bind(sub_id).execute(&mut *conn).await?;
         return Ok(Json(ApiEnvelope::ok(fetch_subscription_row(&mut conn, &auth.tenant_id, sub_id).await?.unwrap_or(Value::Null))));
+    }
+    Err(util::bad(Locale::Zh, "report.route_not_supported"))
+}
+
+// ==================== Day 129：报表目录真实 CRUD 与资源 ACL 真实读写 ====================
+
+async fn fetch_catalog_row(conn: &mut sqlx::PgConnection, tenant: &str, catalog_id: i64) -> Result<Option<Value>, ApiError> {
+    util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_catalog WHERE tenant_id = $1 AND catalog_id = CAST($2 AS bigint)) t",
+        &[util::opt(tenant), util::opt(catalog_id)]).await.map_err(ApiError::from)
+}
+
+async fn catalogs_response(
+    state: &AppState,
+    auth: &AuthContext,
+    method: &str,
+    rel: &str,
+    _query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await?;
+    let segments: Vec<&str> = rel.split('/').collect();
+    if segments.len() == 1 && method == "GET" {
+        let items = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_catalog WHERE tenant_id = $1 ORDER BY sort_order ASC, catalog_id ASC) t",
+            &[util::opt(&auth.tenant_id)]).await?;
+        let total = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total}))));
+    }
+    if segments.len() == 1 && method == "POST" {
+        let name = body_text(body, &["name"]).unwrap_or_default();
+        if name.trim().is_empty() { return Err(util::bad(Locale::Zh, "report.catalog.name_required")); }
+        let parent_id = body_i64(body, &["parentId", "parent_id"]).unwrap_or(0);
+        if parent_id > 0 {
+            let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rpt_catalog WHERE tenant_id = $1 AND catalog_id = CAST($2 AS bigint)")
+                .bind(&auth.tenant_id).bind(parent_id).fetch_one(&mut *conn).await?;
+            if exists == 0 { return Err(util::not_found(Locale::Zh, "report.catalog.parent_not_found")); }
+        }
+        let sort_order = body_i64(body, &["sortOrder", "sort_order"]).unwrap_or(0) as i32;
+        let status = body_text(body, &["status"]).unwrap_or_else(|| "ACTIVE".to_string());
+        if !["ACTIVE", "DISABLED"].contains(&status.as_str()) { return Err(util::bad(Locale::Zh, "report.invalid_status")); }
+        let id = next_table_id(&mut conn, "SELECT COALESCE(MAX(catalog_id), 0) + 1 FROM rpt_catalog").await?;
+        sqlx::query("INSERT INTO rpt_catalog (catalog_id, parent_id, name, sort_order, status, tenant_id, create_dept, create_by, create_time, update_by, update_time) \
+            VALUES (CAST($1 AS bigint), CAST($2 AS bigint), $3, $4, $5, $6, CAST($7 AS bigint), CAST($7 AS bigint), now(), CAST($7 AS bigint), now())")
+            .bind(id).bind(parent_id).bind(&name).bind(sort_order).bind(&status).bind(&auth.tenant_id).bind(&auth.user_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(fetch_catalog_row(&mut conn, &auth.tenant_id, id).await?.unwrap_or(Value::Null))));
+    }
+    let Some(catalog_id) = path_id(&segments, 1) else { return Err(util::not_found(Locale::Zh, "bill.not_found")); };
+    let existing = fetch_catalog_row(&mut conn, &auth.tenant_id, catalog_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    if segments.len() == 2 && method == "GET" {
+        let children = util::rows(&mut conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM rpt_catalog WHERE tenant_id = $1 AND parent_id = CAST($2 AS bigint) ORDER BY sort_order ASC, catalog_id ASC) t",
+            &[util::opt(&auth.tenant_id), util::opt(catalog_id)]).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"catalog": existing, "children": children}))));
+    }
+    if segments.len() == 2 && method == "PUT" {
+        let name = body_text(body, &["name"]).unwrap_or_else(|| existing.get("name").and_then(Value::as_str).unwrap_or("").to_string());
+        if name.trim().is_empty() { return Err(util::bad(Locale::Zh, "report.catalog.name_required")); }
+        let parent_id = body_i64(body, &["parentId", "parent_id"]).unwrap_or_else(|| existing.get("parent_id").and_then(Value::as_i64).unwrap_or(0));
+        if parent_id == catalog_id { return Err(util::bad(Locale::Zh, "report.catalog.cycle")); }
+        if parent_id > 0 {
+            let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rpt_catalog WHERE tenant_id = $1 AND catalog_id = CAST($2 AS bigint)")
+                .bind(&auth.tenant_id).bind(parent_id).fetch_one(&mut *conn).await?;
+            if exists == 0 { return Err(util::not_found(Locale::Zh, "report.catalog.parent_not_found")); }
+            // 防止移动到后代目录形成环
+            let mut cur = parent_id; let mut guard = 0;
+            while cur > 0 && guard < 64 {
+                if cur == catalog_id { return Err(util::bad(Locale::Zh, "report.catalog.cycle")); }
+                let p: Option<i64> = sqlx::query_scalar("SELECT parent_id FROM rpt_catalog WHERE tenant_id = $1 AND catalog_id = CAST($2 AS bigint)")
+                    .bind(&auth.tenant_id).bind(cur).fetch_optional(&mut *conn).await?;
+                cur = p.unwrap_or(0); guard += 1;
+            }
+        }
+        let sort_order = body_i64(body, &["sortOrder", "sort_order"]).unwrap_or_else(|| existing.get("sort_order").and_then(Value::as_i64).unwrap_or(0)) as i32;
+        let status = body_text(body, &["status"]).unwrap_or_else(|| existing.get("status").and_then(Value::as_str).unwrap_or("ACTIVE").to_string());
+        if !["ACTIVE", "DISABLED"].contains(&status.as_str()) { return Err(util::bad(Locale::Zh, "report.invalid_status")); }
+        sqlx::query("UPDATE rpt_catalog SET parent_id = CAST($2 AS bigint), name = $3, sort_order = $4, status = $5, update_by = CAST($6 AS bigint), update_time = now() WHERE tenant_id = $1 AND catalog_id = CAST($7 AS bigint)")
+            .bind(&auth.tenant_id).bind(parent_id).bind(&name).bind(sort_order).bind(&status).bind(&auth.user_id).bind(catalog_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(fetch_catalog_row(&mut conn, &auth.tenant_id, catalog_id).await?.unwrap_or(Value::Null))));
+    }
+    if segments.len() == 2 && method == "DELETE" {
+        let children: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rpt_catalog WHERE tenant_id = $1 AND parent_id = CAST($2 AS bigint)")
+            .bind(&auth.tenant_id).bind(catalog_id).fetch_one(&mut *conn).await?;
+        if children > 0 { return Err(util::bad(Locale::Zh, "report.catalog.has_children")); }
+        let defs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rpt_definition WHERE tenant_id = $1 AND catalog_id = CAST($2 AS bigint) AND COALESCE(del_flag, '0') = '0'")
+            .bind(&auth.tenant_id).bind(catalog_id).fetch_one(&mut *conn).await.unwrap_or(0);
+        if defs > 0 { return Err(util::bad(Locale::Zh, "report.catalog.in_use")); }
+        sqlx::query("DELETE FROM rpt_catalog WHERE tenant_id = $1 AND catalog_id = CAST($2 AS bigint)").bind(&auth.tenant_id).bind(catalog_id).execute(&mut *conn).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"deleted": 1, "catalogId": catalog_id}))));
+    }
+    Err(util::bad(Locale::Zh, "report.route_not_supported"))
+}
+
+async fn acl_list(conn: &mut sqlx::PgConnection, tenant: &str, rtype: &str, rid: i64) -> Result<Value, ApiError> {
+    util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT acl_id, resource_type, resource_id, subject_type, subject_id, action, create_time, update_time FROM rpt_acl WHERE tenant_id = $1 AND resource_type = $2 AND resource_id = CAST($3 AS bigint) ORDER BY acl_id ASC) t",
+        &[util::opt(tenant), util::opt(rtype), util::opt(rid)]).await.map(|v| json!(v)).map_err(ApiError::from)
+}
+
+async fn acl_response(
+    state: &AppState,
+    auth: &AuthContext,
+    method: &str,
+    rel: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await?;
+    let segments: Vec<&str> = rel.split('/').collect();
+    if segments.len() != 3 { return Err(util::bad(Locale::Zh, "bill.not_found")); }
+    let rtype = segments[1];
+    if !["report", "dashboard", "dataset", "query", "subscription", "batch", "asset", "catalog"].contains(&rtype) { return Err(util::bad(Locale::Zh, "report.acl.invalid_type")); }
+    let Some(rid) = path_id(&segments, 2) else { return Err(util::not_found(Locale::Zh, "bill.not_found")); };
+    if method == "GET" {
+        let items = acl_list(&mut conn, &auth.tenant_id, rtype, rid).await?;
+        let total = items.as_array().map(|a| a.len()).unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({"resourceType": rtype, "resourceId": rid, "items": items, "total": total}))));
+    }
+    if method == "PUT" {
+        let raw = body.get("items").or_else(|| body.get("grants")).or_else(|| body.get("entries")).and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut parsed = Vec::new();
+        for item in &raw {
+            let stype = item.get("subjectType").or_else(|| item.get("subject_type")).and_then(Value::as_str).unwrap_or("").to_string();
+            if !["user", "role", "dept", "all"].contains(&stype.as_str()) { return Err(util::bad(Locale::Zh, "report.acl.invalid_subject")); }
+            let sid = item.get("subjectId").or_else(|| item.get("subject_id")).and_then(Value::as_i64).unwrap_or(0);
+            if stype != "all" && sid <= 0 { return Err(util::bad(Locale::Zh, "report.acl.subject_id_required")); }
+            let action = item.get("action").and_then(Value::as_str).unwrap_or("read").to_string();
+            if !["read", "write", "execute", "manage", "export"].contains(&action.as_str()) { return Err(util::bad(Locale::Zh, "report.acl.invalid_action")); }
+            parsed.push((stype, sid, action));
+        }
+        sqlx::query("DELETE FROM rpt_acl WHERE tenant_id = $1 AND resource_type = $2 AND resource_id = CAST($3 AS bigint)")
+            .bind(&auth.tenant_id).bind(rtype).bind(rid).execute(&mut *conn).await?;
+        let mut base: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(acl_id), 0) FROM rpt_acl").fetch_one(&mut *conn).await?;
+        for (stype, sid, action) in &parsed {
+            base += 1;
+            sqlx::query("INSERT INTO rpt_acl (acl_id, resource_type, resource_id, subject_type, subject_id, action, tenant_id, create_dept, create_by, create_time, update_by, update_time) \
+                VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, CAST($5 AS bigint), $6, $7, CAST($8 AS bigint), CAST($8 AS bigint), now(), CAST($8 AS bigint), now())")
+                .bind(base).bind(rtype).bind(rid).bind(stype).bind(sid).bind(action).bind(&auth.tenant_id).bind(&auth.user_id).execute(&mut *conn).await?;
+        }
+        let items = acl_list(&mut conn, &auth.tenant_id, rtype, rid).await?;
+        let total = items.as_array().map(|a| a.len()).unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({"resourceType": rtype, "resourceId": rid, "items": items, "total": total, "replaced": true}))));
     }
     Err(util::bad(Locale::Zh, "report.route_not_supported"))
 }

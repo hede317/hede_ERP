@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 120 / 数据作用域全链路扩展（2026-12-24）：
+> 1）新增 `bill::ensure_table_scoped_access` 通用单据级作用域校验，支持任意业务表（表/主键/资源/归属列/部门列参数化），返回 404/403 一致；
+> 2）采购订单（buyer_id/dept_id）、采购申请（create_by/dept_id）、生产工单（create_by/create_dept）的详情、修改、删除及全部状态动作/认证流包装路由接入校验；
+> 3）新增 `backend/tools/phase121_test.py`（68 项）：SELF/DEPT/ALL 详情与列表可见性、越权 GET/PUT/DELETE/动作 403、缺失 404、admin 不受限、本人闭环、越权写后数据状态不变；
+> 4）`run_all` 默认 `--to 121`；`phase121` 68/0。
+
 > Day 119 / Day 115–119 收尾与全量回归（2026-12-24）：
 > 1）Day 115–118 五个批次全部落地：数据作用域详情/改/删闭环、财务/质检/设备 7 表扩表、销售/采购/财务按钮权限强制补漏、OpenAPI 报表/系统/监控域扩展；
 > 2）收尾修复 `bill::remove_scoped` 保留单删 `ensure_editable` 状态锁定（phase12 IQC PASS 删除恢复 400 locked），phase14 Redis 断言兼容 memory fallback；

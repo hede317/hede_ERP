@@ -145,6 +145,15 @@ async fn parse_input(conn: &mut PgConnection, locale: Locale, body: &Value) -> R
     })
 }
 
+
+pub(crate) async fn check_wo_scope(state: &AppState, auth: &AuthContext, locale: Locale, wo_id: i64) -> Result<(), ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    super::bill::ensure_table_scoped_access(
+        &mut conn, &state.pool, locale, "prd_work_order", "wo_id", wo_id,
+        &auth.tenant_id, auth, "prd_work_order", "create_by", "create_dept",
+    ).await
+}
+
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -189,10 +198,12 @@ pub async fn list(
 pub async fn get(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(wo_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_wo_scope(&state, &auth, locale, wo_id).await?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(ApiEnvelope::ok(detail(&mut conn, locale, wo_id).await?)))
 }
@@ -254,11 +265,13 @@ pub async fn create(
 pub async fn update(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(wo_id): Path<i64>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_wo_scope(&state, &auth, locale, wo_id).await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let status = status_of(conn, locale, wo_id).await?;
@@ -310,10 +323,12 @@ pub async fn update(
 pub async fn remove(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(wo_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_wo_scope(&state, &auth, locale, wo_id).await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let status = status_of(conn, locale, wo_id).await?;
@@ -332,11 +347,13 @@ pub async fn remove(
 
 async fn transition(
     state: &AppState,
+    auth: &AuthContext,
     locale: Locale,
     wo_id: i64,
     from: &[&str],
     to: &str,
 ) -> Result<Value, ApiError> {
+    check_wo_scope(state, auth, locale, wo_id).await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let status = status_of(conn, locale, wo_id).await?;
@@ -357,21 +374,24 @@ async fn transition(
 pub async fn release(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(wo_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
-    let result = transition(&state, locale, wo_id, &["CREATED"], "RELEASED").await?;
+    let result = transition(&state, &auth, locale, wo_id, &["CREATED"], "RELEASED").await?;
     Ok(Json(ApiEnvelope::ok(result)))
 }
 
 pub async fn start(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(wo_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_wo_scope(&state, &auth, locale, wo_id).await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let status = status_of(conn, locale, wo_id).await?;
@@ -393,11 +413,13 @@ pub async fn start(
 pub async fn complete(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(wo_id): Path<i64>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_wo_scope(&state, &auth, locale, wo_id).await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let status = status_of(conn, locale, wo_id).await?;
@@ -448,21 +470,23 @@ pub async fn complete(
 pub async fn close(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(wo_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
-    let result = transition(&state, locale, wo_id, &["COMPLETED"], "CLOSED").await?;
+    let result = transition(&state, &auth, locale, wo_id, &["COMPLETED"], "CLOSED").await?;
     Ok(Json(ApiEnvelope::ok(result)))
 }
 
 pub async fn cancel(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(wo_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
-    let result = transition(&state, locale, wo_id, &["CREATED"], "CANCELLED").await?;
+    let result = transition(&state, &auth, locale, wo_id, &["CREATED"], "CANCELLED").await?;
     Ok(Json(ApiEnvelope::ok(result)))
 }

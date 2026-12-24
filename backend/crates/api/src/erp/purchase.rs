@@ -192,6 +192,15 @@ async fn vendor_row(conn: &mut PgConnection, locale: Locale, vendor_id: i64) -> 
     .ok_or_else(|| util::not_found(locale, "pu.vendor_not_found"))
 }
 
+
+pub(crate) async fn check_order_scope(state: &AppState, auth: &AuthContext, locale: Locale, order_id: i64) -> Result<(), ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    super::bill::ensure_table_scoped_access(
+        &mut conn, &state.pool, locale, "pu_purchase_order", "order_id", order_id,
+        &auth.tenant_id, auth, "pu_purchase_order", "buyer_id", "dept_id",
+    ).await
+}
+
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -251,10 +260,12 @@ pub async fn list(
 pub async fn get(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(order_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_order_scope(&state, &auth, locale, order_id).await?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(ApiEnvelope::ok(detail(&mut conn, locale, order_id).await?)))
 }
@@ -347,6 +358,7 @@ pub async fn update(
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_order_scope(&state, &auth, locale, order_id).await?;
     let vendor_id = body
         .get("vendorId")
         .and_then(util::value_as_i64)
@@ -409,10 +421,12 @@ pub async fn update(
 pub async fn remove(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(order_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_order_scope(&state, &auth, locale, order_id).await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let status = status_of(conn, locale, order_id).await?;
@@ -437,12 +451,14 @@ pub async fn remove(
 
 async fn transition(
     state: &AppState,
+    auth: &AuthContext,
     locale: Locale,
     order_id: i64,
     from: &[&str],
     to: &str,
     error_key: &str,
 ) -> Result<Value, ApiError> {
+    check_order_scope(state, auth, locale, order_id).await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let status = status_of(conn, locale, order_id).await?;
@@ -463,21 +479,24 @@ async fn transition(
 pub async fn confirm(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(order_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
-    let order = transition(&state, locale, order_id, &["DRAFT"], "CONFIRMED", "pu.invalid_status").await?;
+    let order = transition(&state, &auth, locale, order_id, &["DRAFT"], "CONFIRMED", "pu.invalid_status").await?;
     Ok(Json(ApiEnvelope::ok(order)))
 }
 
 pub async fn cancel(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(order_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_order_scope(&state, &auth, locale, order_id).await?;
     let mut conn = state.pool.acquire().await?;
     let received = util::scalar(
         &mut conn,
@@ -492,6 +511,7 @@ pub async fn cancel(
     drop(conn);
     let order = transition(
         &state,
+        &auth,
         locale,
         order_id,
         &["DRAFT", "CONFIRMED"],
@@ -505,12 +525,14 @@ pub async fn cancel(
 pub async fn close(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(order_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
     let order = transition(
         &state,
+        &auth,
         locale,
         order_id,
         &["CONFIRMED", "PARTIALLY_RECEIVED", "RECEIVED"],
@@ -530,6 +552,7 @@ pub async fn receive(
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_order_scope(&state, &auth, locale, order_id).await?;
     let warehouse_id = body
         .get("warehouseId")
         .and_then(util::value_as_i64)

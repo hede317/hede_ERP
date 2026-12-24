@@ -158,6 +158,15 @@ fn parse_input(locale: Locale, body: &Value) -> Result<ReqInput, ApiError> {
     Ok(ReqInput { name, applicant, req_date, required_date, remark })
 }
 
+
+pub(crate) async fn check_req_scope(state: &AppState, auth: &AuthContext, locale: Locale, req_id: i64) -> Result<(), ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    super::bill::ensure_table_scoped_access(
+        &mut conn, &state.pool, locale, "pu_purchase_requisition", "requisition_id", req_id,
+        &auth.tenant_id, auth, "pu_purchase_requisition", "create_by", "dept_id",
+    ).await
+}
+
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -201,10 +210,12 @@ pub async fn list(
 pub async fn get(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(req_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_req_scope(&state, &auth, locale, req_id).await?;
     let mut conn = state.pool.acquire().await?;
     Ok(Json(ApiEnvelope::ok(detail(&mut conn, locale, req_id).await?)))
 }
@@ -259,6 +270,7 @@ pub async fn update(
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_req_scope(&state, &auth, locale, req_id).await?;
     let input = parse_input(locale, &body)?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
@@ -296,10 +308,12 @@ pub async fn update(
 pub async fn remove(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(req_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_req_scope(&state, &auth, locale, req_id).await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let status = status_of(conn, locale, req_id).await?;
@@ -324,11 +338,13 @@ pub async fn remove(
 
 async fn transition(
     state: &AppState,
+    auth: &AuthContext,
     locale: Locale,
     req_id: i64,
     from: &[&str],
     to: &str,
 ) -> Result<Value, ApiError> {
+    check_req_scope(state, auth, locale, req_id).await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let status = status_of(conn, locale, req_id).await?;
@@ -349,33 +365,36 @@ async fn transition(
 pub async fn submit(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(req_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
-    let result = transition(&state, locale, req_id, &["DRAFT"], "SUBMITTED").await?;
+    let result = transition(&state, &auth, locale, req_id, &["DRAFT"], "SUBMITTED").await?;
     Ok(Json(ApiEnvelope::ok(result)))
 }
 
 pub async fn reject(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(req_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
-    let result = transition(&state, locale, req_id, &["SUBMITTED"], "REJECTED").await?;
+    let result = transition(&state, &auth, locale, req_id, &["SUBMITTED"], "REJECTED").await?;
     Ok(Json(ApiEnvelope::ok(result)))
 }
 
 pub async fn cancel(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(req_id): Path<i64>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
-    let result = transition(&state, locale, req_id, &["DRAFT", "SUBMITTED", "APPROVED"], "CANCELLED").await?;
+    let result = transition(&state, &auth, locale, req_id, &["DRAFT", "SUBMITTED", "APPROVED"], "CANCELLED").await?;
     Ok(Json(ApiEnvelope::ok(result)))
 }
 
@@ -384,11 +403,13 @@ pub async fn cancel(
 pub async fn approve(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Path(req_id): Path<i64>,
     Query(query): Query<ListQuery>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_req_scope(&state, &auth, locale, req_id).await?;
     let mut tx = state.pool.begin().await?;
     let conn = &mut *tx;
     let status = status_of(conn, locale, req_id).await?;
@@ -474,6 +495,7 @@ pub async fn convert(
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
     let locale = locale::resolve(&headers, query.lang.as_deref());
+    check_req_scope(&state, &auth, locale, req_id).await?;
     let vendor_id = body
         .get("vendorId")
         .and_then(util::value_as_i64)

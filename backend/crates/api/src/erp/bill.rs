@@ -1437,6 +1437,50 @@ pub(crate) async fn ensure_scoped_access(
     Ok(())
 }
 
+/// Day 120：任意业务表的单据级数据作用域校验（表/列名由调用方以内部常量传入）。
+pub(crate) async fn ensure_table_scoped_access(
+    conn: &mut PgConnection,
+    pool: &sqlx::PgPool,
+    locale: Locale,
+    table: &str,
+    pk: &str,
+    id: i64,
+    tenant: &str,
+    auth: &crate::rbac::AuthContext,
+    resource: &str,
+    owner_col: &str,
+    dept_col: &str,
+) -> Result<(), ApiError> {
+    let tcond = tenant_and(table, tenant);
+    let exists_sql = format!(
+        "SELECT 1::text FROM {} WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{}",
+        table, pk, tcond
+    );
+    if util::scalar(conn, &exists_sql, &[util::opt(id)]).await?.is_none() {
+        return Err(util::not_found(locale, "bill.not_found"));
+    }
+    let (owners, depts) = crate::rbac::scoped_owners(pool, auth, resource).await;
+    if owners.is_none() && depts.is_none() {
+        return Ok(());
+    }
+    let scope_sql = format!(
+        "SELECT 1::text FROM {} WHERE {} = CAST($1 AS bigint) AND del_flag = '0'{} \
+         AND ({} = ANY(CAST($2 AS bigint[])) OR (CAST($3 AS bigint[]) IS NOT NULL AND {} = ANY(CAST($3 AS bigint[]))))",
+        table, pk, tcond, owner_col, dept_col
+    );
+    if util::scalar(
+        conn,
+        &scope_sql,
+        &[util::opt(id), crate::rbac::ids_literal(owners), crate::rbac::ids_literal(depts)],
+    )
+    .await?
+    .is_none()
+    {
+        return Err(util::forbidden(locale, "auth.forbidden"));
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Day 113：带行级数据作用域的通用单据查询 / 导出 / 创建（sales / purchase 文档第二轮）
 // ---------------------------------------------------------------------------

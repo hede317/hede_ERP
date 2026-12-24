@@ -215,8 +215,9 @@ pub async fn pu_order_get(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(order_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    purchase::get(State(state), headers, Path(order_id), Query(query)).await
+    purchase::get(State(state), headers, Extension(auth), Path(order_id), Query(query)).await
 }
 
 pub async fn pu_order_create(
@@ -247,6 +248,7 @@ pub async fn pu_order_remove(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(ids): Path<String>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
     let parsed: Vec<i64> = ids
         .split(',')
@@ -257,7 +259,7 @@ pub async fn pu_order_remove(
         .map_err(|_| util::bad(locale::resolve(&headers, query.lang.as_deref()), "bill.required"))?;
     let mut deleted = 0i64;
     for id in parsed {
-        let result = purchase::remove(State(state.clone()), headers.clone(), Path(id), Query(ListQuery::default())).await?;
+        let result = purchase::remove(State(state.clone()), headers.clone(), Extension(auth.clone()), Path(id), Query(ListQuery::default())).await?;
         deleted += result.0.data.as_ref().and_then(|value| value.get("deleted")).and_then(Value::as_i64).unwrap_or(1);
     }
     Ok(Json(ApiEnvelope::ok(json!({ "deleted": deleted }))))
@@ -313,8 +315,8 @@ pub async fn pu_order_cancel(
     Path(order_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    let _ = (headers, query);
     let mut conn = state.pool.acquire().await?;
+    purchase::check_order_scope(&state, &auth, locale::resolve(&headers, query.lang.as_deref()), order_id).await?;
     let received = util::scalar(
         &mut conn,
         "SELECT COUNT(*)::text FROM pu_purchase_order_line WHERE order_id = CAST($1 AS bigint) AND del_flag = '0' AND COALESCE(received_quantity, 0) > 0",
@@ -336,8 +338,9 @@ pub async fn pu_order_close(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(order_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    purchase::close(State(state), headers, Path(order_id), Query(query)).await
+    purchase::close(State(state), headers, Extension(auth), Path(order_id), Query(query)).await
 }
 
 pub async fn pu_order_receive(
@@ -469,8 +472,9 @@ pub async fn pu_requisition_get(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(req_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    requisition::get(State(state), headers, Path(req_id), Query(query)).await
+    requisition::get(State(state), headers, Extension(auth), Path(req_id), Query(query)).await
 }
 
 pub async fn pu_requisition_create(
@@ -501,6 +505,7 @@ pub async fn pu_requisition_remove(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(ids): Path<String>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
     let parsed: Vec<i64> = ids
         .split(',')
@@ -511,7 +516,7 @@ pub async fn pu_requisition_remove(
         .map_err(|_| util::bad(locale::resolve(&headers, query.lang.as_deref()), "bill.required"))?;
     let mut deleted = 0i64;
     for id in parsed {
-        let result = requisition::remove(State(state.clone()), headers.clone(), Path(id), Query(ListQuery::default())).await?;
+        let result = requisition::remove(State(state.clone()), headers.clone(), Extension(auth.clone()), Path(id), Query(ListQuery::default())).await?;
         deleted += result.0.data.as_ref().and_then(|value| value.get("deleted")).and_then(Value::as_i64).unwrap_or(1);
     }
     Ok(Json(ApiEnvelope::ok(json!({ "deleted": deleted }))))
@@ -548,8 +553,9 @@ pub async fn pu_requisition_submit(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(req_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    requisition::submit(State(state), headers, Path(req_id), Query(query)).await
+    requisition::submit(State(state), headers, Extension(auth), Path(req_id), Query(query)).await
 }
 
 pub async fn pu_requisition_approve(
@@ -558,8 +564,9 @@ pub async fn pu_requisition_approve(
     Query(query): Query<ListQuery>,
     Path(req_id): Path<i64>,
     Json(body): Json<Value>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    requisition::approve(State(state), headers, Path(req_id), Query(query), Json(body)).await
+    requisition::approve(State(state), headers, Extension(auth), Path(req_id), Query(query), Json(body)).await
 }
 
 pub async fn pu_requisition_reject(
@@ -567,8 +574,9 @@ pub async fn pu_requisition_reject(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(req_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    requisition::reject(State(state), headers, Path(req_id), Query(query)).await
+    requisition::reject(State(state), headers, Extension(auth), Path(req_id), Query(query)).await
 }
 
 pub async fn pu_requisition_cancel(
@@ -576,8 +584,9 @@ pub async fn pu_requisition_cancel(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(req_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    requisition::cancel(State(state), headers, Path(req_id), Query(query)).await
+    requisition::cancel(State(state), headers, Extension(auth), Path(req_id), Query(query)).await
 }
 
 pub async fn pu_requisition_close(
@@ -1305,18 +1314,20 @@ pub async fn pu_certified_requisition_submit(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(req_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    requisition::submit(State(state), headers, Path(req_id), Query(query)).await
+    requisition::submit(State(state), headers, Extension(auth), Path(req_id), Query(query)).await
 }
 
 pub async fn pu_certified_requisition_approve(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
     Query(query): Query<ListQuery>,
     Path(req_id): Path<i64>,
     Json(body): Json<Value>,
 ) -> ApiResult<Value> {
-    requisition::approve(State(state), headers, Path(req_id), Query(query), Json(body)).await
+    requisition::approve(State(state), headers, Extension(auth), Path(req_id), Query(query), Json(body)).await
 }
 
 pub async fn pu_certified_requisition_cancel(
@@ -1324,8 +1335,9 @@ pub async fn pu_certified_requisition_cancel(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(req_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    requisition::cancel(State(state), headers, Path(req_id), Query(query)).await
+    requisition::cancel(State(state), headers, Extension(auth), Path(req_id), Query(query)).await
 }
 
 pub async fn pu_certified_requisition_close(
@@ -1335,7 +1347,7 @@ pub async fn pu_certified_requisition_close(
     Path(req_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    let _ = (headers, query);
+    requisition::check_req_scope(&state, &auth, locale::resolve(&headers, query.lang.as_deref()), req_id).await?;
     Ok(Json(ApiEnvelope::ok(transition_path(&state, req_id, "pu_purchase_requisition", "requisition_id", &["APPROVED", "CONVERTED"], "CLOSED", &auth.tenant_id).await?)))
 }
 
@@ -1365,8 +1377,9 @@ pub async fn pu_certified_order_detail(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(order_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    purchase::get(State(state), headers, Path(order_id), Query(query)).await
+    purchase::get(State(state), headers, Extension(auth), Path(order_id), Query(query)).await
 }
 
 pub async fn pu_certified_order_approve(
@@ -1374,6 +1387,7 @@ pub async fn pu_certified_order_approve(
     Path(order_id): Path<i64>,
     Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
+    purchase::check_order_scope(&state, &auth, locale::resolve(&HeaderMap::new(), None), order_id).await?;
     Ok(Json(ApiEnvelope::ok(transition_path(&state, order_id, "pu_purchase_order", "order_id", &["APPROVING", "DRAFT"], "CONFIRMED", &auth.tenant_id).await?)))
 }
 
@@ -1382,8 +1396,9 @@ pub async fn pu_certified_order_cancel(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(order_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    purchase::cancel(State(state), headers, Path(order_id), Query(query)).await
+    purchase::cancel(State(state), headers, Extension(auth), Path(order_id), Query(query)).await
 }
 
 pub async fn pu_certified_order_close(
@@ -1391,8 +1406,9 @@ pub async fn pu_certified_order_close(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(order_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    purchase::close(State(state), headers, Path(order_id), Query(query)).await
+    purchase::close(State(state), headers, Extension(auth), Path(order_id), Query(query)).await
 }
 
 pub async fn pu_certified_order_terms(
@@ -1514,8 +1530,9 @@ pub async fn pu_sales_order_context(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(order_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    purchase::get(State(state), headers, Path(order_id), Query(query)).await
+    purchase::get(State(state), headers, Extension(auth), Path(order_id), Query(query)).await
 }
 
 pub async fn pu_sales_order_approve(
@@ -1531,8 +1548,9 @@ pub async fn pu_sales_order_cancel(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(order_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    purchase::cancel(State(state), headers, Path(order_id), Query(query)).await
+    purchase::cancel(State(state), headers, Extension(auth), Path(order_id), Query(query)).await
 }
 
 pub async fn pu_sales_order_close(
@@ -1540,8 +1558,9 @@ pub async fn pu_sales_order_close(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
     Path(order_id): Path<i64>,
+    Extension(auth): Extension<AuthContext>,
 ) -> ApiResult<Value> {
-    purchase::close(State(state), headers, Path(order_id), Query(query)).await
+    purchase::close(State(state), headers, Extension(auth), Path(order_id), Query(query)).await
 }
 
 pub async fn pu_sales_order_terms(

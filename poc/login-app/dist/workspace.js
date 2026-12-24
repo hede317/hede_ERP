@@ -448,6 +448,17 @@
     return raw.split("?")[0];
   }
 
+  function resolveAliasTarget(clean) {
+    var aliases = window.hede_ERP_ORIGINAL_ROUTES || {};
+    var keyPath = clean.replace(/^\/+/, "");
+    if (aliases[keyPath]) return aliases[keyPath];
+    var bestKey = "";
+    Object.keys(aliases).forEach(function (key) {
+      if (keyPath.indexOf(key + "/") === 0 && key.length > bestKey.length) bestKey = key;
+    });
+    return bestKey ? aliases[bestKey] : "";
+  }
+
   function resolveRoute() {
     var clean = currentHashPath();
     if (state.flat[clean]) {
@@ -463,9 +474,29 @@
         subPath: decodeURIComponent(clean.slice(best.length + 1)),
       });
     }
+    // 兼容原版 NexusERP 路径：例如 #/system/user、#/erp/wm/miscissue 直接跳到对应复刻页面
+    var aliasTarget = resolveAliasTarget(clean);
+    if (aliasTarget) {
+      var target = aliasTarget;
+      if (state.flat[target]) {
+        return Object.assign({}, state.flat[target], { fullPath: target, subPath: "" });
+      }
+      var aliasBest = null;
+      Object.keys(state.flat).forEach(function (path) {
+        if (target.indexOf(path + "/") === 0 && (!aliasBest || path.length > aliasBest.length)) aliasBest = path;
+      });
+      if (aliasBest) {
+        return Object.assign({}, state.flat[aliasBest], {
+          fullPath: aliasTarget,
+          subPath: decodeURIComponent(target.slice(aliasBest.length + 1)),
+        });
+      }
+    }
     var fallback = state.flat["/index"] || (state.routers || [])[0] || null;
     return fallback ? Object.assign({}, fallback, { fullPath: fallback.path, subPath: "" }) : null;
   }
+
+  root._resolveRoute = resolveRoute;
 
   function renderNav(activePath) {
     var html = (state.routers || [])
@@ -773,6 +804,7 @@
   }
 
   root.rerender = render;
+  root._render = render;
 
   // ==================== 退出登录 ====================
   logoutBtn.addEventListener("click", async function () {

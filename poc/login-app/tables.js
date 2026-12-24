@@ -11,7 +11,40 @@
   var api = root.api;
 
   var listState = { keyword: "", module: "all" };
-  var tableState = { page: 1, pageSize: 20, keyword: "" };
+  var tableState = { page: 1, pageSize: 20, keyword: "", sortBy: "", sortDir: "desc" };
+  var PREF_KEY = "hede_erp_table_prefs_v1";
+
+  function loadPrefs() {
+    try {
+      var raw = window.localStorage.getItem(PREF_KEY);
+      var parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function savePrefs(prefs) {
+    try {
+      window.localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
+    } catch (error) {
+      // ignore storage quota / private mode errors
+    }
+  }
+
+  (function restorePageSize() {
+    var prefs = loadPrefs();
+    var size = Number(prefs.pageSize);
+    if (size === 20 || size === 50 || size === 100) tableState.pageSize = size;
+  })();
+
+  function csvCell(value) {
+    if (value === null || value === undefined) return "";
+    var text = typeof value === "object" ? JSON.stringify(value) : String(value);
+    // 防止 Excel 公式注入：危险前缀加单引号
+    if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
 
   var SKIP_FORM_COLUMNS = {
     create_time: true,
@@ -143,8 +176,14 @@
     return '<span class="cell-clip" title="' + esc(text) + '">' + esc(shown) + "</span>";
   }
 
-  function visibleColumns(meta, rows) {
+  function visibleColumns(meta, rows, tableName) {
     var cols = (meta.columns || []).filter(function (c) { return c.name !== "del_flag"; });
+    var prefs = loadPrefs();
+    var saved = prefs.columns && prefs.columns[tableName];
+    if (Array.isArray(saved) && saved.length) {
+      var picked = cols.filter(function (c) { return saved.indexOf(c.name) >= 0 || c.isPk; });
+      if (picked.length) return picked;
+    }
     var active = cols.filter(function (c) {
       if (c.isPk) return true;
       return rows.some(function (row) {
@@ -287,6 +326,93 @@
     });
   }
 
+  function openColumnsModal(meta, tableName, currentCols, onDone) {
+    var allCols = (meta.columns || []).filter(function (c) { return c.name !== "del_flag"; });
+    var picked = {};
+    currentCols.forEach(function (c) { picked[c.name] = true; });
+    var listHtml = allCols.map(function (c) {
+      var locked = c.isPk ? " disabled" : "";
+      return (
+        '<label class="check-row"><input type="checkbox" class="col-toggle" value="' + esc(c.name) + '"' +
+        (picked[c.name] || c.isPk ? " checked" : "") + locked + ">" +
+        "<span>" + esc(c.label || c.name) + ' <span class="field-hint mono">' + esc(c.name) + "</span></span></label>"
+      );
+    }).join("");
+    root.openModal({
+      title: t("columns") + " · " + (meta.label || meta.table),
+      size: "md",
+      body: '<div class="check-list">' + listHtml + "</div>",
+      footer: [
+        { label: t("cancel"), onClick: function (h) { h.close(); } },
+        {
+          label: t("resetColumns"),
+          onClick: function (h) {
+            var prefs = loadPrefs();
+            if (prefs.columns) delete prefs.columns[tableName];
+            savePrefs(prefs);
+            h.close();
+            onDone();
+          },
+        },
+        {
+          label: t("save"),
+          kind: "primary",
+          onClick: function (h) {
+            var names = [];
+            Array.prototype.forEach.call(h.body.querySelectorAll(".col-toggle:checked"), function (input) {
+              names.push(input.value);
+            });
+            var prefs = loadPrefs();
+            prefs.columns = prefs.columns || {};
+            prefs.columns[tableName] = names;
+            savePrefs(prefs);
+            h.close();
+            onDone();
+          },
+        },
+      ],
+    });
+  }
+
+  async function exportCsv(tableName, meta, cols) {
+    var allRows = [];
+    var page = 1;
+    var total = Infinity;
+    var queryBase =
+      "?pageSize=200&keyword=" + encodeURIComponent(tableState.keyword || "") +
+      (tableState.sortBy
+        ? "&orderBy=" + encodeURIComponent(tableState.sortBy) + "&orderDir=" + encodeURIComponent(tableState.sortDir)
+        : "");
+    while (page <= 25 && allRows.length < total) {
+      var body = await api("GET", "/api/v1/generic/" + encodeURIComponent(tableName) + queryBase + "&page=" + page);
+      var data = body.data || {};
+      var rows = Array.isArray(data.items) ? data.items : [];
+      total = Number(data.total) || rows.length;
+      if (!rows.length) break;
+      allRows = allRows.concat(rows);
+      if (rows.length < 200) break;
+      page += 1;
+    }
+    if (!allRows.length) {
+      root.toast(t("exportEmpty"), "error");
+      return;
+    }
+    var lines = [cols.map(function (c) { return csvCell(c.label || c.name); }).join(",")];
+    allRows.forEach(function (row) {
+      lines.push(cols.map(function (c) { return csvCell(row[c.name]); }).join(","));
+    });
+    var blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = (meta.table || tableName) + "-" + new Date().toISOString().slice(0, 10) + ".csv";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    root.toast(t("exportDone", { n: allRows.length }), "success");
+  }
+
   async function renderTable(container, route, componentTable) {
     var tableName = route && route.subPath ? route.subPath : componentTable;
     var showBack = !componentTable;
@@ -296,7 +422,10 @@
 
     var query =
       "?page=" + tableState.page + "&pageSize=" + tableState.pageSize +
-      (tableState.keyword ? "&keyword=" + encodeURIComponent(tableState.keyword) : "");
+      (tableState.keyword ? "&keyword=" + encodeURIComponent(tableState.keyword) : "") +
+      (tableState.sortBy
+        ? "&orderBy=" + encodeURIComponent(tableState.sortBy) + "&orderDir=" + encodeURIComponent(tableState.sortDir)
+        : "");
     var listBody = await api("GET", "/api/v1/generic/" + encodeURIComponent(tableName) + query);
     var data = listBody.data || {};
     var items = Array.isArray(data.items) ? data.items : [];
@@ -309,9 +438,17 @@
     }
     var reload = function () { return renderTable(container, route, componentTable); };
 
-    var cols = visibleColumns(meta, items);
-    var headCols = cols.map(function (c) {
-      return "<th>" + esc(c.label || c.name) + "</th>";
+    var cols = visibleColumns(meta, items, tableName);
+    var sortArrow = function (name) {
+      if (tableState.sortBy !== name) return "";
+      return tableState.sortDir === "asc" ? " ▲" : " ▼";
+    };
+    var selectTh = singlePk
+      ? '<th class="select-cell"><input type="checkbox" id="table-select-all" aria-label="' + esc(t("selectAll")) + '"></th>'
+      : "";
+    var headCols = selectTh + cols.map(function (c) {
+      return '<th class="sortable" data-sort="' + esc(c.name) + '" title="' + esc(c.name) + '">' +
+        esc(c.label || c.name) + sortArrow(c.name) + "</th>";
     }).join("");
     var rowsHtml = items
       .map(function (row) {
@@ -321,18 +458,20 @@
           })
           .join("");
         var actions = "";
+        var selectTd = "";
         if (singlePk) {
           var id = row[singlePk];
+          selectTd = '<td class="select-cell"><input type="checkbox" class="table-row-check" data-id="' + esc(id) + '"></td>';
           actions =
             '<td class="actions-cell">' +
             '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(id) + '">' + esc(t("editRecord")) + "</button>" +
             '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(id) + '">' + esc(t("deleteRecord")) + "</button>" +
             "</td>";
         }
-        return "<tr>" + cells + actions + "</tr>";
+        return "<tr>" + selectTd + cells + actions + "</tr>";
       })
       .join("");
-    var colCount = cols.length + (singlePk ? 1 : 0);
+    var colCount = cols.length + (singlePk ? 2 : 0);
     if (!rowsHtml) {
       rowsHtml = '<tr><td colspan="' + colCount + '" class="empty">' + esc(t("noData")) + "</td></tr>";
     }
@@ -341,11 +480,17 @@
     if (showBack) {
       actionsHtml += '<button type="button" class="btn" id="table-back">' + esc(t("tableBack")) + "</button>";
     }
+    actionsHtml += '<button type="button" class="btn" id="btn-export-csv">' + esc(t("exportCsv")) + "</button>";
+    actionsHtml += '<button type="button" class="btn" id="btn-columns">' + esc(t("columns")) + "</button>";
     actionsHtml += '<button type="button" class="btn btn--primary" id="btn-add-record">' + esc(t("addRecord")) + "</button>";
 
     var titleHtml =
       esc(meta.label || meta.table) +
       ' <span class="panel-note mono">' + esc(meta.table) + "</span>";
+
+    var sizeOptions = [20, 50, 100].map(function (n) {
+      return '<option value="' + n + '"' + (tableState.pageSize === n ? " selected" : "") + ">" + n + "</option>";
+    }).join("");
 
     container.innerHTML =
       pageHead(titleHtml, t("tableRowsNote", { total: total }), actionsHtml) +
@@ -356,8 +501,12 @@
       '<input class="input input--search" id="table-search" placeholder="' + esc(t("searchPlaceholder")) + '" value="' + esc(tableState.keyword) + '">' +
       '<button type="button" class="btn" id="table-search-btn">' + esc(t("search")) + "</button>" +
       '<button type="button" class="btn" id="table-reset-btn">' + esc(t("reset")) + "</button>" +
+      (singlePk ? '<button type="button" class="btn btn-link--danger" id="btn-batch-delete" disabled>' + esc(t("batchDelete")) + "</button>" : "") +
       "</div>" +
+      '<div class="toolbar-group">' +
+      '<label class="panel-note">' + esc(t("pageSize")) + ' <select class="select select--sm" id="table-page-size">' + sizeOptions + "</select></label>" +
       '<span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span>" +
+      "</div>" +
       "</div>" +
       '<div class="table-wrap"><table><thead><tr>' + headCols + (singlePk ? "<th>" + esc(t("actions")) + "</th>" : "") +
       "</tr></thead><tbody>" + rowsHtml + "</tbody></table></div>" +
@@ -402,14 +551,97 @@
         reload();
       }
     });
+    container.querySelector("#table-page-size").addEventListener("change", function (event) {
+      var size = Number(event.target.value);
+      tableState.pageSize = size === 50 || size === 100 ? size : 20;
+      tableState.page = 1;
+      var prefs = loadPrefs();
+      prefs.pageSize = tableState.pageSize;
+      savePrefs(prefs);
+      reload();
+    });
     container.querySelector("#btn-add-record").addEventListener("click", function () {
       openRecordModal(meta, singlePk, null, reload);
+    });
+    container.querySelector("#btn-columns").addEventListener("click", function () {
+      openColumnsModal(meta, tableName, cols, reload);
+    });
+    container.querySelector("#btn-export-csv").addEventListener("click", function () {
+      exportCsv(tableName, meta, cols).catch(function (error) {
+        root.toast(t("opFailed", { msg: error.message }), "error");
+      });
+    });
+    Array.prototype.forEach.call(container.querySelectorAll("th[data-sort]"), function (th) {
+      th.addEventListener("click", function () {
+        var name = th.getAttribute("data-sort");
+        if (tableState.sortBy === name) {
+          tableState.sortDir = tableState.sortDir === "asc" ? "desc" : "asc";
+        } else {
+          tableState.sortBy = name;
+          tableState.sortDir = "asc";
+        }
+        tableState.page = 1;
+        reload();
+      });
     });
 
     var byId = {};
     items.forEach(function (row) {
       if (singlePk) byId[String(row[singlePk])] = row;
     });
+    var toDelete = {};
+    var refreshBatchButton = function () {
+      var count = Object.keys(toDelete).length;
+      var btn = container.querySelector("#btn-batch-delete");
+      if (btn) {
+        btn.disabled = count === 0;
+        btn.textContent = count ? t("batchDelete") + " (" + count + ")" : t("batchDelete");
+      }
+    };
+    var selectAll = container.querySelector("#table-select-all");
+    if (selectAll) {
+      selectAll.addEventListener("change", function () {
+        toDelete = {};
+        Array.prototype.forEach.call(container.querySelectorAll(".table-row-check"), function (input) {
+          input.checked = selectAll.checked;
+          if (input.checked) toDelete[String(input.getAttribute("data-id"))] = true;
+        });
+        refreshBatchButton();
+      });
+    }
+    Array.prototype.forEach.call(container.querySelectorAll(".table-row-check"), function (input) {
+      input.addEventListener("change", function () {
+        var id = String(input.getAttribute("data-id"));
+        if (input.checked) toDelete[id] = true;
+        else delete toDelete[id];
+        if (selectAll) selectAll.checked = false;
+        refreshBatchButton();
+      });
+    });
+    var batchBtn = container.querySelector("#btn-batch-delete");
+    if (batchBtn) {
+      batchBtn.addEventListener("click", async function () {
+        var ids = Object.keys(toDelete);
+        if (!ids.length) return;
+        var ok = await root.confirm(t("confirmBatchDelete", { n: ids.length }), t("batchDelete"), true);
+        if (!ok) return;
+        batchBtn.disabled = true;
+        var done = 0;
+        var lastErr = "";
+        for (var i = 0; i < ids.length; i++) {
+          try {
+            await api("DELETE", "/api/v1/generic/" + encodeURIComponent(tableName) + "/" + encodeURIComponent(ids[i]));
+            done += 1;
+          } catch (error) {
+            lastErr = error.message;
+          }
+        }
+        root.toast(t("batchDeleted", { n: done }), done ? "success" : "error");
+        if (lastErr && done < ids.length) root.toast(t("opFailed", { msg: lastErr }), "error");
+        await reload();
+      });
+    }
+
     Array.prototype.forEach.call(container.querySelectorAll("[data-act]"), function (button) {
       button.addEventListener("click", async function () {
         var id = button.getAttribute("data-id");
@@ -439,6 +671,8 @@
       lastTableKey = key;
       tableState.page = 1;
       tableState.keyword = "";
+      tableState.sortBy = "";
+      tableState.sortDir = "desc";
     }
   }
 

@@ -286,8 +286,8 @@ st, r = call(f"/api/v1/erp/wm/reservations/{rsv2}/actions/consume", "POST", toke
 check("reservation consume -> CONSUMED", st == 200 and (r.get("data") or {}).get("status") == "CONSUMED", r)
 _, q3, res3, av3 = stock_totals(mat_id, wh_id)
 check("consume deducts stock (-1) and reserved back to base", near(q3, base_qty - 1) and near(res3, base_reserved) and near(av3, base_avail - 1), (q3, res3, av3))
-st, r = call(f"/api/v1/erp/wm/stock-tx?page=1&pageSize=20&keyword={urllib.parse.quote(str(rsv2_no))}", token=keeper)
-txs = ((r.get("data") or {}).get("items")) or []
+st, r = call(f"/api/v1/erp/wm/stock-tx?page=1&pageSize=200&keyword={urllib.parse.quote(str(rsv2_no))}", token=keeper)
+txs = sorted((((r.get("data") or {}).get("items")) or []), key=lambda x: str(x.get("tx_date") or ""))[-1:]
 check("consume wrote RESERVE_OUT stock transaction", st == 200 and len(txs) == 1 and txs[0].get("tx_type") == "RESERVE_OUT" and near(txs[0].get("tx_quantity"), 1), txs)
 st, r = call("/api/v1/erp/wm/reservations", "POST", {"materialId": mat_id, "warehouseId": wh_id, "quantity": "1", "sourceDocNo": "T13-DEL-" + SUF}, token=keeper)
 rsv3 = (r.get("data") or {}).get("reservation_id")

@@ -1,5 +1,28 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 90 / 最终收尾 20 项（2026-12-24）：在 Day 89（commit `9bb3173`，47 组 / 748 页）之后完成最后一轮体验、巡检与回归收口：
+> 1）Redis 客户端改为长连接并支持断线重连，解决每命令新建 TCP 连接导致 TIME_WAIT 暴涨、Docker 转发偶发空回复的问题（`phase14` 83/83、`phase17` 44/44）；
+> 2）修复旧测试残留数据断言（`phase13` 103/103）；
+> 3）新增全量 phase 回归执行器 `backend/tools/run_all_phase_tests.py`（85 套，自动注入 `/opt/homebrew/bin` 以找到 `psql`）；
+> 4）通用表页面支持点击表头升/降序排序（后端 `orderBy/orderDir`）；
+> 5）新增 CSV 导出（最多 5000 行、UTF-8 BOM、公式注入防护）；
+> 6）新增列显示/隐藏设置弹窗与 localStorage 记忆；
+> 7）新增每页 20/50/100 条切换与记忆；
+> 8）新增复选框全选与批量删除（逐条 DELETE、确认弹窗）；
+> 9）生成原版前端页面覆盖矩阵 `docs/FRONTEND-COVERAGE.md` / `docs/frontend-coverage.json`（原版 256 个 C 页面：250 已映射、6 明确不复刻、0 未对齐）；
+> 10）新增原版完整路径兼容表 `poc/login-app/original-routes.js`（250 个别名，原版链接可直接打开复刻页）；
+> 11）新增 AI 智能对话页（会话列表、新建、历史消息、发送、能力/模型信息）；
+> 12）新增 AI 工作流可视化查看页（流程定义节点/JSON、运行实例）；
+> 13）新增流程任务四泳道看板（待办/已认领/已完成/已取消，认领/通过/驳回）；
+> 14）新增报表中心（报表定义、SQL 草稿、运行、导出任务）；
+> 15）新增 SN 追溯时间线（`pro_sn` / `wm_sn` 回退、物料/仓库/批次/来源单据/工序/绑定时间线）；
+> 16）增强系统信息页（后端状态、Redis 键数、在线用户、数据表/菜单/页面/用户/日志统计与快捷入口）；
+> 17）新增 `poc/e2e_all_menu_routes.py` 遍历全部 748 个菜单页面做占位与 JS 报错冒烟；
+> 18）新增 `backend/tools/api_route_sweep.py` 遍历 OpenAPI GET 路由做健康巡检（28 个 GET：23 个 2xx、5 个预期 4xx、0 个 5xx）；
+> 19）新增 `backend/tools/i18n_audit.py` 审计 1321 个前端 `t()` key（0 缺失）并补上缺失的 `view` 六语言词条；
+> 20）修复历史种子迁移 `menu_id` 冲突导致 209 个按钮权限被后续模块覆盖的问题（`075_repair_button_collisions.sql`，恢复后 `phase56/59–72` 全绿），并同步覆盖矩阵、README 与缺失说明。
+> 最终验证：冒烟 50/50、`cargo test -p hede_ERP_api` 22/22、全量 phase 85 套 5518 项全绿、菜单路由冒烟 748/748、前端 e2e（tables UX 14/14、original routes 8/8、AI assistant 5/5、专用页面 6/6）；当前覆盖：3,059 方法级路由 / 2,516 精确匹配（有效系统 2,516/2,516，100%）、671 张表（原版 639/639）、748 个页面。
+
 > Day 60 / Batch GL-FA（2026-12-24）：新增「总账与资产」目录 + 15 个真实表通用前端页面（`045_day60_ledger_frontend_menu_seed.sql`：1 目录 + 15 页面 + 60 按钮 + 六语言词条），`phase59_test.py` 66/66、`e2e_phase37.py` 34/34；旧菜单断言同步到 18 组 / 310 页。
 > Day 61 / Batch INT-ES（2026-12-24）：新增「签章与集成」目录 + 16 个真实表通用前端页面（`046_day61_integration_frontend_menu_seed.sql`：1 目录 + 16 页面 + 64 按钮 + 六语言词条），`phase60_test.py` 70/70、`e2e_phase38.py` 36/36；旧菜单断言同步到 19 组 / 326 页。
 > Day 62 / Batch SJ（2026-12-24）：新增「任务调度」目录 + 23 个真实表通用前端页面（`047_day62_scheduler_frontend_menu_seed.sql`：1 目录 + 23 页面 + 92 按钮 + 六语言词条），`phase61_test.py` 98/98、`e2e_phase39.py` 50/50；旧菜单断言同步到 20 组 / 349 页。

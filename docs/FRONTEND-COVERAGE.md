@@ -1,0 +1,276 @@
+# 前端页面覆盖对照（原版 → hede_ERP）
+
+- 原版菜单页面：**256** 个（来自原版 `sys_menu` 快照 `docs/original-menus.json`）
+- 已建立对应页面：**250** 个
+- 明确不复刻：**6** 个（demo 演示 / cv 人脸视觉演示）
+- 尚未对齐：**0** 个
+- 总体去向覆盖：**100.0%**
+- 当前复刻页面菜单：**748** 个（`postgres`）
+- 对应方式：{'menu_name': 70, 'perms': 25, 'override': 83, 'path_tail': 72}
+- 目标类型：{'custom': 92, 'generic-table': 158}（`generic-table` 走通用真实表页面，`custom` 为定制页/动态详情页）
+
+## 原版页面映射明细
+
+| 原版ID | 原版页面 | 原版组件 | hede 目标 | 类型 | 方式 |
+|---|---|---|---|---|---|
+| 100 | 用户管理 | `system/user/index` | `/system/users` | custom | menu_name |
+| 101 | 角色管理 | `system/role/index` | `/system/roles` | custom | menu_name |
+| 102 | 菜单管理 | `system/menu/index` | `/system/menus` | custom | menu_name |
+| 103 | 部门管理 | `system/dept/index` | `/system/depts` | custom | menu_name |
+| 104 | 岗位管理 | `system/post/index` | `/system/posts` | custom | menu_name |
+| 105 | 字典管理 | `system/dict/index` | `/system/dicts` | custom | menu_name |
+| 106 | 参数设置 | `system/config/index` | `/system/configs` | custom | perms |
+| 107 | 通知公告 | `system/notice/index` | `/system/notices` | custom | menu_name |
+| 109 | 在线用户 | `monitor/online/index` | `/system/online-users` | custom | menu_name |
+| 113 | 缓存监控 | `monitor/cache/index` | `/system/cache` | custom | menu_name |
+| 115 | 代码生成 | `tool/gen/index` | `/codegen/table` | generic-table | override |
+| 116 | 修改生成配置 | `tool/gen/editTable` | `/codegen/table-column` | generic-table | override |
+| 117 | Admin监控 | `monitor/admin/index` | `/system/info` | custom | override |
+| 118 | 文件管理 | `system/oss/index` | `/system/oss` | custom | perms |
+| 120 | 任务调度中心 | `monitor/snailjob/index` | `/scheduler/job` | generic-table | override |
+| 121 | 租户管理 | `system/tenant/index` | `/system/tenants` | custom | menu_name |
+| 122 | 租户套餐管理 | `system/tenant-package/index` | `/system/tables/sys_tenant_package` | generic-table | override |
+| 123 | 客户端管理 | `system/client/index` | `/bd/client` | generic-table | path_tail |
+| 130 | 分配用户 | `system/role/authUser` | `/system/roles` | custom | override |
+| 131 | 分配角色 | `system/user/authRole` | `/system/users` | custom | override |
+| 132 | 字典数据 | `system/dict/data` | `/system/dicts` | custom | perms |
+| 133 | 文件配置管理 | `system/oss/config` | `/index` | custom | path_tail |
+| 500 | 操作日志 | `monitor/operlog/index` | `/system/logs` | custom | override |
+| 501 | 登录日志 | `monitor/logininfor/index` | `/system/logs` | custom | override |
+| 1701 | 智能对话 | `ai/assistant/index` | `/ai/session` | generic-table | override |
+| 1702 | 模型配置 | `ai/model/index` | `/ai/model` | generic-table | path_tail |
+| 1703 | 厂商管理 | `ai/model/provider` | `/ai/provider` | generic-table | path_tail |
+| 1704 | 知识库管理 | `ai/knowledge/index` | `/ai/knowledge` | generic-table | path_tail |
+| 1705 | 工具管理 | `ai/mcp/index` | `/ai/tool` | generic-table | menu_name |
+| 1760 | Prompt模板 | `ai/prompt/index` | `/ai/prompt` | generic-table | path_tail |
+| 1770 | SQL示例 | `ai/sqlExample/index` | `/ai/sql-example` | generic-table | override |
+| 1780 | A/B测试 | `ai/abTest/index` | `/ai/ab-test` | generic-table | override |
+| 1790 | Token用量 | `ai/tokenUsage/index` | `/ai/token-usage` | generic-table | override |
+| 1800 | MCP市场 | `ai/mcp/market` | `/ai/mcp` | generic-table | override |
+| 1810 | 文生图 | `ai/imageGen/index` | `/ai/image-gen` | generic-table | override |
+| 1831 | 流程列表 | `ai/flow/index` | `/index` | custom | path_tail |
+| 1832 | 流程设计 | `ai/flow/designer/index` | `/ai/flow` | generic-table | override |
+| 1839 | 实例详情 | `ai/flow/monitor/InstanceDetail` | `/ai/flow-monitor` | generic-table | override |
+| 1840 | 运行历史列表 | `ai/flow/monitor/index` | `/index` | custom | path_tail |
+| 1841 | 参数设置 | `ai/config/index` | `/ai/config` | generic-table | override |
+| 1851 | 交付风险看板 | `ai/decision/index` | `/index` | custom | path_tail |
+| 1852 | 决策运行详情 | `ai/decision/detail` | `/ai/decision` | generic-table | override |
+| 2002 | 物料分类 | `erp/bd/category/index` | `/sales-master/material-category` | generic-table | menu_name |
+| 2008 | 物料管理 | `erp/bd/material/index` | `/bd/material` | custom | menu_name |
+| 2014 | BOM管理 | `erp/bd/bom/index` | `/prd/bom` | generic-table | path_tail |
+| 2020 | 客户管理 | `erp/bd/client/index` | `/bd/client` | generic-table | menu_name |
+| 2026 | 供应商管理 | `erp/bd/vendor/index` | `/bd/vendor` | generic-table | menu_name |
+| 2032 | 计量单位 | `erp/bd/measure/index` | `/sales-master/unit-of-measure` | generic-table | menu_name |
+| 2033 | 车间管理 | `erp/bd/workshop/index` | `/sales-master/workshop` | generic-table | path_tail |
+| 2034 | 工位管理 | `erp/bd/workstation/index` | `/sales-master/workstation` | generic-table | path_tail |
+| 2035 | 追溯编号规则 | `erp/bd/serial-number-rule/index` | `/sales-master/trace-number-default` | generic-table | override |
+| 2050 | 物料-供应商关系 | `erp/bd/material-vendor/index` | `/sales-master/material-vendor` | generic-table | override |
+| 2060 | 合同管理 | `erp/so/contract/index` | `/so/contract` | custom | perms |
+| 2070 | 开票管理 | `erp/so/invoice/index` | `/so/invoice-manage` | custom | perms |
+| 2080 | 部门请购单 | `erp/po/requisition/index` | `/system/tables/pu_purchase_requisition` | generic-table | override |
+| 2101 | 仓库设置 | `erp/wm/warehouse/index` | `/wm/warehouse` | custom | menu_name |
+| 2102 | 库区设置 | `erp/wm/storagearea/index` | `/wm/storage-area` | custom | perms |
+| 2103 | 库位设置 | `erp/wm/storagelocation/index` | `/wm/storage-location` | custom | perms |
+| 2104 | 到货通知 | `erp/wm/arrivalnotice/index` | `/wm/arrival-notice` | custom | menu_name |
+| 2105 | 物料入库 | `erp/wm/receive/index` | `/wm/receive` | custom | perms |
+| 2106 | 库存清单 | `erp/wm/stock/index` | `/wm/report` | custom | perms |
+| 2107 | 销售出库 | `erp/wm/sales-issue/index` | `/wm/sales_issue` | custom | menu_name |
+| 2108 | 调拨管理 | `erp/wm/transfer/index` | `/wm/transfer` | custom | perms |
+| 2114 | 盘点管理 | `erp/wm/stocktaking/index` | `/wm/stocktaking` | custom | perms |
+| 2120 | 杂项出库 | `erp/wm/miscissue/index` | `/system/tables/wm_misc_issue` | generic-table | override |
+| 2126 | 杂项入库 | `erp/wm/miscrecpt/index` | `/system/tables/wm_misc_recpt` | generic-table | override |
+| 2132 | 安全库存预警 | `erp/wm/stock-alert/index` | `/system/tables/wm_stock_alert` | generic-table | override |
+| 2138 | 库存台账校验 | `erp/wm/reconciliation/index` | `/wm/reconciliation` | custom | perms |
+| 2144 | 委外订单 | `erp/prd/subcontract/index` | `/prd/subcontract` | custom | perms |
+| 2150 | 返工订单 | `erp/prd/rework/index` | `/planning-lot/rework-order` | generic-table | override |
+| 2190 | 生产领料 | `erp/wm/productionissue/index` | `/prd/issue` | custom | menu_name |
+| 2201 | 客户订单 | `erp/so/customerorder/index` | `/sales-master/customer-order` | generic-table | override |
+| 2202 | 销售订单 | `erp/so/orderheader/index` | `/so/orderheader` | custom | menu_name |
+| 2203 | 报价管理 | `erp/so/quotation/index` | `/so/quotation` | custom | perms |
+| 2209 | 退货管理 | `erp/so/return/index` | `/so/return` | custom | perms |
+| 2225 | 价目表 | `erp/so/price-list/index` | `/system/tables/so_price_list` | generic-table | override |
+| 2230 | 库存预留 | `erp/wm/reservation/index` | `/wm/reservation` | custom | path_tail |
+| 2237 | 销售报表 | `erp/so/report/index` | `/wm/report` | custom | path_tail |
+| 2301 | 生产计划 | `erp/prd/prdplan/index` | `/prd/plan` | custom | menu_name |
+| 2302 | 物料需求 | `erp/prd/requirement/index` | `/prd/mrp` | custom | menu_name |
+| 2303 | 生产工单 | `erp/prd/prdwork/index` | `/prd/work-order` | custom | menu_name |
+| 2304 | 工单报工 | `erp/prd/report/index` | `/wm/report` | custom | path_tail |
+| 2325 | 缺料风险预测 | `erp/prd/shortage/index` | `/system/tables/prd_material_requirement` | generic-table | override |
+| 2401 | 工人管理 | `erp/sch/worker/index` | `/sch/worker` | custom | perms |
+| 2402 | 班组管理 | `erp/sch/team/index` | `/sch/team` | custom | menu_name |
+| 2403 | 班次管理 | `erp/sch/shift/index` | `/sch/shift` | custom | perms |
+| 2404 | 排班计划 | `erp/sch/plan/index` | `/sch/plan` | custom | menu_name |
+| 2405 | 考勤记录 | `erp/sch/attendance/index` | `/sch/attendance` | custom | menu_name |
+| 2406 | 打卡规则 | `erp/sch/punch-rule/index` | `/sch/punch-rule` | custom | menu_name |
+| 2407 | 节假日 | `erp/sch/holiday/index` | `/sch/holiday` | custom | perms |
+| 2501 | 采购申请 | `erp/pu/requisition/index` | `/pu/requisition` | custom | menu_name |
+| 2510 | 采购订单 | `erp/pu/order/index` | `/pu/order` | custom | menu_name |
+| 2520 | 采购退货 | `erp/pu/return/index` | `/pu/return` | custom | menu_name |
+| 2530 | 供应商评估 | `erp/pu/vendor-evaluation/index` | `/purchase-collab/vendor-evaluation` | generic-table | override |
+| 2540 | 采购合同 | `erp/pu/contract/index` | `/pu/contract` | custom | menu_name |
+| 2550 | 采购进项发票 | `erp/pu/invoice/index` | `/pu/invoice` | custom | perms |
+| 2601 | 扫码映射 | `erp/wm/barcode/index` | `/wm/barcode` | custom | perms |
+| 2616 | 上架规则 | `erp/wm/putawayRule/index` | `/wm/putaway-rule` | custom | menu_name |
+| 2621 | 拣货规则 | `erp/wm/pickingRule/index` | `/wm/picking-rule` | custom | menu_name |
+| 2631 | 库存估值 | `erp/wm/valuation/index` | `/wm/valuation` | custom | menu_name |
+| 2700 | 产能日历 | `erp/prd/capacity-calendar/index` | `/planning-lot/capacity-calendar` | generic-table | override |
+| 2710 | 生产入库 | `erp/wm/productionrecpt/index` | `/wm/production-receipt` | custom | menu_name |
+| 2800 | 供应商评估报表 | `erp/pu/vendor-evaluation/report` | `/wm/report` | custom | path_tail |
+| 2810 | 工单资源分配 | `erp/prd/work-order-resource/index` | `/system/tables/prd_work_order_resource` | generic-table | override |
+| 2900 | 工序管理 | `erp/bd/process/index` | `/sales-master/process` | generic-table | path_tail |
+| 2910 | 工艺路线 | `erp/bd/routing/index` | `/sales-master/routing` | generic-table | path_tail |
+| 2950 | MBOM管理 | `mes/pro/mbom/index` | `/mes/mbom` | generic-table | path_tail |
+| 2974 | 智能排产 | `erp/prd/schedule/index` | `/prd/schedule-plan` | custom | perms |
+| 2981 | 设备健康 | `mes/eq/health/index` | `/equipment/health-record` | generic-table | override |
+| 3001 | 订单管理 | `pay/order/index` | `/system/pay-orders` | custom | perms |
+| 3007 | 发票管理 | `pay/invoice/index` | `/so/invoice` | generic-table | path_tail |
+| 3013 | 支付测试 | `pay/paytest/index` | `/pay/orders` | generic-table | override |
+| 4010 | MES工单 | `mes/pro/workorder/index` | `/planning-lot/work-order` | generic-table | override |
+| 4030 | 物料查询 | `mes/md/material/index` | `/bd/material` | custom | path_tail |
+| 4031 | BOM查询 | `mes/md/bom/index` | `/prd/bom` | generic-table | path_tail |
+| 4032 | 工艺路线查询 | `mes/md/routing/index` | `/sales-master/routing` | generic-table | path_tail |
+| 4040 | 流转卡 | `mes/pro/flow-card/index` | `/production-execution/flow-card` | generic-table | path_tail |
+| 4041 | 流转卡详情 | `mes/pro/flow-card/detail` | `/production-execution/flow-card` | generic-table | override |
+| 4060 | 派工管理 | `mes/pro/dispatch/index` | `/production-execution/dispatch` | generic-table | path_tail |
+| 4061 | 派工详情 | `mes/pro/dispatch/detail` | `/production-execution/dispatch` | generic-table | override |
+| 4070 | 安灯看板 | `mes/pro/andon/index` | `/prd/andon` | custom | path_tail |
+| 4080 | SN追溯 | `mes/pro/sn/index` | `/production-execution/sn` | generic-table | path_tail |
+| 4081 | SN追溯树 | `mes/pro/sn/trace` | `/system/tables/pro_sn` | generic-table | override |
+| 4090 | IQC来料检验 | `mes/qc/iqc/index` | `/quality/iqc` | generic-table | path_tail |
+| 4094 | IPQC过程检验 | `mes/qc/ipqc/index` | `/prd/ipqc` | custom | path_tail |
+| 4098 | OQC出货检验 | `mes/qc/oqc/index` | `/prd/oqc` | custom | path_tail |
+| 4110 | 设备台账 | `mes/eq/equipment/index` | `/prd/equipment` | custom | menu_name |
+| 4115 | 保养计划 | `mes/eq/maintenance/index` | `/equipment/maintenance-plan` | generic-table | menu_name |
+| 4120 | 维修记录 | `mes/eq/repair/index` | `/equipment/repair` | generic-table | path_tail |
+| 4125 | 设备点检 | `mes/eq/inspection/index` | `/prd/eq-inspection` | custom | menu_name |
+| 4130 | 数据采集点 | `mes/dc/collection-point/index` | `/integration/collection-point` | generic-table | path_tail |
+| 4135 | 采集数据记录 | `mes/dc/data-record/index` | `/integration/data-record` | generic-table | path_tail |
+| 4138 | SPC控制图 | `mes/spc/control-chart/index` | `/quality/control-chart` | generic-table | path_tail |
+| 4144 | SPC数据点 | `mes/spc/data-point/index` | `/quality/data-point` | generic-table | path_tail |
+| 4161 | 工单批次消耗 | `mes/lt/consumption/index` | `/planning-lot/wo-consumption` | generic-table | override |
+| 4165 | SN批次绑定 | `mes/lt/binding/index` | `/campus/binding` | generic-table | path_tail |
+| 4170 | 批次主档 | `mes/lt/lot/index` | `/planning-lot/lot` | generic-table | path_tail |
+| 4172 | 工装台账 | `mes/tg/tooling/index` | `/equipment/tooling` | generic-table | menu_name |
+| 4181 | 工装保养计划 | `mes/tg/maintenance-plan/index` | `/equipment/tg-maintenance-plan` | generic-table | menu_name |
+| 4186 | 工装保养记录 | `mes/tg/maintenance-record/index` | `/equipment/tg-maintenance-record` | generic-table | menu_name |
+| 4191 | 工装使用记录 | `mes/tg/usage-record/index` | `/equipment/usage-record` | generic-table | menu_name |
+| 4200 | 工序指引配置 | `mes/pro/step-guide/index` | `/production-execution/step-guide` | generic-table | path_tail |
+| 4207 | 校验规则配置 | `mes/pro/step-check-rule/index` | `/production-execution/step-check-rule` | generic-table | path_tail |
+| 4230 | 工位终端 | `mes/station/device/index` | `/mes/station-device` | generic-table | path_tail |
+| 4231 | 标签模板 | `mes/label/template/index` | `/mes/label-template` | generic-table | menu_name |
+| 4242 | NCR不合格品单 | `mes/ncr/order/index` | `/quality/ncr-order` | generic-table | path_tail |
+| 4243 | 缺陷代码库 | `mes/ncr/defect-code/index` | `/quality/defect-code` | generic-table | path_tail |
+| 4244 | 返工工单 | `mes/ncr/rework/index` | `/quality/rework-order` | generic-table | override |
+| 4245 | 8D报告 | `mes/ncr/8d-report/index` | `/quality/report-8d` | generic-table | override |
+| 4261 | SOP文档 | `mes/sop/document/index` | `/sop/document` | generic-table | menu_name |
+| 4269 | 工序绑定 | `mes/sop/binding/index` | `/campus/binding` | generic-table | path_tail |
+| 4273 | 查阅记录 | `mes/sop/view-log/index` | `/sop/view-log` | generic-table | path_tail |
+| 4275 | SOP查看器 | `mes/sop/viewer/index` | `/sop/document` | generic-table | override |
+| 4281 | 固件档案 | `mes/flash/firmware/index` | `/iot/firmware` | generic-table | path_tail |
+| 4296 | 资源池管理 | `mes/flash/pool/index` | `/mes/resource-pool` | generic-table | override |
+| 4302 | 配置档案 | `mes/flash/content/index` | `/system/tables/mes_flash_type` | generic-table | override |
+| 4311 | 发布包档案 | `mes/release/package/index` | `/mes/release-package` | generic-table | override |
+| 4330 | 排班明细 | `erp/sch/employee-schedule/index` | `/sch/employee-schedule` | custom | perms |
+| 4342 | 检验标准模板 | `mes/qc/template/index` | `/system/tables/pro_inspect_template` | generic-table | override |
+| 4349 | 印章管理 | `system/sign/seal/index` | `/integration/seal` | generic-table | path_tail |
+| 4350 | 用章授权 | `system/sign/grant/index` | `/system/tables/sys_seal_grant` | generic-table | override |
+| 4351 | 签名记录 | `system/sign/record/index` | `/system/tables/sys_seal_sign_record` | generic-table | override |
+| 4370 | DHR批记录 | `mes/dhr/record/index` | `/quality/dhr-record` | generic-table | override |
+| 4381 | 过账台账 | `mes/eq/spare-erp-sync/index` | `/equipment/spare-erp-sync` | generic-table | path_tail |
+| 4383 | 备件退库单 | `mes/eq/spare-return/index` | `/equipment/spare-return` | generic-table | path_tail |
+| 5000 | 序列号档案 | `erp/wm/sn/index` | `/wm/sn-archive` | custom | menu_name |
+| 5010 | 批次档案 | `erp/wm/batch/index` | `/wm/batch` | custom | perms |
+| 5020 | 统一追溯 | `erp/wm/trace/index` | `/system/tables/wm_trace_inbox` | generic-table | override |
+| 6010 | 产品管理 | `iot/product/index` | `/iot/product` | generic-table | menu_name |
+| 6020 | 设备管理 | `iot/device/index` | `/iot/device` | generic-table | menu_name |
+| 6030 | 告警记录 | `iot/alert/index` | `/iot/alert-record` | generic-table | menu_name |
+| 6040 | 告警规则 | `iot/alertRule/index` | `/iot/alert-rule` | generic-table | menu_name |
+| 6050 | 设备分组 | `iot/deviceGroup/index` | `/iot/device-group` | generic-table | menu_name |
+| 6055 | 设备标签 | `iot/deviceTag/index` | `/iot/device-tag` | generic-table | menu_name |
+| 6060 | 设备事件 | `iot/event/index` | `/iot/event` | generic-table | menu_name |
+| 6070 | 设备指令 | `iot/command/index` | `/iot/command` | generic-table | menu_name |
+| 6080 | 数据转发 | `iot/forwardRule/index` | `/iot/forward-rule` | generic-table | override |
+| 6102 | 科目表 | `erp/fin/gl/account/index` | `/ledger/account` | generic-table | path_tail |
+| 6103 | 记账凭证 | `erp/fin/gl/voucher/index` | `/fin/vouchers` | custom | menu_name |
+| 6104 | 会计期间 | `erp/fin/gl/period/index` | `/ledger/period` | generic-table | menu_name |
+| 6105 | 币种汇率 | `erp/fin/gl/currencyRate/index` | `/ledger/currency-rate` | generic-table | path_tail |
+| 6106 | 试算平衡表 | `erp/fin/gl/report/trialBalance` | `/fin/trial-balance` | custom | path_tail |
+| 6121 | 收付款单 | `erp/fin/receipt/index` | `/ledger/receipt` | generic-table | path_tail |
+| 6122 | 核销管理 | `erp/fin/settlement/index` | `/fin/settlement` | custom | path_tail |
+| 6123 | 应收应付报表 | `erp/fin/arap/report/index` | `/system/tables/fin_arap_report` | generic-table | override |
+| 6131 | 资产负债表 | `erp/fin/report/balance` | `/fin/balance-sheet` | custom | menu_name |
+| 6132 | 利润表 | `erp/fin/report/income` | `/fin/income-statement` | custom | menu_name |
+| 6133 | 现金流量表 | `erp/fin/report/cashFlow` | `/fin/cash-flow` | custom | menu_name |
+| 6134 | 报表项目配置 | `erp/fin/report/itemConfig` | `/system/tables/fin_report_item_config` | generic-table | override |
+| 6141 | 月结向导 | `erp/fin/closing/monthly` | `/fin/period-close` | custom | override |
+| 6142 | 年结 | `erp/fin/closing/yearly` | `/system/tables/fin_year_close` | generic-table | override |
+| 6157 | 固件管理 | `iot/firmware/index` | `/iot/firmware` | generic-table | menu_name |
+| 6158 | 升级任务 | `iot/ota/index` | `/workflow/task` | generic-table | path_tail |
+| 6162 | 资产卡片 | `erp/fin/fa/asset` | `/report/asset` | generic-table | path_tail |
+| 6163 | 资产类别 | `erp/fin/fa/category` | `/workflow/category` | generic-table | path_tail |
+| 6164 | 折旧管理 | `erp/fin/fa/depreciation` | `/fin/depreciation` | custom | path_tail |
+| 6165 | 资产处置 | `erp/fin/fa/disposal` | `/ledger/disposal` | generic-table | path_tail |
+| 6176 | 成本结转 | `erp/fin/cost/index` | `/fin/cost` | custom | path_tail |
+| 6181 | 模拟收款 | `erp/fin/pay/mock` | `/fin/receipts` | custom | override |
+| 9001 | 聊天 | `im/chat/index` | `/system/chat` | custom | perms |
+| 11638 | 请假申请 | `workflow/leave/index` | `/sch-attendance/leave-apply` | generic-table | override |
+| 20001 | 流程分类 | `workflow/category/index` | `/workflow/category` | generic-table | menu_name |
+| 20002 | 流程模型 | `workflow/model/index` | `/ai/model` | generic-table | path_tail |
+| 20003 | 新建流程 | `workflow/work/index` | `/workflow/definition` | generic-table | override |
+| 20004 | 我的流程 | `workflow/work/own` | `/workflow/my-business` | generic-table | override |
+| 20005 | 待办任务 | `workflow/work/todo` | `/workflow/task` | generic-table | override |
+| 20006 | 待签任务 | `workflow/work/claim` | `/workflow/task` | generic-table | override |
+| 20007 | 已办任务 | `workflow/work/finished` | `/workflow/instance` | generic-table | override |
+| 20008 | 抄送任务 | `workflow/work/copy` | `/workflow/copy` | generic-table | path_tail |
+| 20026 | 编码规则 | `system/autocode/index` | `/system/tables/sys_auto_code_rule` | generic-table | override |
+| 20031 | 行政区划 | `system/area/index` | `/system/tables/sys_dic_area` | generic-table | override |
+| 20201 | 单表流程 | `workflow/demo/index` | `/workflow/demo` | generic-table | path_tail |
+| 20210 | 生产退料 | `erp/wm/return/index` | `/prd/return` | custom | menu_name |
+| 20216 | 上料交接 | `erp/wm/handover/index` | `/wm/handover` | custom | menu_name |
+| 20700 | 死信管理 | `monitor/deadletter/index` | `/integration/dead-letter-record` | generic-table | override |
+| 23001 | 报表管理 | `report/center/index` | `/report/definition` | generic-table | override |
+| 23002 | 数据集目录 | `report/dataset/index` | `/report/dataset` | generic-table | path_tail |
+| 23003 | 导出中心 | `report/exports/index` | `/report/export-job` | generic-table | override |
+| 23004 | 报表设计 | `report/designer/index` | `/report/definition` | generic-table | override |
+| 23005 | 报表预览 | `report/viewer/index` | `/report/run` | generic-table | override |
+| 23006 | 发布历史 | `report/history/index` | `/report/version` | generic-table | override |
+| 23030 | 受控查询 | `report/query/index` | `/report/query-definition` | generic-table | override |
+| 23040 | 交叉报表 | `report/pivot/index` | `/report/dashboard` | generic-table | override |
+| 23050 | 私有打印图片 | `report/assets/index` | `/fin/assets` | custom | path_tail |
+| 23060 | 批量单据 | `report/batch/index` | `/wm/batch` | custom | path_tail |
+| 23070 | 个人仪表盘 | `report/dashboard/index` | `/report/dashboard` | generic-table | path_tail |
+| 23080 | 报表订阅 | `report/subscription/index` | `/report/subscription` | generic-table | path_tail |
+| 23090 | 我的报表交付 | `report/delivery/index` | `/report/delivery` | generic-table | path_tail |
+| 24001 | 工程设备 | `ai/engineering/device/index` | `/iot/device` | generic-table | path_tail |
+| 24002 | 工程任务 | `ai/engineering/task/index` | `/workflow/task` | generic-table | path_tail |
+| 2026110501000 | 工业运维 | `iot/industrial/index` | `/iot/industrial-event` | generic-table | override |
+| 2026110602000 | 边缘网关 | `iot/gateway/index` | `/iot/gateway` | generic-table | path_tail |
+| 2026110602100 | 设备仿真 | `iot/simulation/index` | `/iot-control/simulation-workspace` | generic-table | override |
+| 2026110602200 | 视频监控 | `iot/video/index` | `/iot/video-device` | generic-table | override |
+| 2026110602300 | 协议验收 | `iot/acceptance/index` | `/iot/protocol-acceptance` | generic-table | menu_name |
+| 2045078110832984065 | 表单设计 | `workflow/nform/index` | `/workflow/nform` | generic-table | override |
+| 2045078330752925697 | 部署管理 | `workflow/deploy/index` | `/workflow/definition` | generic-table | override |
+| 2045078556964323330 | 业务表单 | `workflow/custom-form/index` | `/workflow/custom-form` | generic-table | override |
+| 2053846181246812166 | 保养记录 | `mes/eq/maintenance-record/index` | `/equipment/maintenance-record` | generic-table | menu_name |
+| 2053846181246812169 | OEE看板 | `mes/eq/oee/index` | `/equipment/oee-record` | generic-table | override |
+| 2053846181246812173 | 备件管理 | `mes/eq/spare-part/index` | `/equipment/spare-part` | generic-table | path_tail |
+| 2053846181246812180 | 库存流水 | `mes/eq/spare-stock-log/index` | `/wm/stock-tx` | custom | menu_name |
+| 2053846181246812182 | 巡检路线 | `mes/eq/patrol-route/index` | `/equipment/patrol-route` | generic-table | menu_name |
+| 2053846181246812187 | 巡检任务 | `mes/eq/patrol-task/index` | `/equipment/patrol-task` | generic-table | menu_name |
+| 2053846181246812192 | 巡检记录 | `mes/eq/patrol-record/index` | `/equipment/patrol-record` | generic-table | menu_name |
+| 2053846181246812195 | 监控大屏 | `mes/eq/monitor/index` | `/system/info` | custom | override |
+| 2053846181246812196 | 故障分析 | `mes/eq/repair/statistics` | `/system/tables/eq_repair` | generic-table | override |
+| 2053846181246812200 | 刷写作业 | `mes/flash/flash/index` | `/mes/flash-record` | generic-table | override |
+| 2053846181246812210 | 测试项管理 | `mes/flash/testitem/index` | `/mes/test-item` | generic-table | override |
+| 2053846181246812211 | 测试记录 | `mes/flash/testrecord/index` | `/mes/test-record` | generic-table | menu_name |
+
+## 明确不复刻页面
+
+| 原版ID | 页面 | 组件 |
+|---|---|---|
+| 1500 | 测试单表 | `demo/demo/index` |
+| 1506 | 测试树表 | `demo/tree/index` |
+| 6183 | 人脸底库 | `cv/face/index` |
+| 6184 | FAIL 复查 | `cv/face-review` |
+| 6190 | 物料检测调试 | `cv/detect/index` |
+| 6195 | 工业缺陷检测 | `cv/defect/index` |

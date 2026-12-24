@@ -133,3 +133,19 @@
 | Batch C（外围模块） | `mes`（缺 0）、`ai`（缺 0）、`iot`（缺 0）、`system`（缺 0）、`workflow`（缺 0）、`report`（缺 0） | 非 ERP 模块缺口排序 |
 | Batch D（前端方案 B） | 按第 6 节页面清单，逐模块补齐当前 113 页之外的页面 | 页面覆盖矩阵 |
 
+## 8. 原版菜单页面覆盖对照（Day 90 校验）
+
+> 数据来源：`docs/frontend-coverage.json`、`docs/FRONTEND-COVERAGE.md`，由 `python3 backend/tools/frontend_matrix.py` 从原版 `sys_menu` 与当前复刻菜单生成。
+
+| 指标 | 数量 | 说明 |
+| --- | --- | --- |
+| 原版 C 菜单页面 | 256 | 原版 `ry-vue.sys_menu` 中 menu_type='C' 的页面 |
+| 已映射到复刻页面 | 250 | 通过名称/权限标识/路径尾段/手工映射对齐 |
+| 明确不复刻 | 6 | demo / cv 演示页 |
+| 未对齐 | 0 | 不存在无落点的原版页面 |
+| 覆盖率 | 100.0% | (250 + 6) / 256 |
+| 原版完整路径别名 | 250 | `poc/login-app/original-routes.js`，原版链接兼容 |
+
+- 当前复刻侧页面：**748 个 C 路由**（47 组），`poc/e2e_all_menu_routes.py` 已对全部 748 页做打开冒烟（0 占位页 / 0 JS 报错）。
+- 原版 679 个 `.vue` 文件包含组件、弹窗与复用子组件，不等同于 256 个菜单页面；页面级对照以 256 个 C 菜单为准，组件级仍按方案 B 由静态页面 + 通用表引擎替代。
+

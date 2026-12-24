@@ -48,12 +48,14 @@ enum Resp {
     Array(Vec<Resp>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct RedisClient {
     host: String,
     port: u16,
     password: Option<String>,
     db: u32,
+    /// 长连接复用：此前每次命令都新建 TCP 连接，高频调用会堆积大量 TIME_WAIT 并拖垮端口转发。
+    conn: Mutex<Option<BufReader<TcpStream>>>,
 }
 
 fn parse_redis_url(url: &str) -> Option<RedisClient> {
@@ -90,6 +92,7 @@ fn parse_redis_url(url: &str) -> Option<RedisClient> {
         port,
         password,
         db,
+        conn: Mutex::new(None),
     })
 }
 
@@ -139,29 +142,62 @@ fn read_resp(reader: &mut BufReader<TcpStream>) -> Result<Resp, String> {
 }
 
 impl RedisClient {
-    fn command(&self, args: &[&str]) -> Result<Resp, String> {
+    fn connect(&self) -> Result<BufReader<TcpStream>, String> {
         let addr = format!("{}:{}", self.host, self.port);
         let stream = TcpStream::connect(&addr).map_err(|err| format!("connect {addr}: {err}"))?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
         let _ = stream.set_nodelay(true);
         let mut reader = BufReader::new(stream);
-        let send = |reader: &mut BufReader<TcpStream>, parts: &[&str]| -> Result<Resp, String> {
-            write_command(reader.get_mut(), parts)?;
-            let reply = read_resp(reader)?;
-            match reply {
-                Resp::Error(err) => Err(err),
-                other => Ok(other),
-            }
-        };
         if let Some(password) = &self.password {
-            send(&mut reader, &["AUTH", password])?;
+            Self::send_once(&mut reader, &["AUTH", password])?;
         }
         if self.db > 0 {
             let db_text = self.db.to_string();
-            send(&mut reader, &["SELECT", &db_text])?;
+            Self::send_once(&mut reader, &["SELECT", &db_text])?;
         }
-        send(&mut reader, args)
+        Ok(reader)
+    }
+
+    fn send_once(reader: &mut BufReader<TcpStream>, parts: &[&str]) -> Result<Resp, String> {
+        write_command(reader.get_mut(), parts)?;
+        let reply = read_resp(reader)?;
+        match reply {
+            Resp::Error(err) => Err(err),
+            other => Ok(other),
+        }
+    }
+
+    fn command(&self, args: &[&str]) -> Result<Resp, String> {
+        let mut last_err = String::new();
+        for attempt in 0..2 {
+            let mut guard = self
+                .conn
+                .lock()
+                .map_err(|_| "redis connection lock poisoned".to_string())?;
+            if guard.is_none() {
+                match self.connect() {
+                    Ok(reader) => *guard = Some(reader),
+                    Err(err) => {
+                        last_err = err;
+                        if attempt == 1 {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+            }
+            let result = Self::send_once(guard.as_mut().expect("redis connection"), args);
+            match result {
+                Ok(reply) => return Ok(reply),
+                Err(err) => {
+                    // 断连或协议错误后丢弃旧连接，下一轮重连重试一次。
+                    *guard = None;
+                    last_err = err;
+                }
+            }
+        }
+        Err(last_err)
     }
 
     fn get(&self, key: &str) -> Option<String> {

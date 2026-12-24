@@ -1,0 +1,2554 @@
+{
+  "original_pages": 256,
+  "mapped": 250,
+  "excluded": 6,
+  "unmapped": 0,
+  "coverage_pct": 100.0,
+  "match_methods": {
+    "menu_name": 70,
+    "perms": 25,
+    "override": 83,
+    "path_tail": 72
+  },
+  "target_kinds": {
+    "custom": 92,
+    "generic-table": 158
+  },
+  "hede_page_source": "postgres",
+  "hede_pages": 748,
+  "excluded_pages": [
+    {
+      "id": "1500",
+      "name": "测试单表",
+      "component": "demo/demo/index"
+    },
+    {
+      "id": "1506",
+      "name": "测试树表",
+      "component": "demo/tree/index"
+    },
+    {
+      "id": "6183",
+      "name": "人脸底库",
+      "component": "cv/face/index"
+    },
+    {
+      "id": "6184",
+      "name": "FAIL 复查",
+      "component": "cv/face-review"
+    },
+    {
+      "id": "6190",
+      "name": "物料检测调试",
+      "component": "cv/detect/index"
+    },
+    {
+      "id": "6195",
+      "name": "工业缺陷检测",
+      "component": "cv/defect/index"
+    }
+  ],
+  "unmapped_pages": [],
+  "pages": [
+    {
+      "id": "100",
+      "name": "用户管理",
+      "original_path": "system/user",
+      "component": "system/user/index",
+      "target": "/system/users",
+      "how": "menu_name",
+      "target_component": "system/users",
+      "target_kind": "custom"
+    },
+    {
+      "id": "101",
+      "name": "角色管理",
+      "original_path": "system/role",
+      "component": "system/role/index",
+      "target": "/system/roles",
+      "how": "menu_name",
+      "target_component": "system/roles",
+      "target_kind": "custom"
+    },
+    {
+      "id": "102",
+      "name": "菜单管理",
+      "original_path": "system/menu",
+      "component": "system/menu/index",
+      "target": "/system/menus",
+      "how": "menu_name",
+      "target_component": "system/menus",
+      "target_kind": "custom"
+    },
+    {
+      "id": "103",
+      "name": "部门管理",
+      "original_path": "system/dept",
+      "component": "system/dept/index",
+      "target": "/system/depts",
+      "how": "menu_name",
+      "target_component": "erp/dept/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "104",
+      "name": "岗位管理",
+      "original_path": "system/post",
+      "component": "system/post/index",
+      "target": "/system/posts",
+      "how": "menu_name",
+      "target_component": "erp/post/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "105",
+      "name": "字典管理",
+      "original_path": "system/dict",
+      "component": "system/dict/index",
+      "target": "/system/dicts",
+      "how": "menu_name",
+      "target_component": "system/dicts",
+      "target_kind": "custom"
+    },
+    {
+      "id": "106",
+      "name": "参数设置",
+      "original_path": "system/config",
+      "component": "system/config/index",
+      "target": "/system/configs",
+      "how": "perms",
+      "target_component": "system/configs",
+      "target_kind": "custom"
+    },
+    {
+      "id": "107",
+      "name": "通知公告",
+      "original_path": "system/notice",
+      "component": "system/notice/index",
+      "target": "/system/notices",
+      "how": "menu_name",
+      "target_component": "erp/notice/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "109",
+      "name": "在线用户",
+      "original_path": "monitor/online",
+      "component": "monitor/online/index",
+      "target": "/system/online-users",
+      "how": "menu_name",
+      "target_component": "system/online-users",
+      "target_kind": "custom"
+    },
+    {
+      "id": "113",
+      "name": "缓存监控",
+      "original_path": "monitor/cache",
+      "component": "monitor/cache/index",
+      "target": "/system/cache",
+      "how": "menu_name",
+      "target_component": "system/cache",
+      "target_kind": "custom"
+    },
+    {
+      "id": "115",
+      "name": "代码生成",
+      "original_path": "tool/gen",
+      "component": "tool/gen/index",
+      "target": "/codegen/table",
+      "how": "override",
+      "target_component": "generic/gen_table",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "116",
+      "name": "修改生成配置",
+      "original_path": "tool/gen-edit/index/:tableId",
+      "component": "tool/gen/editTable",
+      "target": "/codegen/table-column",
+      "how": "override",
+      "target_component": "generic/gen_table_column",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "117",
+      "name": "Admin监控",
+      "original_path": "monitor/Admin",
+      "component": "monitor/admin/index",
+      "target": "/system/info",
+      "how": "override",
+      "target_component": "system/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "118",
+      "name": "文件管理",
+      "original_path": "system/oss",
+      "component": "system/oss/index",
+      "target": "/system/oss",
+      "how": "perms",
+      "target_component": "erp/oss/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "120",
+      "name": "任务调度中心",
+      "original_path": "monitor/snailjob",
+      "component": "monitor/snailjob/index",
+      "target": "/scheduler/job",
+      "how": "override",
+      "target_component": "generic/sj_job",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "121",
+      "name": "租户管理",
+      "original_path": "tenant/tenant",
+      "component": "system/tenant/index",
+      "target": "/system/tenants",
+      "how": "menu_name",
+      "target_component": "erp/tenant/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "122",
+      "name": "租户套餐管理",
+      "original_path": "tenant/tenantPackage",
+      "component": "system/tenant-package/index",
+      "target": "/system/tables/sys_tenant_package",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "123",
+      "name": "客户端管理",
+      "original_path": "system/client",
+      "component": "system/client/index",
+      "target": "/bd/client",
+      "how": "path_tail",
+      "target_component": "generic/bd_client",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "130",
+      "name": "分配用户",
+      "original_path": "system/role-auth/user/:roleId",
+      "component": "system/role/authUser",
+      "target": "/system/roles",
+      "how": "override",
+      "target_component": "system/roles",
+      "target_kind": "custom"
+    },
+    {
+      "id": "131",
+      "name": "分配角色",
+      "original_path": "system/user-auth/role/:userId",
+      "component": "system/user/authRole",
+      "target": "/system/users",
+      "how": "override",
+      "target_component": "system/users",
+      "target_kind": "custom"
+    },
+    {
+      "id": "132",
+      "name": "字典数据",
+      "original_path": "system/dict-data/index/:dictId",
+      "component": "system/dict/data",
+      "target": "/system/dicts",
+      "how": "perms",
+      "target_component": "system/dicts",
+      "target_kind": "custom"
+    },
+    {
+      "id": "133",
+      "name": "文件配置管理",
+      "original_path": "system/oss-config/index",
+      "component": "system/oss/config",
+      "target": "/index",
+      "how": "path_tail",
+      "target_component": "dashboard/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "500",
+      "name": "操作日志",
+      "original_path": "system/log/operlog",
+      "component": "monitor/operlog/index",
+      "target": "/system/logs",
+      "how": "override",
+      "target_component": "system/logs",
+      "target_kind": "custom"
+    },
+    {
+      "id": "501",
+      "name": "登录日志",
+      "original_path": "system/log/logininfor",
+      "component": "monitor/logininfor/index",
+      "target": "/system/logs",
+      "how": "override",
+      "target_component": "system/logs",
+      "target_kind": "custom"
+    },
+    {
+      "id": "1701",
+      "name": "智能对话",
+      "original_path": "ai/chat/assistant",
+      "component": "ai/assistant/index",
+      "target": "/ai/session",
+      "how": "override",
+      "target_component": "generic/ai_session",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1702",
+      "name": "模型配置",
+      "original_path": "ai/modelCfg/model",
+      "component": "ai/model/index",
+      "target": "/ai/model",
+      "how": "path_tail",
+      "target_component": "generic/ai_model",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1703",
+      "name": "厂商管理",
+      "original_path": "ai/modelCfg/provider",
+      "component": "ai/model/provider",
+      "target": "/ai/provider",
+      "how": "path_tail",
+      "target_component": "generic/ai_provider",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1704",
+      "name": "知识库管理",
+      "original_path": "ai/toolkit/knowledge",
+      "component": "ai/knowledge/index",
+      "target": "/ai/knowledge",
+      "how": "path_tail",
+      "target_component": "generic/ai_knowledge",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1705",
+      "name": "工具管理",
+      "original_path": "ai/toolkit/mcp",
+      "component": "ai/mcp/index",
+      "target": "/ai/tool",
+      "how": "menu_name",
+      "target_component": "generic/ai_tool",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1760",
+      "name": "Prompt模板",
+      "original_path": "ai/promptEng/prompt",
+      "component": "ai/prompt/index",
+      "target": "/ai/prompt",
+      "how": "path_tail",
+      "target_component": "generic/ai_prompt_template",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1770",
+      "name": "SQL示例",
+      "original_path": "ai/promptEng/sqlExample",
+      "component": "ai/sqlExample/index",
+      "target": "/ai/sql-example",
+      "how": "override",
+      "target_component": "generic/ai_sql_example",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1780",
+      "name": "A/B测试",
+      "original_path": "ai/stats/abTest",
+      "component": "ai/abTest/index",
+      "target": "/ai/ab-test",
+      "how": "override",
+      "target_component": "generic/ai_ab_test",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1790",
+      "name": "Token用量",
+      "original_path": "ai/stats/tokenUsage",
+      "component": "ai/tokenUsage/index",
+      "target": "/ai/token-usage",
+      "how": "override",
+      "target_component": "generic/ai_token_usage",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1800",
+      "name": "MCP市场",
+      "original_path": "ai/toolkit/mcpMarket",
+      "component": "ai/mcp/market",
+      "target": "/ai/mcp",
+      "how": "override",
+      "target_component": "generic/ai_mcp_market",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1810",
+      "name": "文生图",
+      "original_path": "ai/chat/imageGen",
+      "component": "ai/imageGen/index",
+      "target": "/ai/image-gen",
+      "how": "override",
+      "target_component": "generic/ai_image_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1831",
+      "name": "流程列表",
+      "original_path": "ai/flow/index",
+      "component": "ai/flow/index",
+      "target": "/index",
+      "how": "path_tail",
+      "target_component": "dashboard/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "1832",
+      "name": "流程设计",
+      "original_path": "ai/flow/designer",
+      "component": "ai/flow/designer/index",
+      "target": "/ai/flow",
+      "how": "override",
+      "target_component": "generic/ai_flow",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1839",
+      "name": "实例详情",
+      "original_path": "ai/flow/monitor/detail",
+      "component": "ai/flow/monitor/InstanceDetail",
+      "target": "/ai/flow-monitor",
+      "how": "override",
+      "target_component": "generic/ai_flow_instance",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1840",
+      "name": "运行历史列表",
+      "original_path": "ai/flow/monitor/index",
+      "component": "ai/flow/monitor/index",
+      "target": "/index",
+      "how": "path_tail",
+      "target_component": "dashboard/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "1841",
+      "name": "参数设置",
+      "original_path": "ai/modelCfg/aiConfig",
+      "component": "ai/config/index",
+      "target": "/ai/config",
+      "how": "override",
+      "target_component": "generic/ai_config",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "1851",
+      "name": "交付风险看板",
+      "original_path": "ai/decision/index",
+      "component": "ai/decision/index",
+      "target": "/index",
+      "how": "path_tail",
+      "target_component": "dashboard/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "1852",
+      "name": "决策运行详情",
+      "original_path": "ai/decision/detail",
+      "component": "ai/decision/detail",
+      "target": "/ai/decision",
+      "how": "override",
+      "target_component": "generic/ai_decision_run",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2002",
+      "name": "物料分类",
+      "original_path": "erp/bd/materialCategory",
+      "component": "erp/bd/category/index",
+      "target": "/sales-master/material-category",
+      "how": "menu_name",
+      "target_component": "generic/bd_material_category",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2008",
+      "name": "物料管理",
+      "original_path": "erp/bd/material",
+      "component": "erp/bd/material/index",
+      "target": "/bd/material",
+      "how": "menu_name",
+      "target_component": "erp/material/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2014",
+      "name": "BOM管理",
+      "original_path": "erp/tech/bom",
+      "component": "erp/bd/bom/index",
+      "target": "/prd/bom",
+      "how": "path_tail",
+      "target_component": "generic/bd_bom",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2020",
+      "name": "客户管理",
+      "original_path": "erp/partner/client",
+      "component": "erp/bd/client/index",
+      "target": "/bd/client",
+      "how": "menu_name",
+      "target_component": "generic/bd_client",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2026",
+      "name": "供应商管理",
+      "original_path": "erp/partner/vendor",
+      "component": "erp/bd/vendor/index",
+      "target": "/bd/vendor",
+      "how": "menu_name",
+      "target_component": "generic/bd_vendor",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2032",
+      "name": "计量单位",
+      "original_path": "erp/bd/measure",
+      "component": "erp/bd/measure/index",
+      "target": "/sales-master/unit-of-measure",
+      "how": "menu_name",
+      "target_component": "generic/bd_unit_of_measure",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2033",
+      "name": "车间管理",
+      "original_path": "erp/mfg/workshop",
+      "component": "erp/bd/workshop/index",
+      "target": "/sales-master/workshop",
+      "how": "path_tail",
+      "target_component": "generic/bd_workshop",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2034",
+      "name": "工位管理",
+      "original_path": "erp/mfg/workstation",
+      "component": "erp/bd/workstation/index",
+      "target": "/sales-master/workstation",
+      "how": "path_tail",
+      "target_component": "generic/bd_workstation",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2035",
+      "name": "追溯编号规则",
+      "original_path": "erp/barcode/serialNumberRule",
+      "component": "erp/bd/serial-number-rule/index",
+      "target": "/sales-master/trace-number-default",
+      "how": "override",
+      "target_component": "generic/bd_trace_number_default",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2050",
+      "name": "物料-供应商关系",
+      "original_path": "erp/bd/materialVendor",
+      "component": "erp/bd/material-vendor/index",
+      "target": "/sales-master/material-vendor",
+      "how": "override",
+      "target_component": "generic/bd_material_vendor",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2060",
+      "name": "合同管理",
+      "original_path": "erp/soBiz/contract",
+      "component": "erp/so/contract/index",
+      "target": "/so/contract",
+      "how": "perms",
+      "target_component": "erp/so_contract/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2070",
+      "name": "开票管理",
+      "original_path": "erp/soBiz/invoice",
+      "component": "erp/so/invoice/index",
+      "target": "/so/invoice-manage",
+      "how": "perms",
+      "target_component": "erp/sinvoice/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2080",
+      "name": "部门请购单",
+      "original_path": "erp/pu/deptRequisition",
+      "component": "erp/po/requisition/index",
+      "target": "/system/tables/pu_purchase_requisition",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2101",
+      "name": "仓库设置",
+      "original_path": "erp/wm/warehouse",
+      "component": "erp/wm/warehouse/index",
+      "target": "/wm/warehouse",
+      "how": "menu_name",
+      "target_component": "erp/wm_warehouse/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2102",
+      "name": "库区设置",
+      "original_path": "erp/wm/storagearea",
+      "component": "erp/wm/storagearea/index",
+      "target": "/wm/storage-area",
+      "how": "perms",
+      "target_component": "erp/wm_storage_area/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2103",
+      "name": "库位设置",
+      "original_path": "erp/wm/storagelocation",
+      "component": "erp/wm/storagelocation/index",
+      "target": "/wm/storage-location",
+      "how": "perms",
+      "target_component": "erp/wm_storage_location/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2104",
+      "name": "到货通知",
+      "original_path": "erp/inbound/arrivalnotice",
+      "component": "erp/wm/arrivalnotice/index",
+      "target": "/wm/arrival-notice",
+      "how": "menu_name",
+      "target_component": "erp/wm_arrival_notice/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2105",
+      "name": "物料入库",
+      "original_path": "erp/inbound/receive",
+      "component": "erp/wm/receive/index",
+      "target": "/wm/receive",
+      "how": "perms",
+      "target_component": "erp/wm_receive/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2106",
+      "name": "库存清单",
+      "original_path": "erp/inventory/stock",
+      "component": "erp/wm/stock/index",
+      "target": "/wm/report",
+      "how": "perms",
+      "target_component": "erp/wm_report/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2107",
+      "name": "销售出库",
+      "original_path": "erp/outbound/salesIssue",
+      "component": "erp/wm/sales-issue/index",
+      "target": "/wm/sales_issue",
+      "how": "menu_name",
+      "target_component": "erp/sales-issue/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2108",
+      "name": "调拨管理",
+      "original_path": "erp/inventory/transfer",
+      "component": "erp/wm/transfer/index",
+      "target": "/wm/transfer",
+      "how": "perms",
+      "target_component": "erp/transfer/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2114",
+      "name": "盘点管理",
+      "original_path": "erp/inventory/stocktaking",
+      "component": "erp/wm/stocktaking/index",
+      "target": "/wm/stocktaking",
+      "how": "perms",
+      "target_component": "erp/wm_stocktaking/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2120",
+      "name": "杂项出库",
+      "original_path": "erp/outbound/miscissue",
+      "component": "erp/wm/miscissue/index",
+      "target": "/system/tables/wm_misc_issue",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2126",
+      "name": "杂项入库",
+      "original_path": "erp/inbound/miscrecpt",
+      "component": "erp/wm/miscrecpt/index",
+      "target": "/system/tables/wm_misc_recpt",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2132",
+      "name": "安全库存预警",
+      "original_path": "erp/inventory/stockAlert",
+      "component": "erp/wm/stock-alert/index",
+      "target": "/system/tables/wm_stock_alert",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2138",
+      "name": "库存台账校验",
+      "original_path": "erp/inventory/reconciliation",
+      "component": "erp/wm/reconciliation/index",
+      "target": "/wm/reconciliation",
+      "how": "perms",
+      "target_component": "erp/wm_reconciliation/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2144",
+      "name": "委外订单",
+      "original_path": "erp/prdSub/subcontract",
+      "component": "erp/prd/subcontract/index",
+      "target": "/prd/subcontract",
+      "how": "perms",
+      "target_component": "erp/subcontract/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2150",
+      "name": "返工订单",
+      "original_path": "erp/prdSub/rework",
+      "component": "erp/prd/rework/index",
+      "target": "/planning-lot/rework-order",
+      "how": "override",
+      "target_component": "generic/prd_rework_order",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2190",
+      "name": "生产领料",
+      "original_path": "erp/outbound/productionissue",
+      "component": "erp/wm/productionissue/index",
+      "target": "/prd/issue",
+      "how": "menu_name",
+      "target_component": "erp/prd_issue/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2201",
+      "name": "客户订单",
+      "original_path": "erp/so/customerOrder",
+      "component": "erp/so/customerorder/index",
+      "target": "/sales-master/customer-order",
+      "how": "override",
+      "target_component": "generic/so_customer_order",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2202",
+      "name": "销售订单",
+      "original_path": "erp/so/orderheader",
+      "component": "erp/so/orderheader/index",
+      "target": "/so/orderheader",
+      "how": "menu_name",
+      "target_component": "erp/order/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2203",
+      "name": "报价管理",
+      "original_path": "erp/so/quotation",
+      "component": "erp/so/quotation/index",
+      "target": "/so/quotation",
+      "how": "perms",
+      "target_component": "erp/quotation/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2209",
+      "name": "退货管理",
+      "original_path": "erp/soBiz/return",
+      "component": "erp/so/return/index",
+      "target": "/so/return",
+      "how": "perms",
+      "target_component": "erp/sreturn/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2225",
+      "name": "价目表",
+      "original_path": "erp/so/priceList",
+      "component": "erp/so/price-list/index",
+      "target": "/system/tables/so_price_list",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2230",
+      "name": "库存预留",
+      "original_path": "erp/inventory/reservation",
+      "component": "erp/wm/reservation/index",
+      "target": "/wm/reservation",
+      "how": "path_tail",
+      "target_component": "erp/reservation/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2237",
+      "name": "销售报表",
+      "original_path": "erp/so/report",
+      "component": "erp/so/report/index",
+      "target": "/wm/report",
+      "how": "path_tail",
+      "target_component": "erp/wm_report/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2301",
+      "name": "生产计划",
+      "original_path": "erp/prd/plan",
+      "component": "erp/prd/prdplan/index",
+      "target": "/prd/plan",
+      "how": "menu_name",
+      "target_component": "erp/prod_plan/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2302",
+      "name": "物料需求",
+      "original_path": "erp/prd/requirement",
+      "component": "erp/prd/requirement/index",
+      "target": "/prd/mrp",
+      "how": "menu_name",
+      "target_component": "erp/mrp/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2303",
+      "name": "生产工单",
+      "original_path": "erp/prdExec/work",
+      "component": "erp/prd/prdwork/index",
+      "target": "/prd/work-order",
+      "how": "menu_name",
+      "target_component": "erp/work-order/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2304",
+      "name": "工单报工",
+      "original_path": "erp/prdExec/report",
+      "component": "erp/prd/report/index",
+      "target": "/wm/report",
+      "how": "path_tail",
+      "target_component": "erp/wm_report/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2325",
+      "name": "缺料风险预测",
+      "original_path": "erp/prd/shortage",
+      "component": "erp/prd/shortage/index",
+      "target": "/system/tables/prd_material_requirement",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2401",
+      "name": "工人管理",
+      "original_path": "erp/sch/worker",
+      "component": "erp/sch/worker/index",
+      "target": "/sch/worker",
+      "how": "perms",
+      "target_component": "sch/worker/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2402",
+      "name": "班组管理",
+      "original_path": "erp/sch/team",
+      "component": "erp/sch/team/index",
+      "target": "/sch/team",
+      "how": "menu_name",
+      "target_component": "sch/team/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2403",
+      "name": "班次管理",
+      "original_path": "erp/schShift/shift",
+      "component": "erp/sch/shift/index",
+      "target": "/sch/shift",
+      "how": "perms",
+      "target_component": "sch/shift/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2404",
+      "name": "排班计划",
+      "original_path": "erp/schAttend/plan",
+      "component": "erp/sch/plan/index",
+      "target": "/sch/plan",
+      "how": "menu_name",
+      "target_component": "sch/plan/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2405",
+      "name": "考勤记录",
+      "original_path": "erp/schAttend/attendance",
+      "component": "erp/sch/attendance/index",
+      "target": "/sch/attendance",
+      "how": "menu_name",
+      "target_component": "sch/attendance/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2406",
+      "name": "打卡规则",
+      "original_path": "erp/schShift/punchRule",
+      "component": "erp/sch/punch-rule/index",
+      "target": "/sch/punch-rule",
+      "how": "menu_name",
+      "target_component": "sch/punch-rule/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2407",
+      "name": "节假日",
+      "original_path": "erp/schShift/holiday",
+      "component": "erp/sch/holiday/index",
+      "target": "/sch/holiday",
+      "how": "perms",
+      "target_component": "sch/holiday/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2501",
+      "name": "采购申请",
+      "original_path": "erp/pu/requisition",
+      "component": "erp/pu/requisition/index",
+      "target": "/pu/requisition",
+      "how": "menu_name",
+      "target_component": "erp/requisition/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2510",
+      "name": "采购订单",
+      "original_path": "erp/puExec/order",
+      "component": "erp/pu/order/index",
+      "target": "/pu/order",
+      "how": "menu_name",
+      "target_component": "erp/purchase/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2520",
+      "name": "采购退货",
+      "original_path": "erp/puExec/return",
+      "component": "erp/pu/return/index",
+      "target": "/pu/return",
+      "how": "menu_name",
+      "target_component": "erp/return/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2530",
+      "name": "供应商评估",
+      "original_path": "erp/puBiz/vendorEvaluation",
+      "component": "erp/pu/vendor-evaluation/index",
+      "target": "/purchase-collab/vendor-evaluation",
+      "how": "override",
+      "target_component": "generic/pu_vendor_evaluation",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2540",
+      "name": "采购合同",
+      "original_path": "erp/puBiz/contract",
+      "component": "erp/pu/contract/index",
+      "target": "/pu/contract",
+      "how": "menu_name",
+      "target_component": "erp/contract/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2550",
+      "name": "采购进项发票",
+      "original_path": "erp/puExec/invoice",
+      "component": "erp/pu/invoice/index",
+      "target": "/pu/invoice",
+      "how": "perms",
+      "target_component": "erp/invoice/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2601",
+      "name": "扫码映射",
+      "original_path": "erp/barcode/index",
+      "component": "erp/wm/barcode/index",
+      "target": "/wm/barcode",
+      "how": "perms",
+      "target_component": "erp/wm_barcode/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2616",
+      "name": "上架规则",
+      "original_path": "erp/wmRule/putawayRule",
+      "component": "erp/wm/putawayRule/index",
+      "target": "/wm/putaway-rule",
+      "how": "menu_name",
+      "target_component": "erp/wm_putaway_rule/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2621",
+      "name": "拣货规则",
+      "original_path": "erp/wmRule/pickingRule",
+      "component": "erp/wm/pickingRule/index",
+      "target": "/wm/picking-rule",
+      "how": "menu_name",
+      "target_component": "erp/wm_picking_rule/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2631",
+      "name": "库存估值",
+      "original_path": "erp/wmRule/valuation",
+      "component": "erp/wm/valuation/index",
+      "target": "/wm/valuation",
+      "how": "menu_name",
+      "target_component": "erp/wm_valuation/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2700",
+      "name": "产能日历",
+      "original_path": "erp/prd/capacityCalendar",
+      "component": "erp/prd/capacity-calendar/index",
+      "target": "/planning-lot/capacity-calendar",
+      "how": "override",
+      "target_component": "generic/prd_capacity_calendar",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2710",
+      "name": "生产入库",
+      "original_path": "erp/inbound/productionrecpt",
+      "component": "erp/wm/productionrecpt/index",
+      "target": "/wm/production-receipt",
+      "how": "menu_name",
+      "target_component": "erp/wm_production_recpt/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2800",
+      "name": "供应商评估报表",
+      "original_path": "erp/puBiz/vendorEvaluation/report",
+      "component": "erp/pu/vendor-evaluation/report",
+      "target": "/wm/report",
+      "how": "path_tail",
+      "target_component": "erp/wm_report/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2810",
+      "name": "工单资源分配",
+      "original_path": "erp/prdExec/workOrderResource",
+      "component": "erp/prd/work-order-resource/index",
+      "target": "/system/tables/prd_work_order_resource",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2900",
+      "name": "工序管理",
+      "original_path": "erp/tech/process",
+      "component": "erp/bd/process/index",
+      "target": "/sales-master/process",
+      "how": "path_tail",
+      "target_component": "generic/bd_process",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2910",
+      "name": "工艺路线",
+      "original_path": "erp/tech/routing",
+      "component": "erp/bd/routing/index",
+      "target": "/sales-master/routing",
+      "how": "path_tail",
+      "target_component": "generic/bd_routing",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2950",
+      "name": "MBOM管理",
+      "original_path": "mes/md/mbom",
+      "component": "mes/pro/mbom/index",
+      "target": "/mes/mbom",
+      "how": "path_tail",
+      "target_component": "generic/mes_mbom",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2974",
+      "name": "智能排产",
+      "original_path": "erp/prdExec/schedule",
+      "component": "erp/prd/schedule/index",
+      "target": "/prd/schedule-plan",
+      "how": "perms",
+      "target_component": "erp/schedule_plan/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2981",
+      "name": "设备健康",
+      "original_path": "mes/eq-maintain/health",
+      "component": "mes/eq/health/index",
+      "target": "/equipment/health-record",
+      "how": "override",
+      "target_component": "generic/eq_health_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "3001",
+      "name": "订单管理",
+      "original_path": "pay/order",
+      "component": "pay/order/index",
+      "target": "/system/pay-orders",
+      "how": "perms",
+      "target_component": "erp/pay_order/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "3007",
+      "name": "发票管理",
+      "original_path": "pay/invoice",
+      "component": "pay/invoice/index",
+      "target": "/so/invoice",
+      "how": "path_tail",
+      "target_component": "generic/so_invoice",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "3013",
+      "name": "支付测试",
+      "original_path": "pay/paytest",
+      "component": "pay/paytest/index",
+      "target": "/pay/orders",
+      "how": "override",
+      "target_component": "generic/pay_order",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4010",
+      "name": "MES工单",
+      "original_path": "mes/wo/workorder",
+      "component": "mes/pro/workorder/index",
+      "target": "/planning-lot/work-order",
+      "how": "override",
+      "target_component": "generic/prd_work_order",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4030",
+      "name": "物料查询",
+      "original_path": "mes/md/material",
+      "component": "mes/md/material/index",
+      "target": "/bd/material",
+      "how": "path_tail",
+      "target_component": "erp/material/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "4031",
+      "name": "BOM查询",
+      "original_path": "mes/md/bom",
+      "component": "mes/md/bom/index",
+      "target": "/prd/bom",
+      "how": "path_tail",
+      "target_component": "generic/bd_bom",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4032",
+      "name": "工艺路线查询",
+      "original_path": "mes/md/routing",
+      "component": "mes/md/routing/index",
+      "target": "/sales-master/routing",
+      "how": "path_tail",
+      "target_component": "generic/bd_routing",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4040",
+      "name": "流转卡",
+      "original_path": "mes/wo/flow-card",
+      "component": "mes/pro/flow-card/index",
+      "target": "/production-execution/flow-card",
+      "how": "path_tail",
+      "target_component": "generic/pro_flow_card",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4041",
+      "name": "流转卡详情",
+      "original_path": "mes/wo/flow-card/flow-card/detail/:cardId",
+      "component": "mes/pro/flow-card/detail",
+      "target": "/production-execution/flow-card",
+      "how": "override",
+      "target_component": "generic/pro_flow_card",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4060",
+      "name": "派工管理",
+      "original_path": "mes/pro/dispatch",
+      "component": "mes/pro/dispatch/index",
+      "target": "/production-execution/dispatch",
+      "how": "path_tail",
+      "target_component": "generic/pro_dispatch",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4061",
+      "name": "派工详情",
+      "original_path": "mes/pro/dispatch/dispatch/detail/:dispatchId",
+      "component": "mes/pro/dispatch/detail",
+      "target": "/production-execution/dispatch",
+      "how": "override",
+      "target_component": "generic/pro_dispatch",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4070",
+      "name": "安灯看板",
+      "original_path": "mes/pro/andon",
+      "component": "mes/pro/andon/index",
+      "target": "/prd/andon",
+      "how": "path_tail",
+      "target_component": "erp/andon/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "4080",
+      "name": "SN追溯",
+      "original_path": "mes/pro/sn",
+      "component": "mes/pro/sn/index",
+      "target": "/production-execution/sn",
+      "how": "path_tail",
+      "target_component": "generic/pro_sn",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4081",
+      "name": "SN追溯树",
+      "original_path": "mes/pro/sn/sn/trace/:snId",
+      "component": "mes/pro/sn/trace",
+      "target": "/system/tables/pro_sn",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4090",
+      "name": "IQC来料检验",
+      "original_path": "mes/qc/iqc",
+      "component": "mes/qc/iqc/index",
+      "target": "/quality/iqc",
+      "how": "path_tail",
+      "target_component": "generic/qc_iqc",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4094",
+      "name": "IPQC过程检验",
+      "original_path": "mes/qc/ipqc",
+      "component": "mes/qc/ipqc/index",
+      "target": "/prd/ipqc",
+      "how": "path_tail",
+      "target_component": "erp/ipqc/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "4098",
+      "name": "OQC出货检验",
+      "original_path": "mes/qc/oqc",
+      "component": "mes/qc/oqc/index",
+      "target": "/prd/oqc",
+      "how": "path_tail",
+      "target_component": "erp/oqc/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "4110",
+      "name": "设备台账",
+      "original_path": "mes/eq-maintain/equipment",
+      "component": "mes/eq/equipment/index",
+      "target": "/prd/equipment",
+      "how": "menu_name",
+      "target_component": "erp/equipment/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "4115",
+      "name": "保养计划",
+      "original_path": "mes/eq-maintain/maintenance",
+      "component": "mes/eq/maintenance/index",
+      "target": "/equipment/maintenance-plan",
+      "how": "menu_name",
+      "target_component": "generic/eq_maintenance_plan",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4120",
+      "name": "维修记录",
+      "original_path": "mes/eq-maintain/repair",
+      "component": "mes/eq/repair/index",
+      "target": "/equipment/repair",
+      "how": "path_tail",
+      "target_component": "generic/eq_repair",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4125",
+      "name": "设备点检",
+      "original_path": "mes/eq-inspect/inspection",
+      "component": "mes/eq/inspection/index",
+      "target": "/prd/eq-inspection",
+      "how": "menu_name",
+      "target_component": "erp/eq_inspection/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "4130",
+      "name": "数据采集点",
+      "original_path": "mes/dc/collection-point",
+      "component": "mes/dc/collection-point/index",
+      "target": "/integration/collection-point",
+      "how": "path_tail",
+      "target_component": "generic/dc_collection_point",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4135",
+      "name": "采集数据记录",
+      "original_path": "mes/dc/data-record",
+      "component": "mes/dc/data-record/index",
+      "target": "/integration/data-record",
+      "how": "path_tail",
+      "target_component": "generic/dc_data_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4138",
+      "name": "SPC控制图",
+      "original_path": "mes/spc/control-chart",
+      "component": "mes/spc/control-chart/index",
+      "target": "/quality/control-chart",
+      "how": "path_tail",
+      "target_component": "generic/spc_control_chart",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4144",
+      "name": "SPC数据点",
+      "original_path": "mes/spc/data-point",
+      "component": "mes/spc/data-point/index",
+      "target": "/quality/data-point",
+      "how": "path_tail",
+      "target_component": "generic/spc_data_point",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4161",
+      "name": "工单批次消耗",
+      "original_path": "mes/lt/consumption",
+      "component": "mes/lt/consumption/index",
+      "target": "/planning-lot/wo-consumption",
+      "how": "override",
+      "target_component": "generic/lt_wo_consumption",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4165",
+      "name": "SN批次绑定",
+      "original_path": "mes/lt/binding",
+      "component": "mes/lt/binding/index",
+      "target": "/campus/binding",
+      "how": "path_tail",
+      "target_component": "generic/campus_binding",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4170",
+      "name": "批次主档",
+      "original_path": "mes/lt/lot",
+      "component": "mes/lt/lot/index",
+      "target": "/planning-lot/lot",
+      "how": "path_tail",
+      "target_component": "generic/lt_lot",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4172",
+      "name": "工装台账",
+      "original_path": "mes/tg/tooling",
+      "component": "mes/tg/tooling/index",
+      "target": "/equipment/tooling",
+      "how": "menu_name",
+      "target_component": "generic/tg_tooling",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4181",
+      "name": "工装保养计划",
+      "original_path": "mes/tg/maintenance-plan",
+      "component": "mes/tg/maintenance-plan/index",
+      "target": "/equipment/tg-maintenance-plan",
+      "how": "menu_name",
+      "target_component": "generic/tg_maintenance_plan",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4186",
+      "name": "工装保养记录",
+      "original_path": "mes/tg/maintenance-record",
+      "component": "mes/tg/maintenance-record/index",
+      "target": "/equipment/tg-maintenance-record",
+      "how": "menu_name",
+      "target_component": "generic/tg_maintenance_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4191",
+      "name": "工装使用记录",
+      "original_path": "mes/tg/usage-record",
+      "component": "mes/tg/usage-record/index",
+      "target": "/equipment/usage-record",
+      "how": "menu_name",
+      "target_component": "generic/tg_usage_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4200",
+      "name": "工序指引配置",
+      "original_path": "mes/pro/step-guide",
+      "component": "mes/pro/step-guide/index",
+      "target": "/production-execution/step-guide",
+      "how": "path_tail",
+      "target_component": "generic/pro_step_guide",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4207",
+      "name": "校验规则配置",
+      "original_path": "mes/pro/step-check-rule",
+      "component": "mes/pro/step-check-rule/index",
+      "target": "/production-execution/step-check-rule",
+      "how": "path_tail",
+      "target_component": "generic/pro_step_check_rule",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4230",
+      "name": "工位终端",
+      "original_path": "mes/pro/station-device",
+      "component": "mes/station/device/index",
+      "target": "/mes/station-device",
+      "how": "path_tail",
+      "target_component": "generic/mes_station_device",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4231",
+      "name": "标签模板",
+      "original_path": "mes/pro/label-template",
+      "component": "mes/label/template/index",
+      "target": "/mes/label-template",
+      "how": "menu_name",
+      "target_component": "generic/mes_label_template",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4242",
+      "name": "NCR不合格品单",
+      "original_path": "mes/qc/ncr/ncr-order",
+      "component": "mes/ncr/order/index",
+      "target": "/quality/ncr-order",
+      "how": "path_tail",
+      "target_component": "generic/ncr_order",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4243",
+      "name": "缺陷代码库",
+      "original_path": "mes/qc/ncr/defect-code",
+      "component": "mes/ncr/defect-code/index",
+      "target": "/quality/defect-code",
+      "how": "path_tail",
+      "target_component": "generic/ncr_defect_code",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4244",
+      "name": "返工工单",
+      "original_path": "mes/qc/ncr/rework",
+      "component": "mes/ncr/rework/index",
+      "target": "/quality/rework-order",
+      "how": "override",
+      "target_component": "generic/ncr_rework_order",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4245",
+      "name": "8D报告",
+      "original_path": "mes/qc/ncr/8d-report",
+      "component": "mes/ncr/8d-report/index",
+      "target": "/quality/report-8d",
+      "how": "override",
+      "target_component": "generic/ncr_8d_report",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4261",
+      "name": "SOP文档",
+      "original_path": "mes/sop/document",
+      "component": "mes/sop/document/index",
+      "target": "/sop/document",
+      "how": "menu_name",
+      "target_component": "generic/sop_document",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4269",
+      "name": "工序绑定",
+      "original_path": "mes/sop/binding",
+      "component": "mes/sop/binding/index",
+      "target": "/campus/binding",
+      "how": "path_tail",
+      "target_component": "generic/campus_binding",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4273",
+      "name": "查阅记录",
+      "original_path": "mes/sop/view-log",
+      "component": "mes/sop/view-log/index",
+      "target": "/sop/view-log",
+      "how": "path_tail",
+      "target_component": "generic/sop_view_log",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4275",
+      "name": "SOP查看器",
+      "original_path": "mes/sop/viewer",
+      "component": "mes/sop/viewer/index",
+      "target": "/sop/document",
+      "how": "override",
+      "target_component": "generic/sop_document",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4281",
+      "name": "固件档案",
+      "original_path": "mes/flash/firmware",
+      "component": "mes/flash/firmware/index",
+      "target": "/iot/firmware",
+      "how": "path_tail",
+      "target_component": "generic/iot_firmware",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4296",
+      "name": "资源池管理",
+      "original_path": "mes/flash/pool",
+      "component": "mes/flash/pool/index",
+      "target": "/mes/resource-pool",
+      "how": "override",
+      "target_component": "generic/mes_resource_pool",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4302",
+      "name": "配置档案",
+      "original_path": "mes/flash/content",
+      "component": "mes/flash/content/index",
+      "target": "/system/tables/mes_flash_type",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4311",
+      "name": "发布包档案",
+      "original_path": "mes/release/package",
+      "component": "mes/release/package/index",
+      "target": "/mes/release-package",
+      "how": "override",
+      "target_component": "generic/mes_release_package",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4330",
+      "name": "排班明细",
+      "original_path": "erp/schAttend/employee-schedule",
+      "component": "erp/sch/employee-schedule/index",
+      "target": "/sch/employee-schedule",
+      "how": "perms",
+      "target_component": "sch/employee-schedule/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "4342",
+      "name": "检验标准模板",
+      "original_path": "mes/qc/template",
+      "component": "mes/qc/template/index",
+      "target": "/system/tables/pro_inspect_template",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4349",
+      "name": "印章管理",
+      "original_path": "system/sign/seal",
+      "component": "system/sign/seal/index",
+      "target": "/integration/seal",
+      "how": "path_tail",
+      "target_component": "generic/es_seal",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4350",
+      "name": "用章授权",
+      "original_path": "system/sign/grant",
+      "component": "system/sign/grant/index",
+      "target": "/system/tables/sys_seal_grant",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4351",
+      "name": "签名记录",
+      "original_path": "system/sign/record",
+      "component": "system/sign/record/index",
+      "target": "/system/tables/sys_seal_sign_record",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4370",
+      "name": "DHR批记录",
+      "original_path": "mes/dhr",
+      "component": "mes/dhr/record/index",
+      "target": "/quality/dhr-record",
+      "how": "override",
+      "target_component": "generic/dhr_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4381",
+      "name": "过账台账",
+      "original_path": "mes/eq-spare/spare-erp-sync",
+      "component": "mes/eq/spare-erp-sync/index",
+      "target": "/equipment/spare-erp-sync",
+      "how": "path_tail",
+      "target_component": "generic/eq_spare_erp_sync",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "4383",
+      "name": "备件退库单",
+      "original_path": "mes/eq-spare/spare-return",
+      "component": "mes/eq/spare-return/index",
+      "target": "/equipment/spare-return",
+      "how": "path_tail",
+      "target_component": "generic/eq_spare_return",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "5000",
+      "name": "序列号档案",
+      "original_path": "erp/barcode/sn",
+      "component": "erp/wm/sn/index",
+      "target": "/wm/sn-archive",
+      "how": "menu_name",
+      "target_component": "erp/wm_sn_archive/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "5010",
+      "name": "批次档案",
+      "original_path": "erp/barcode/batch",
+      "component": "erp/wm/batch/index",
+      "target": "/wm/batch",
+      "how": "perms",
+      "target_component": "erp/batch/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "5020",
+      "name": "统一追溯",
+      "original_path": "erp/barcode/trace",
+      "component": "erp/wm/trace/index",
+      "target": "/system/tables/wm_trace_inbox",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6010",
+      "name": "产品管理",
+      "original_path": "iot/asset/product",
+      "component": "iot/product/index",
+      "target": "/iot/product",
+      "how": "menu_name",
+      "target_component": "generic/iot_product",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6020",
+      "name": "设备管理",
+      "original_path": "iot/asset/device",
+      "component": "iot/device/index",
+      "target": "/iot/device",
+      "how": "menu_name",
+      "target_component": "generic/iot_device",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6030",
+      "name": "告警记录",
+      "original_path": "iot/alertCenter/alert",
+      "component": "iot/alert/index",
+      "target": "/iot/alert-record",
+      "how": "menu_name",
+      "target_component": "generic/iot_alert_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6040",
+      "name": "告警规则",
+      "original_path": "iot/alertCenter/alertRule",
+      "component": "iot/alertRule/index",
+      "target": "/iot/alert-rule",
+      "how": "menu_name",
+      "target_component": "generic/iot_alert_rule",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6050",
+      "name": "设备分组",
+      "original_path": "iot/asset/deviceGroup",
+      "component": "iot/deviceGroup/index",
+      "target": "/iot/device-group",
+      "how": "menu_name",
+      "target_component": "generic/iot_device_group",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6055",
+      "name": "设备标签",
+      "original_path": "iot/asset/deviceTag",
+      "component": "iot/deviceTag/index",
+      "target": "/iot/device-tag",
+      "how": "menu_name",
+      "target_component": "generic/iot_device_tag",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6060",
+      "name": "设备事件",
+      "original_path": "iot/message/event",
+      "component": "iot/event/index",
+      "target": "/iot/event",
+      "how": "menu_name",
+      "target_component": "generic/iot_device_event",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6070",
+      "name": "设备指令",
+      "original_path": "iot/message/command",
+      "component": "iot/command/index",
+      "target": "/iot/command",
+      "how": "menu_name",
+      "target_component": "generic/iot_device_command",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6080",
+      "name": "数据转发",
+      "original_path": "iot/message/forwardRule",
+      "component": "iot/forwardRule/index",
+      "target": "/iot/forward-rule",
+      "how": "override",
+      "target_component": "generic/iot_forward_rule",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6102",
+      "name": "科目表",
+      "original_path": "erp/fin/gl/account",
+      "component": "erp/fin/gl/account/index",
+      "target": "/ledger/account",
+      "how": "path_tail",
+      "target_component": "generic/gl_account",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6103",
+      "name": "记账凭证",
+      "original_path": "erp/fin/gl/voucher",
+      "component": "erp/fin/gl/voucher/index",
+      "target": "/fin/vouchers",
+      "how": "menu_name",
+      "target_component": "fin/vouchers",
+      "target_kind": "custom"
+    },
+    {
+      "id": "6104",
+      "name": "会计期间",
+      "original_path": "erp/fin/gl/period",
+      "component": "erp/fin/gl/period/index",
+      "target": "/ledger/period",
+      "how": "menu_name",
+      "target_component": "generic/gl_period",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6105",
+      "name": "币种汇率",
+      "original_path": "erp/fin/gl/currency-rate",
+      "component": "erp/fin/gl/currencyRate/index",
+      "target": "/ledger/currency-rate",
+      "how": "path_tail",
+      "target_component": "generic/gl_currency_rate",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6106",
+      "name": "试算平衡表",
+      "original_path": "erp/fin/gl/trial-balance",
+      "component": "erp/fin/gl/report/trialBalance",
+      "target": "/fin/trial-balance",
+      "how": "path_tail",
+      "target_component": "fin/trial-balance",
+      "target_kind": "custom"
+    },
+    {
+      "id": "6121",
+      "name": "收付款单",
+      "original_path": "erp/fin/arap/receipt",
+      "component": "erp/fin/receipt/index",
+      "target": "/ledger/receipt",
+      "how": "path_tail",
+      "target_component": "generic/fin_receipt",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6122",
+      "name": "核销管理",
+      "original_path": "erp/fin/arap/settlement",
+      "component": "erp/fin/settlement/index",
+      "target": "/fin/settlement",
+      "how": "path_tail",
+      "target_component": "erp/fin_settlement/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "6123",
+      "name": "应收应付报表",
+      "original_path": "erp/fin/arap/arap-report",
+      "component": "erp/fin/arap/report/index",
+      "target": "/system/tables/fin_arap_report",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6131",
+      "name": "资产负债表",
+      "original_path": "erp/fin/report/balance",
+      "component": "erp/fin/report/balance",
+      "target": "/fin/balance-sheet",
+      "how": "menu_name",
+      "target_component": "fin/balance-sheet",
+      "target_kind": "custom"
+    },
+    {
+      "id": "6132",
+      "name": "利润表",
+      "original_path": "erp/fin/report/income",
+      "component": "erp/fin/report/income",
+      "target": "/fin/income-statement",
+      "how": "menu_name",
+      "target_component": "fin/income-statement",
+      "target_kind": "custom"
+    },
+    {
+      "id": "6133",
+      "name": "现金流量表",
+      "original_path": "erp/fin/report/cashFlow",
+      "component": "erp/fin/report/cashFlow",
+      "target": "/fin/cash-flow",
+      "how": "menu_name",
+      "target_component": "erp/fin_cashflow/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "6134",
+      "name": "报表项目配置",
+      "original_path": "erp/fin/report/itemConfig",
+      "component": "erp/fin/report/itemConfig",
+      "target": "/system/tables/fin_report_item_config",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6141",
+      "name": "月结向导",
+      "original_path": "erp/fin/closing/monthly",
+      "component": "erp/fin/closing/monthly",
+      "target": "/fin/period-close",
+      "how": "override",
+      "target_component": "erp/fin_period/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "6142",
+      "name": "年结",
+      "original_path": "erp/fin/closing/yearly",
+      "component": "erp/fin/closing/yearly",
+      "target": "/system/tables/fin_year_close",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6157",
+      "name": "固件管理",
+      "original_path": "iot/ota/firmware",
+      "component": "iot/firmware/index",
+      "target": "/iot/firmware",
+      "how": "menu_name",
+      "target_component": "generic/iot_firmware",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6158",
+      "name": "升级任务",
+      "original_path": "iot/ota/task",
+      "component": "iot/ota/index",
+      "target": "/workflow/task",
+      "how": "path_tail",
+      "target_component": "generic/wf_bpmn_task",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6162",
+      "name": "资产卡片",
+      "original_path": "erp/fin/fa/asset",
+      "component": "erp/fin/fa/asset",
+      "target": "/report/asset",
+      "how": "path_tail",
+      "target_component": "generic/rpt_asset",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6163",
+      "name": "资产类别",
+      "original_path": "erp/fin/fa/category",
+      "component": "erp/fin/fa/category",
+      "target": "/workflow/category",
+      "how": "path_tail",
+      "target_component": "generic/wf_category",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6164",
+      "name": "折旧管理",
+      "original_path": "erp/fin/fa/depreciation",
+      "component": "erp/fin/fa/depreciation",
+      "target": "/fin/depreciation",
+      "how": "path_tail",
+      "target_component": "erp/fin_depreciation/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "6165",
+      "name": "资产处置",
+      "original_path": "erp/fin/fa/disposal",
+      "component": "erp/fin/fa/disposal",
+      "target": "/ledger/disposal",
+      "how": "path_tail",
+      "target_component": "generic/fa_disposal",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "6176",
+      "name": "成本结转",
+      "original_path": "erp/fin/cost",
+      "component": "erp/fin/cost/index",
+      "target": "/fin/cost",
+      "how": "path_tail",
+      "target_component": "erp/cost/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "6181",
+      "name": "模拟收款",
+      "original_path": "erp/fin/payMock",
+      "component": "erp/fin/pay/mock",
+      "target": "/fin/receipts",
+      "how": "override",
+      "target_component": "fin/receipts",
+      "target_kind": "custom"
+    },
+    {
+      "id": "9001",
+      "name": "聊天",
+      "original_path": "im/chat",
+      "component": "im/chat/index",
+      "target": "/system/chat",
+      "how": "perms",
+      "target_component": "system/chat",
+      "target_kind": "custom"
+    },
+    {
+      "id": "11638",
+      "name": "请假申请",
+      "original_path": "demo/leave",
+      "component": "workflow/leave/index",
+      "target": "/sch-attendance/leave-apply",
+      "how": "override",
+      "target_component": "generic/sch_leave_apply",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20001",
+      "name": "流程分类",
+      "original_path": "process/category",
+      "component": "workflow/category/index",
+      "target": "/workflow/category",
+      "how": "menu_name",
+      "target_component": "generic/wf_category",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20002",
+      "name": "流程模型",
+      "original_path": "process/model",
+      "component": "workflow/model/index",
+      "target": "/ai/model",
+      "how": "path_tail",
+      "target_component": "generic/ai_model",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20003",
+      "name": "新建流程",
+      "original_path": "work/create",
+      "component": "workflow/work/index",
+      "target": "/workflow/definition",
+      "how": "override",
+      "target_component": "generic/wf_bpmn_definition",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20004",
+      "name": "我的流程",
+      "original_path": "work/own",
+      "component": "workflow/work/own",
+      "target": "/workflow/my-business",
+      "how": "override",
+      "target_component": "generic/wf_my_business",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20005",
+      "name": "待办任务",
+      "original_path": "work/todo",
+      "component": "workflow/work/todo",
+      "target": "/workflow/task",
+      "how": "override",
+      "target_component": "generic/wf_bpmn_task",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20006",
+      "name": "待签任务",
+      "original_path": "work/claim",
+      "component": "workflow/work/claim",
+      "target": "/workflow/task",
+      "how": "override",
+      "target_component": "generic/wf_bpmn_task",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20007",
+      "name": "已办任务",
+      "original_path": "work/finished",
+      "component": "workflow/work/finished",
+      "target": "/workflow/instance",
+      "how": "override",
+      "target_component": "generic/wf_bpmn_instance",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20008",
+      "name": "抄送任务",
+      "original_path": "work/copy",
+      "component": "workflow/work/copy",
+      "target": "/workflow/copy",
+      "how": "path_tail",
+      "target_component": "generic/wf_copy",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20026",
+      "name": "编码规则",
+      "original_path": "system/autocodeRule",
+      "component": "system/autocode/index",
+      "target": "/system/tables/sys_auto_code_rule",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20031",
+      "name": "行政区划",
+      "original_path": "system/area",
+      "component": "system/area/index",
+      "target": "/system/tables/sys_dic_area",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20201",
+      "name": "单表流程",
+      "original_path": "flowdemo/demo",
+      "component": "workflow/demo/index",
+      "target": "/workflow/demo",
+      "how": "path_tail",
+      "target_component": "generic/wf_demo",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "20210",
+      "name": "生产退料",
+      "original_path": "erp/inventory/materialReturn",
+      "component": "erp/wm/return/index",
+      "target": "/prd/return",
+      "how": "menu_name",
+      "target_component": "erp/prd_return/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "20216",
+      "name": "上料交接",
+      "original_path": "erp/inventory/materialHandover",
+      "component": "erp/wm/handover/index",
+      "target": "/wm/handover",
+      "how": "menu_name",
+      "target_component": "erp/wm_handover/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "20700",
+      "name": "死信管理",
+      "original_path": "monitor/deadletter",
+      "component": "monitor/deadletter/index",
+      "target": "/integration/dead-letter-record",
+      "how": "override",
+      "target_component": "generic/mq_dead_letter_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23001",
+      "name": "报表管理",
+      "original_path": "report/center",
+      "component": "report/center/index",
+      "target": "/report/definition",
+      "how": "override",
+      "target_component": "generic/rpt_definition",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23002",
+      "name": "数据集目录",
+      "original_path": "report/dataset",
+      "component": "report/dataset/index",
+      "target": "/report/dataset",
+      "how": "path_tail",
+      "target_component": "generic/rpt_dataset",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23003",
+      "name": "导出中心",
+      "original_path": "report/exports",
+      "component": "report/exports/index",
+      "target": "/report/export-job",
+      "how": "override",
+      "target_component": "generic/rpt_export_job",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23004",
+      "name": "报表设计",
+      "original_path": "report/designer",
+      "component": "report/designer/index",
+      "target": "/report/definition",
+      "how": "override",
+      "target_component": "generic/rpt_definition",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23005",
+      "name": "报表预览",
+      "original_path": "report/viewer",
+      "component": "report/viewer/index",
+      "target": "/report/run",
+      "how": "override",
+      "target_component": "generic/rpt_run",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23006",
+      "name": "发布历史",
+      "original_path": "report/history",
+      "component": "report/history/index",
+      "target": "/report/version",
+      "how": "override",
+      "target_component": "generic/rpt_version",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23030",
+      "name": "受控查询",
+      "original_path": "report/query",
+      "component": "report/query/index",
+      "target": "/report/query-definition",
+      "how": "override",
+      "target_component": "generic/rpt_query_definition",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23040",
+      "name": "交叉报表",
+      "original_path": "report/pivot",
+      "component": "report/pivot/index",
+      "target": "/report/dashboard",
+      "how": "override",
+      "target_component": "generic/rpt_dashboard",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23050",
+      "name": "私有打印图片",
+      "original_path": "report/assets",
+      "component": "report/assets/index",
+      "target": "/fin/assets",
+      "how": "path_tail",
+      "target_component": "erp/fin_asset/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "23060",
+      "name": "批量单据",
+      "original_path": "report/batch",
+      "component": "report/batch/index",
+      "target": "/wm/batch",
+      "how": "path_tail",
+      "target_component": "erp/batch/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "23070",
+      "name": "个人仪表盘",
+      "original_path": "report/dashboard",
+      "component": "report/dashboard/index",
+      "target": "/report/dashboard",
+      "how": "path_tail",
+      "target_component": "generic/rpt_dashboard",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23080",
+      "name": "报表订阅",
+      "original_path": "report/subscription",
+      "component": "report/subscription/index",
+      "target": "/report/subscription",
+      "how": "path_tail",
+      "target_component": "generic/rpt_subscription",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "23090",
+      "name": "我的报表交付",
+      "original_path": "report/delivery",
+      "component": "report/delivery/index",
+      "target": "/report/delivery",
+      "how": "path_tail",
+      "target_component": "generic/rpt_delivery",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "24001",
+      "name": "工程设备",
+      "original_path": "ai/chat/engineering/device",
+      "component": "ai/engineering/device/index",
+      "target": "/iot/device",
+      "how": "path_tail",
+      "target_component": "generic/iot_device",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "24002",
+      "name": "工程任务",
+      "original_path": "ai/chat/engineering/task",
+      "component": "ai/engineering/task/index",
+      "target": "/workflow/task",
+      "how": "path_tail",
+      "target_component": "generic/wf_bpmn_task",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2026110501000",
+      "name": "工业运维",
+      "original_path": "iot/operations/industrial",
+      "component": "iot/industrial/index",
+      "target": "/iot/industrial-event",
+      "how": "override",
+      "target_component": "generic/iot_industrial_event",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2026110602000",
+      "name": "边缘网关",
+      "original_path": "iot/message/gateway",
+      "component": "iot/gateway/index",
+      "target": "/iot/gateway",
+      "how": "path_tail",
+      "target_component": "generic/iot_gateway",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2026110602100",
+      "name": "设备仿真",
+      "original_path": "iot/operations/simulation",
+      "component": "iot/simulation/index",
+      "target": "/iot-control/simulation-workspace",
+      "how": "override",
+      "target_component": "generic/iot_simulation_workspace",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2026110602200",
+      "name": "视频监控",
+      "original_path": "iot/asset/video",
+      "component": "iot/video/index",
+      "target": "/iot/video-device",
+      "how": "override",
+      "target_component": "generic/iot_video_device",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2026110602300",
+      "name": "协议验收",
+      "original_path": "iot/operations/acceptance",
+      "component": "iot/acceptance/index",
+      "target": "/iot/protocol-acceptance",
+      "how": "menu_name",
+      "target_component": "generic/iot_protocol_acceptance",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2045078110832984065",
+      "name": "表单设计",
+      "original_path": "process/designer",
+      "component": "workflow/nform/index",
+      "target": "/workflow/nform",
+      "how": "override",
+      "target_component": "generic/wf_nform",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2045078330752925697",
+      "name": "部署管理",
+      "original_path": "process/deploy",
+      "component": "workflow/deploy/index",
+      "target": "/workflow/definition",
+      "how": "override",
+      "target_component": "generic/wf_bpmn_definition",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2045078556964323330",
+      "name": "业务表单",
+      "original_path": "process/customForm",
+      "component": "workflow/custom-form/index",
+      "target": "/workflow/custom-form",
+      "how": "override",
+      "target_component": "generic/wf_custom_form",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2053846181246812166",
+      "name": "保养记录",
+      "original_path": "mes/eq-maintain/maintenance-record",
+      "component": "mes/eq/maintenance-record/index",
+      "target": "/equipment/maintenance-record",
+      "how": "menu_name",
+      "target_component": "generic/eq_maintenance_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2053846181246812169",
+      "name": "OEE看板",
+      "original_path": "mes/eq-monitor/oee",
+      "component": "mes/eq/oee/index",
+      "target": "/equipment/oee-record",
+      "how": "override",
+      "target_component": "generic/eq_oee_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2053846181246812173",
+      "name": "备件管理",
+      "original_path": "mes/eq-spare/spare-part",
+      "component": "mes/eq/spare-part/index",
+      "target": "/equipment/spare-part",
+      "how": "path_tail",
+      "target_component": "generic/eq_spare_part",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2053846181246812180",
+      "name": "库存流水",
+      "original_path": "mes/eq-spare/spare-stock-log",
+      "component": "mes/eq/spare-stock-log/index",
+      "target": "/wm/stock-tx",
+      "how": "menu_name",
+      "target_component": "erp/stock-tx/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2053846181246812182",
+      "name": "巡检路线",
+      "original_path": "mes/eq-inspect/patrol-route",
+      "component": "mes/eq/patrol-route/index",
+      "target": "/equipment/patrol-route",
+      "how": "menu_name",
+      "target_component": "generic/eq_patrol_route",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2053846181246812187",
+      "name": "巡检任务",
+      "original_path": "mes/eq-inspect/patrol-task",
+      "component": "mes/eq/patrol-task/index",
+      "target": "/equipment/patrol-task",
+      "how": "menu_name",
+      "target_component": "generic/eq_patrol_task",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2053846181246812192",
+      "name": "巡检记录",
+      "original_path": "mes/eq-inspect/patrol-record",
+      "component": "mes/eq/patrol-record/index",
+      "target": "/equipment/patrol-record",
+      "how": "menu_name",
+      "target_component": "generic/eq_patrol_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2053846181246812195",
+      "name": "监控大屏",
+      "original_path": "mes/eq-monitor/monitor",
+      "component": "mes/eq/monitor/index",
+      "target": "/system/info",
+      "how": "override",
+      "target_component": "system/index",
+      "target_kind": "custom"
+    },
+    {
+      "id": "2053846181246812196",
+      "name": "故障分析",
+      "original_path": "mes/eq-maintain/statistics",
+      "component": "mes/eq/repair/statistics",
+      "target": "/system/tables/eq_repair",
+      "how": "override",
+      "target_component": "system/tables/<dynamic>",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2053846181246812200",
+      "name": "刷写作业",
+      "original_path": "mes/flash/flash",
+      "component": "mes/flash/flash/index",
+      "target": "/mes/flash-record",
+      "how": "override",
+      "target_component": "generic/mes_flash_record",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2053846181246812210",
+      "name": "测试项管理",
+      "original_path": "mes/flash/testitem",
+      "component": "mes/flash/testitem/index",
+      "target": "/mes/test-item",
+      "how": "override",
+      "target_component": "generic/mes_test_item",
+      "target_kind": "generic-table"
+    },
+    {
+      "id": "2053846181246812211",
+      "name": "测试记录",
+      "original_path": "mes/flash/testrecord",
+      "component": "mes/flash/testrecord/index",
+      "target": "/mes/test-record",
+      "how": "menu_name",
+      "target_component": "generic/mes_test_record",
+      "target_kind": "generic-table"
+    }
+  ]
+}

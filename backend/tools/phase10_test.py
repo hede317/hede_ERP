@@ -142,7 +142,7 @@ check("finance routers exclude 排程计划 & MES 派工", "排程计划" not in
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 46 groups / 745 pages", st == 200 and len(data) == 46 and leaf == 745, (len(data), leaf))
+check("admin routers 47 groups / 748 pages", st == 200 and len(data) == 47 and leaf == 748, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("routers localized (Schedule Plans / MES Dispatch)", "Schedule Plans" in atxt and "MES Dispatch" in atxt, atxt[:100])
 st, cov = call("/api/v1/system/i18n/coverage", token=admin)

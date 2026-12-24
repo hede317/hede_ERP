@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 118 / OpenAPI 报表/系统域扩展（2026-12-24）：
+> 1）新增 `backend/crates/api/src/openapi_report_sys.rs` 并注册到 `lib.rs`/`openapi.rs`，`/openapi.json` 总路径 504 → 757；
+> 2）报表中心 `/api/v1/report/*` 80 路径 / 94 操作、系统管理 `/api/v1/system/*` 156 路径、系统监控 `/api/v1/monitor/*` 17 路径全部登记；
+> 3）自动补充路径参数、GET 列表分页查询参数、POST/PUT/PATCH 请求体、200 响应描述；`?lang=en-US` 英文摘要与描述无中文残留；
+> 4）新增 `backend/tools/phase119_test.py`（61 项）验证双语文档、路径/方法样本、参数与既有路径保留，全绿；
+> 仍待深化：其余集成域（PDA/MES/IoT/AI 等）OpenAPI 覆盖可继续扩展。
+
 > Day 117 / 按钮权限后端强制补漏（2026-12-24）：
 > 1）`rbac.rs::write_perm` 补齐销售单数路径（`/so/quotation|contract|return|invoice`）CRUD 与动作按钮映射、导出走 `*:list`；
 > 2）补齐采购单数路径（`/pu/contract|invoice|return`）CRUD 与 submit/createOrder/自动开票/核验/取消/确认/执行等按钮映射；

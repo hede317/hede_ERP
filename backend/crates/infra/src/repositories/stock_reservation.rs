@@ -102,8 +102,10 @@ async fn reserve_in_warehouse(
                 batch_id, batch_code, expire_date \
          FROM wm_material_stock \
          WHERE del_flag = '0' AND tenant_id = $1 AND material_id = $2 AND warehouse_id = $3 \
+           AND COALESCE(frozen_flag, 0) = 0 \
+           AND (expire_date IS NULL OR expire_date >= now()) \
            AND COALESCE(stock_quantity, 0) - COALESCE(reserved_quantity, 0) > 0 \
-         ORDER BY expire_date ASC NULLS LAST, stock_id ASC FOR UPDATE",
+         ORDER BY expire_date ASC NULLS LAST, production_date ASC NULLS LAST, recpt_date ASC NULLS LAST, stock_id ASC FOR UPDATE",
     )
     .bind(tenant_id)
     .bind(material_id)
@@ -329,6 +331,8 @@ pub async fn reserve_for_sales_order(
                     SUM(COALESCE(s.stock_quantity, 0) - COALESCE(s.reserved_quantity, 0))::numeric AS available \
              FROM wm_material_stock s \
              WHERE s.del_flag = '0' AND s.tenant_id = $1 AND s.material_id = $2 \
+               AND COALESCE(s.frozen_flag, 0) = 0 \
+               AND (s.expire_date IS NULL OR s.expire_date >= now()) \
              GROUP BY s.warehouse_id \
              HAVING SUM(COALESCE(s.stock_quantity, 0) - COALESCE(s.reserved_quantity, 0)) > 0 \
              ORDER BY s.warehouse_id",

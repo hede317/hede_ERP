@@ -124,9 +124,9 @@ try:
         f"VALUES ({WID}, 'P95WH{SUF}', 'P95 测试仓', '000000', '0', '0');"
         f"INSERT INTO wm_material_stock (stock_id, tenant_id, material_id, material_code, material_name, warehouse_id, warehouse_code, warehouse_name, "
         f"stock_quantity, reserved_quantity, frozen_flag, version, tracking_version, del_flag, batch_id, batch_code, expire_date) VALUES "
-        f"({S1}, '000000', {MID}, 'P95-MAT-{SUF}', 'P95 测试物料', {WID}, 'P95WH{SUF}', 'P95 测试仓', 5, 0, 1, 1, 1, '0', {BID1}, '{B1}', now() + interval '7 days'),"
-        f"({S2}, '000000', {MID}, 'P95-MAT-{SUF}', 'P95 测试物料', {WID}, 'P95WH{SUF}', 'P95 测试仓', 4, 0, 1, 1, 1, '0', {BID2}, '{B2}', now() + interval '180 days'),"
-        f"({S3}, '000000', {MID}, 'P95-MAT-{SUF}', 'P95 测试物料', {WID}, 'P95WH{SUF}', 'P95 测试仓', 10, 0, 1, 1, 1, '0', NULL, NULL, NULL);"
+        f"({S1}, '000000', {MID}, 'P95-MAT-{SUF}', 'P95 测试物料', {WID}, 'P95WH{SUF}', 'P95 测试仓', 5, 0, 0, 1, 1, '0', {BID1}, '{B1}', now() + interval '7 days'),"
+        f"({S2}, '000000', {MID}, 'P95-MAT-{SUF}', 'P95 测试物料', {WID}, 'P95WH{SUF}', 'P95 测试仓', 4, 0, 0, 1, 1, '0', {BID2}, '{B2}', now() + interval '180 days'),"
+        f"({S3}, '000000', {MID}, 'P95-MAT-{SUF}', 'P95 测试物料', {WID}, 'P95WH{SUF}', 'P95 测试仓', 10, 0, 0, 1, 1, '0', NULL, NULL, NULL);"
     )
     check(
         "fixture material/warehouse/3 stock rows ready (near batch 5, far batch 4, no-batch 10)",

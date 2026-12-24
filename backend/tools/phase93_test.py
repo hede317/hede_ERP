@@ -112,7 +112,7 @@ try:
         f"VALUES ({WID}, 'P93WH{SUF}', 'P93 测试仓', '000000', '0', '0');"
         f"INSERT INTO wm_material_stock (stock_id, tenant_id, material_id, material_code, material_name, warehouse_id, warehouse_code, warehouse_name, "
         f"stock_quantity, reserved_quantity, frozen_flag, version, tracking_version, del_flag) "
-        f"VALUES ({SID}, '000000', {MID}, 'P93-MAT-{SUF}', 'P93 测试物料', {WID}, 'P93WH{SUF}', 'P93 测试仓', 10, 0, 1, 1, 1, '0');"
+        f"VALUES ({SID}, '000000', {MID}, 'P93-MAT-{SUF}', 'P93 测试物料', {WID}, 'P93WH{SUF}', 'P93 测试仓', 10, 0, 0, 1, 1, '0');"
     )
     check(
         "fixture material/warehouse/stock ready",

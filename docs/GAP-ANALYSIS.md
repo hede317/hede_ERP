@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 95 / 预留 FEFO 补强（2026-12-24）：在 Day 94（commit `bf02d0d`）之后补强效期优先规则：
+> 1）`infra/repositories/stock_reservation.rs`：`reserve_in_warehouse` 与 `reserve_for_sales_order` 的仓库可用量汇总统一增加 `COALESCE(frozen_flag, 0) = 0` 与 `(expire_date IS NULL OR expire_date >= now())` 过滤，冻结与已过期批次不参与新预留；
+> 2）排序改为 `expire_date ASC NULLS LAST, production_date ASC NULLS LAST, recpt_date ASC NULLS LAST, stock_id ASC`（同效期按生产日期、入库日期早者先出）；
+> 3）新增 `backend/tools/phase96_test.py`（12 项：冻结/过期跳过、同效期生产日期次序、恰等于可用量可确认、不足回滚、取消回退），同步修正 phase93/phase95 夹具 `frozen_flag` 为 0，`run_all_phase_tests.py` 默认 `--to` 更新为 96。
+> 仍待深化：预留未支持按批次手工指定/改派；提交/审批完成自动预留未联动（仅确认动作触发）；事件订阅 handler 未插件化（仅 AUDIT/NOTICE）；AQL 抽样计划与 IQC/IPQC/OQC 联动、成本结转跨期间/科目、报表拖拽设计器与 PDF、OpenAPI 扩展仍未迁移。
+
 > Day 94 / 库存预留批次效期 FIFO（2026-12-24）：在 Day 93（commit `2658dea`）之后消化“预留仅按库存行顺序扣锁（未按批次/FIFO 效期策略）”缺口：
 > 1）新增迁移 `079_day94_reservation_batch_fifo.sql`：`wm_stock_reservation` 增加 `batch_id`（bigint）、`batch_code`（varchar）、`expire_date`（timestamptz），均可空兼容旧数据；
 > 2）`infra/repositories/stock_reservation.rs`：`reserve_in_warehouse` 改为按 `expire_date ASC NULLS LAST, stock_id ASC` 锁定库存行（近效期先出、无有效期最后），返回逐库存行占用明细；`reserve_for_sales_order` 按占用明细逐条写 `wm_stock_reservation`（每条带该库存行的 `batch_id`/`batch_code`/`expire_date`），跨仓库仍按 `warehouse_id` 升序，重复确认幂等（按物料汇总 ACTIVE 数量）与不足整体回滚保持不变；

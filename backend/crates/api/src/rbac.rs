@@ -140,6 +140,125 @@ enum Requirement {
 fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
     let is_post = method == Method::POST;
     let is_del = method == Method::DELETE;
+    // Day 122：排程/考勤、过程/出货检验、设备点检、MES 安灯等非通用路由的按钮权限强制补漏
+    if path.starts_with("/api/v1/erp/sch/") {
+        if path.starts_with("/api/v1/erp/sch/teamSchedule") {
+            if path.ends_with("/export") { return Some(&["sch:employeeSchedule:list"]); }
+            if path == "/api/v1/erp/sch/teamSchedule" { return Some(if is_post { &["sch:employeeSchedule:add"] } else { &["sch:employeeSchedule:edit"] }); }
+            if is_del { return Some(&["sch:employeeSchedule:remove"]); }
+            return Some(&["sch:employeeSchedule:edit"]);
+        }
+        if path.starts_with("/api/v1/erp/sch/planteam") {
+            if path.ends_with("/export") { return Some(&["sch:plan:list"]); }
+            if path == "/api/v1/erp/sch/planteam" { return Some(if is_post { &["sch:plan:add"] } else { &["sch:plan:edit"] }); }
+            if is_del { return Some(&["sch:plan:remove"]); }
+            return Some(&["sch:plan:edit"]);
+        }
+        if path.starts_with("/api/v1/erp/sch/plan") {
+            if path.ends_with("/export") { return Some(&["sch:plan:list"]); }
+            if path.ends_with("/close") { return Some(&["sch:plan:close"]); }
+            if path.ends_with("/preview") { return Some(&["sch:plan:preview"]); }
+            if path.ends_with("/publish") { return Some(&["sch:plan:publish"]); }
+            if path.ends_with("/freeze-future") || path.ends_with("/matrix") { return Some(&["sch:plan:edit"]); }
+            if path == "/api/v1/erp/sch/plan" { return Some(if is_post { &["sch:plan:add"] } else { &["sch:plan:edit"] }); }
+            if is_del { return Some(&["sch:plan:remove"]); }
+            return Some(&["sch:plan:edit"]);
+        }
+        if path.starts_with("/api/v1/erp/sch/employeeSchedule") {
+            if path.ends_with("/export") { return Some(&["sch:employeeSchedule:list"]); }
+            if path.ends_with("/generate") { return Some(&["sch:employeeSchedule:generate"]); }
+            if path == "/api/v1/erp/sch/employeeSchedule" { return Some(if is_post { &["sch:employeeSchedule:add"] } else { &["sch:employeeSchedule:edit"] }); }
+            if is_del { return Some(&["sch:employeeSchedule:remove"]); }
+            return Some(&["sch:employeeSchedule:edit"]);
+        }
+        if path.starts_with("/api/v1/erp/sch/attendance") {
+            if path.ends_with("/export") { return Some(&["sch:attendance:list"]); }
+            if path.contains("/face/mark-") { return Some(&["sch:attendance:mark"]); }
+            if path == "/api/v1/erp/sch/attendance" { return Some(if is_post { &["sch:attendance:add"] } else { &["sch:attendance:edit"] }); }
+            if is_del { return Some(&["sch:attendance:remove"]); }
+            return Some(&["sch:attendance:edit"]);
+        }
+        if path.starts_with("/api/v1/erp/sch/shift") {
+            if path.ends_with("/export") { return Some(&["sch:shift:list"]); }
+            if path == "/api/v1/erp/sch/shift" { return Some(if is_post { &["sch:shift:add"] } else { &["sch:shift:edit"] }); }
+            if is_del { return Some(&["sch:shift:remove"]); }
+            return Some(&["sch:shift:edit"]);
+        }
+        if path.starts_with("/api/v1/erp/sch/team") {
+            if path.ends_with("/export") { return Some(&["sch:team:list"]); }
+            if path.ends_with("/overlap") { return Some(&["sch:team:overlap"]); }
+            if path == "/api/v1/erp/sch/team" { return Some(if is_post { &["sch:team:add"] } else { &["sch:team:edit"] }); }
+            if is_del { return Some(&["sch:team:remove"]); }
+            return Some(&["sch:team:edit"]);
+        }
+        if path.starts_with("/api/v1/erp/sch/holiday") {
+            if path.ends_with("/export") { return Some(&["sch:holiday:list"]); }
+            if path.ends_with("/batch") || path.ends_with("/batch-preview") { return Some(&["sch:holiday:batch"]); }
+            if path == "/api/v1/erp/sch/holiday" { return Some(if is_post { &["sch:holiday:add"] } else { &["sch:holiday:edit"] }); }
+            if is_del { return Some(&["sch:holiday:remove"]); }
+            return Some(&["sch:holiday:edit"]);
+        }
+        if path.starts_with("/api/v1/erp/sch/punchRule") {
+            if path.ends_with("/export") { return Some(&["sch:punchRule:list"]); }
+            if path.ends_with("/preview") { return Some(&["sch:punchRule:preview"]); }
+            if path == "/api/v1/erp/sch/punchRule" { return Some(if is_post { &["sch:punchRule:add"] } else { &["sch:punchRule:edit"] }); }
+            if is_del { return Some(&["sch:punchRule:remove"]); }
+            return Some(&["sch:punchRule:edit"]);
+        }
+        if path.starts_with("/api/v1/erp/sch/worker") {
+            if path.ends_with("/export") { return Some(&["sch:worker:list"]); }
+            if path.ends_with("/certificates") { return Some(&["sch:worker:cert"]); }
+            if path == "/api/v1/erp/sch/worker" { return Some(if is_post { &["sch:worker:add"] } else { &["sch:worker:edit"] }); }
+            if is_del { return Some(&["sch:worker:remove"]); }
+            return Some(&["sch:worker:edit"]);
+        }
+        if path.starts_with("/api/v1/erp/sch/apply") {
+            if path.ends_with("/retry") { return Some(&["sch:apply:add"]); }
+            return Some(&["sch:apply:add"]);
+        }
+        return Some(&["sch:plan:edit"]);
+    }
+    // IPQC/OQC/设备点检/安灯在 sys_menu 中仅有列表权限，无独立按钮权限点；
+    // 写操作分别落到同模块已存在的按钮权限（QC 判定/设备/派工），避免退回读权限前缀放行。
+    if path.starts_with("/api/v1/erp/qc/ipqc") {
+        if path.ends_with("/export") { return Some(&["qc:ipqc:list"]); }
+        if path.ends_with("/judge") { return Some(&["qc:iqc:pass", "qc:iqc:fail"]); }
+        if path.ends_with("/actions/pass") { return Some(&["qc:iqc:pass"]); }
+        if path.ends_with("/actions/fail") { return Some(&["qc:iqc:fail"]); }
+        if path == "/api/v1/erp/qc/ipqc" { return Some(if is_post { &["qc:iqc:add"] } else { &["qc:iqc:edit"] }); }
+        if is_del { return Some(&["qc:iqc:delete"]); }
+        return Some(&["qc:iqc:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/qc/oqc") {
+        if path.ends_with("/export") { return Some(&["qc:oqc:list"]); }
+        if path.ends_with("/judge") { return Some(&["qc:iqc:pass", "qc:iqc:fail"]); }
+        if path.ends_with("/actions/pass") { return Some(&["qc:iqc:pass"]); }
+        if path.ends_with("/actions/fail") { return Some(&["qc:iqc:fail"]); }
+        if path == "/api/v1/erp/qc/oqc" { return Some(if is_post { &["qc:iqc:add"] } else { &["qc:iqc:edit"] }); }
+        if is_del { return Some(&["qc:iqc:delete"]); }
+        return Some(&["qc:iqc:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/qc/sampling-plans") {
+        if path.ends_with("/export") || path.ends_with("/resolve") { return Some(&["qc:sampling:list"]); }
+        if path == "/api/v1/erp/qc/sampling-plans" { return Some(if is_post { &["qc:sampling:add"] } else { &["qc:sampling:edit"] }); }
+        if is_del { return Some(&["qc:sampling:delete"]); }
+        return Some(&["qc:sampling:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/qc/iqcs") && path.ends_with("/judge") {
+        return Some(&["qc:iqc:pass", "qc:iqc:fail"]);
+    }
+    if path.starts_with("/api/v1/erp/eq/inspections") {
+        if path.ends_with("/export") { return Some(&["eq:inspection:list"]); }
+        if path == "/api/v1/erp/eq/inspections" { return Some(if is_post { &["eq:equipment:add"] } else { &["eq:equipment:edit"] }); }
+        if is_del { return Some(&["eq:equipment:delete"]); }
+        return Some(&["eq:equipment:edit"]);
+    }
+    if path.starts_with("/api/v1/erp/mes/andon") {
+        if path.ends_with("/export") { return Some(&["mes:andon:list"]); }
+        if path == "/api/v1/erp/mes/andon" { return Some(if is_post { &["mes:dispatch:add"] } else { &["mes:dispatch:edit"] }); }
+        if is_del { return Some(&["mes:dispatch:delete"]); }
+        return Some(&["mes:dispatch:edit"]);
+    }
     // Day 117：按钮权限后端强制补漏——销售/采购单数路径、财务实际路径与原版按钮权限对齐
     if path == "/api/v1/erp/so/quotation" || path.starts_with("/api/v1/erp/so/quotation/") {
         if path.ends_with("/export") {

@@ -1,5 +1,10 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 122 / 排程/质检/设备/MES 按钮权限补漏（2026-12-24）：
+> 1）补齐 `/api/v1/erp/sch/*` 全组写接口按钮权限映射（原落入 `Requirement::Any`，任意登录用户可写）；覆盖 plan/employeeSchedule/attendance/shift/team/holiday/punchRule/worker/apply/teamSchedule/planteam；
+> 2）QC IPQC/OQC/sampling-plans、设备点检、MES 安灯写入接入按钮权限，无独立按钮模块映射到同模块既有按钮（QC IQC/设备/派工）；IQC `/judge` 要求 pass/fail 而非 edit；
+> 3）`phase123_test.py` 139/0（列表读 200、写 403、授按钮放行），phase16/phase117 回归通过，`run_all` 默认 `--to 123`。
+
 > Day 121 / 销售/采购单据动作数据作用域（2026-12-24）：
 > 1）新增 `bill::ensure_doc_action_scoped`；7 类销售/采购单据的确认、提交、审批/核验、取消/终止、转换/生成订单、执行及流程查询接口统一接入数据作用域校验；
 > 2）隐藏记录全部动作 403 且状态不变；admin/ALL 正常；采购退货来源明细接入采购订单作用域；

@@ -124,15 +124,17 @@ for day in [115, 116, 117, 118, 119]:
     check(f"README has Day {day} section", f"## Day {day} " in readme)
     check(f"GAP has Day {day} block", f"> Day {day} /" in gap)
 check("README status includes Day 119 已完成", "Day 119 已完成" in readme[:12000])
-check("GAP top block is Day 119", gap.split("\n\n", 1)[1].lstrip().startswith("> Day 119 /") if "\n\n" in gap else False)
+top_block = gap.split("\n\n", 1)[1].lstrip() if "\n\n" in gap else ""
+gm = re.match(r"> Day (\d+) /", top_block)
+check("GAP top block is Day >= 119", bool(gm) and int(gm.group(1)) >= 119, top_block[:80])
 run_all = read("backend/tools/run_all_phase_tests.py")
 m = re.search(r"--to\"[^\n]*default=(\d+)", run_all)
-check("run_all default --to is 120", bool(m) and int(m.group(1)) == 120, m.group(0) if m else "no match")
+check("run_all default --to >= 120", bool(m) and int(m.group(1)) >= 120, m.group(0) if m else "no match")
 tools_dir = os.path.join(ROOT, "backend/tools")
 nums = sorted(int(x) for x in re.findall(r"phase(\d+)_test\.py", " ".join(os.listdir(tools_dir))))
 expected = list(range(2, 41)) + list(range(43, 89)) + list(range(92, 121))
-check("114 phase suites cover 2–40,43–88,92–120", len(nums) == 114 and nums == expected,
-      f"count={len(nums)} missing={sorted(set(expected)-set(nums))[:8]} extra={sorted(set(nums)-set(expected))[:8]}")
+check("114 base phase suites cover 2–40,43–88,92–120", set(expected).issubset(set(nums)),
+      f"count={len(nums)} missing={sorted(set(expected)-set(nums))[:8]}")
 
 print(f"Day 119 phase120 result: PASS {P} / FAIL {F}")
 sys.exit(1 if F else 0)

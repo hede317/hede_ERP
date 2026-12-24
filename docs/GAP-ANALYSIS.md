@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 92 / 自动预留联动与事件队列 worker（2026-12-24）：在 Day 91（commit `62f0247`）之后消化两项深水区缺口：
+> 1）销售订单确认自动预留：新增 infra 仓储 `repositories/stock_reservation.rs`（`reserve_for_sales_order` / `release_for_sales_order`），`confirm_order` 在同一事务内按明细合并同物料、按库存行顺序锁定 `wm_material_stock.reserved_quantity` 并写 `wm_stock_reservation`（`status='ACTIVE'`、`source_doc_no=so_no`）；重复确认按 `source_doc_no + ACTIVE` 幂等；可用量不足返回六语言 `so.stock_not_enough` 并整体回滚；
+> 2）取消/关闭订单释放：`cancel_order` / `close_order` 将订单仍为 ACTIVE 的预留置 RELEASED 并写 `release_time`（迁移 `077_day92_stock_reservation_release_time.sql`），按记录数量回退 `reserved_quantity` 且不低于 0；
+> 3）事件队列独立后台 worker：`more_ext::process_event_queue_once` 跨租户 `FOR UPDATE SKIP LOCKED` 领取到期 PENDING 消息，payload 合法 JSON 置 CONSUMED + `consumed_at`，失败 `retry_count+1`，达到 `max_retry` 置 FAILED，否则按 `retry_count*30s` 推迟 `available_time`；`workers::spawn_event_queue_worker` 随服务启动（`HEDE_ERP_EVENT_WORKER_INTERVAL_MS` 默认 5000ms）；HTTP 手动消费接口保持不变；
+> 4）新增 `backend/tools/phase93_test.py` 覆盖预留合并/幂等/不足回滚/取消关闭释放与 worker 自动消费/重试耗尽 FAILED，`run_all_phase_tests.py` 默认上限更新为 93。
+> 仍待深化：事件队列“消费”目前仅为 payload JSON 校验 + 日志（未接入真实业务订阅读取）；预留仅按库存行顺序扣锁（未按批次/FIFO 效期策略）；提交/审批完成自动预留未联动（仅确认动作触发）；AQL 抽样计划与 IQC/IPQC/OQC 联动、成本结转跨期间/科目、报表拖拽设计器与 PDF、OpenAPI 扩展仍未迁移。
+
 > Day 91 / 商业级深度深化（2026-12-24）：在 Day 90（commit `ea8b785`）之后继续消化三项深水区缺口：
 > 1）BPMN 定时边界新增独立后台 worker：`bpmn::run_due_timers(pool, tenant)` 支持全租户扫描，`workers::spawn_bpmn_timer_worker` 随服务启动，默认 5s 轮询（`HEDE_ERP_BPMN_TIMER_INTERVAL_MS`），到期任务自动 CANCELLED/TIMEOUT 并沿 timer 边生成升级待办；手动接口 `/api/v1/erp/wf/bpmn/timers/run` 保留；
 > 2）行级数据作用域从 ALL/SELF 扩展到 ALL/SELF/DEPT/DEPT_AND_CHILD/CUSTOM：DEPT 递归 `sys_dept` 子树并汇总成员，CUSTOM 读取 `sys_role_dept`（无配置回退本人部门），销售订单列表 SQL 支持 `sales_rep_id = ANY(...) OR dept_id = ANY(...)`；数据作用域 CRUD 与前端新增 CUSTOM 选项及六语言文案；

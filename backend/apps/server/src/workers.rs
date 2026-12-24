@@ -170,6 +170,26 @@ pub fn spawn_bpmn_timer_worker(pool: PgPool) {
     });
 }
 
+/// 事件队列消费 worker：轮询 ext_event_message，跨租户原子领取到期 PENDING 消息并轻量消费。
+/// 可通过 `HEDE_ERP_EVENT_WORKER_INTERVAL_MS` 调整轮询间隔（默认 5000ms）。
+pub fn spawn_event_queue_worker(pool: PgPool) {
+    let interval_ms = std::env::var("HEDE_ERP_EVENT_WORKER_INTERVAL_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(5000)
+        .clamp(200, 600_000);
+    tokio::spawn(async move {
+        loop {
+            match hede_ERP_api::erp::more_ext::process_event_queue_once(&pool, 50).await {
+                Ok(0) => {}
+                Ok(count) => tracing::info!(count, "event queue worker processed messages"),
+                Err(err) => tracing::warn!(%err, "event queue worker poll failed"),
+            }
+            tokio::time::sleep(Duration::from_millis(interval_ms)).await;
+        }
+    });
+}
+
 /// 业务发件箱消费 worker：轮询 wm_trace_outbox，处理委外逐件发号等异步事件。
 /// 可通过 `HEDE_ERP_OUTBOX_INTERVAL_MS` 调整轮询间隔（默认 2000ms）。
 pub fn spawn_outbox_worker(pool: PgPool) {

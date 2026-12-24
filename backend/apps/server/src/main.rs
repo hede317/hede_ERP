@@ -31,6 +31,7 @@ async fn main() -> anyhow::Result<()> {
     workers::spawn_mqtt_worker(pool.clone());
     workers::spawn_outbox_worker(pool.clone());
     workers::spawn_bpmn_timer_worker(pool.clone());
+    workers::spawn_event_queue_worker(pool.clone());
 
     let bind_addr: SocketAddr = std::env::var("BIND_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:8082".to_string())

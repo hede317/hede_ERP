@@ -1961,6 +1961,74 @@ pub async fn event_replay(
     Ok(Json(ApiEnvelope::ok(json!({"replayed": 1, "message": updated}))))
 }
 
+/// Day 92：独立事件队列 worker 单轮消费（跨租户）。
+/// 使用 `FOR UPDATE SKIP LOCKED` 原子领取到期 PENDING 消息，避免多实例重复消费；
+/// 轻量消费校验 payload 是否为合法 JSON：成功置 CONSUMED；失败 retry_count+1，
+/// 达到 max_retry 置 FAILED，否则保持 PENDING 并推迟 available_time。
+pub async fn process_event_queue_once(pool: &sqlx::PgPool, limit: i64) -> Result<usize, String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let claimed: Vec<(i64, String, String, i32, i32)> = sqlx::query_as(
+        "WITH c AS ( \
+            SELECT message_id FROM ext_event_message \
+            WHERE status = 'PENDING' AND (available_time IS NULL OR available_time <= now()) \
+            ORDER BY available_time NULLS FIRST, message_id \
+            LIMIT $1 FOR UPDATE SKIP LOCKED \
+         ) \
+         UPDATE ext_event_message m SET update_time = now() \
+         FROM c WHERE m.message_id = c.message_id \
+         RETURNING m.message_id, m.tenant_id, m.payload, \
+                   COALESCE(m.retry_count, 0), COALESCE(m.max_retry, 3)",
+    )
+    .bind(limit.clamp(1, 200))
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut processed = 0usize;
+    for (message_id, tenant_id, payload, retry_count, max_retry) in &claimed {
+        let ok = serde_json::from_str::<Value>(payload).is_ok();
+        if ok {
+            sqlx::query(
+                "UPDATE ext_event_message SET status = 'CONSUMED', consumed_at = now(), update_time = now() \
+                 WHERE message_id = $1",
+            )
+            .bind(message_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+            tracing::info!(message_id, tenant_id = %tenant_id, "event queue worker consumed message");
+        } else {
+            let next_retry = retry_count + 1;
+            if next_retry >= *max_retry {
+                sqlx::query(
+                    "UPDATE ext_event_message SET status = 'FAILED', retry_count = $2, update_time = now() \
+                     WHERE message_id = $1",
+                )
+                .bind(message_id)
+                .bind(next_retry)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+                tracing::warn!(message_id, "event queue worker moved message to FAILED");
+            } else {
+                sqlx::query(
+                    "UPDATE ext_event_message SET status = 'PENDING', retry_count = $2, \
+                     available_time = now() + (CAST($2 AS bigint) * interval '30 seconds'), update_time = now() \
+                     WHERE message_id = $1",
+                )
+                .bind(message_id)
+                .bind(next_retry)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        processed += 1;
+    }
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(processed)
+}
+
 // ==================== 部署安全自检 ====================
 
 pub async fn security_posture(

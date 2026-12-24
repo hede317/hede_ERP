@@ -11,6 +11,8 @@ use hede_ERP_domain::erp::{
 use rust_decimal::Decimal;
 use sqlx::{PgConnection, PgPool};
 
+use super::stock_reservation;
+
 const HEADER_COLS: &str = "so_id, tenant_id, so_no, co_id, client_id, client_name, sales_rep_id, \
     sales_rep_name, order_date, promise_date, requested_date, delivery_address, invoice_address, \
     payment_terms, currency, exchange_rate, total_amount, tax_amount, discount_amount, discount_rate, \
@@ -628,6 +630,10 @@ pub async fn confirm_order(pool: &PgPool, so_id: i64, locale: Locale) -> Result<
         return Err(AppError::Conflict(t(locale, "so.concurrent").to_string()));
     }
 
+    // Day 92：确认成功时在同一事务内按订单明细自动预留库存；可用量不足则整体回滚。
+    stock_reservation::reserve_for_sales_order(&mut tx, &tenant_id, &header.so_no, so_id, locale)
+        .await?;
+
     tx.commit().await?;
     detail(pool, so_id, locale).await
 }
@@ -661,6 +667,8 @@ pub async fn cancel_order(
     .execute(&mut *tx)
     .await?
     .rows_affected();
+    // Day 92：取消订单时释放仍为 ACTIVE 的库存预留并回退 reserved_quantity。
+    stock_reservation::release_for_sales_order(&mut tx, &tenant_id, &header.so_no).await?;
     sqlx::query(
         "UPDATE so_sales_order_header SET order_status='CANCELLED', cancelled_time=now(), \
          cancelled_reason=$2, \
@@ -705,6 +713,8 @@ pub async fn close_order(
     .execute(&mut *tx)
     .await?
     .rows_affected();
+    // Day 92：关闭订单时释放仍为 ACTIVE 的库存预留并回退 reserved_quantity。
+    stock_reservation::release_for_sales_order(&mut tx, &tenant_id, &header.so_no).await?;
     sqlx::query(
         "UPDATE so_sales_order_header SET order_status='CLOSED', closed_time=now(), \
          close_reason=$2, \

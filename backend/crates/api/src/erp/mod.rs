@@ -668,7 +668,8 @@ pub fn router() -> Router<AppState> {
         .route("/wf/bpmn/tasks/{id}/actions/complete", post(bpmn::task_complete))
         .route("/wf/bpmn/timers", get(bpmn::timer_list))
         .route("/wf/bpmn/timers/run", post(bpmn::timer_run))
-        .route("/qc/ipqc", get(mes_ext::ipqc_list).post(mes_ext::ipqc_create))
+        .route("/qc/ipqc", get(mes_ext::ipqc_list).post(mes_ext::ipqc_create_auto))
+        .route("/qc/ipqc/{id}/judge", post(mes_ext::ipqc_judge))
         .route("/qc/ipqc/{id}", get(mes_ext::ipqc_get).put(mes_ext::ipqc_update).delete(mes_ext::ipqc_remove))
         .route("/qc/ipqc/{id}/actions/{action}", post(mes_ext::ipqc_action))
         .route("/qc/sampling-plans", get(mes_ext::sampling_list).post(mes_ext::sampling_create))
@@ -677,7 +678,8 @@ pub fn router() -> Router<AppState> {
             "/qc/sampling-plans/{id}",
             get(mes_ext::sampling_get).put(mes_ext::sampling_update).delete(mes_ext::sampling_remove),
         )
-        .route("/qc/oqc", get(mes_ext::oqc_list).post(mes_ext::oqc_create))
+        .route("/qc/oqc", get(mes_ext::oqc_list).post(mes_ext::oqc_create_auto))
+        .route("/qc/oqc/{id}/judge", post(mes_ext::oqc_judge))
         .route("/qc/oqc/{id}", get(mes_ext::oqc_get).put(mes_ext::oqc_update).delete(mes_ext::oqc_remove))
         .route("/qc/oqc/{id}/actions/{action}", post(mes_ext::oqc_action))
         .route("/eq/inspections", get(mes_ext::eqinspection_list).post(mes_ext::eqinspection_create))

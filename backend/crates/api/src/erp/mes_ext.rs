@@ -39,6 +39,11 @@ static IPQC_FIELDS: &[Field] = &[
     Field { col: "sample_qty", kind: Kind::Num, required: false },
     Field { col: "defect_qty", kind: Kind::Num, required: false },
     Field { col: "inspector_name", kind: Kind::Text, required: false },
+    Field { col: "sampling_plan_id", kind: Kind::Int, required: false },
+    Field { col: "sampling_plan_code", kind: Kind::Text, required: false },
+    Field { col: "aql", kind: Kind::Text, required: false },
+    Field { col: "accept_qty", kind: Kind::Num, required: false },
+    Field { col: "reject_qty", kind: Kind::Num, required: false },
     Field { col: "remark", kind: Kind::Text, required: false },
 ];
 static IPQC_LOOKUPS: &[Lookup] = &[Lookup { fk: "material_id", code_col: "material_code", name_col: "material_name", source: "material" }];
@@ -54,7 +59,7 @@ static IPQC: BillSpec = BillSpec {
     status_col: "status",
     initial_status: "PENDING",
     editable: &["PENDING"],
-    select: "ipqc_id, ipqc_no, mes_wo_id, wo_no, material_id, material_code, material_name, process_name, inspection_qty, sample_qty, defect_qty, inspect_result, inspector_name, inspect_time, status, remark, create_time",
+    select: "ipqc_id, ipqc_no, mes_wo_id, wo_no, material_id, material_code, material_name, process_name, inspection_qty, sample_qty, defect_qty, defect_rate, inspect_result, inspector_name, inspect_time, status, sampling_plan_id, sampling_plan_code, aql, accept_qty, reject_qty, remark, create_time",
     extra_select: "",
     search: "(CAST($1 AS text) IS NULL OR ipqc_no ILIKE '%' || $1 || '%' OR COALESCE(wo_no, '') ILIKE '%' || $1 || '%' OR COALESCE(material_code, '') ILIKE '%' || $1 || '%' OR COALESCE(material_name, '') ILIKE '%' || $1 || '%' OR COALESCE(process_name, '') ILIKE '%' || $1 || '%')",
     lookups: IPQC_LOOKUPS,
@@ -70,7 +75,13 @@ static OQC_FIELDS: &[Field] = &[
     Field { col: "material_id", kind: Kind::Int, required: true },
     Field { col: "quantity", kind: Kind::Num, required: true },
     Field { col: "sample_qty", kind: Kind::Num, required: false },
+    Field { col: "defect_qty", kind: Kind::Num, required: false },
     Field { col: "inspector_name", kind: Kind::Text, required: false },
+    Field { col: "sampling_plan_id", kind: Kind::Int, required: false },
+    Field { col: "sampling_plan_code", kind: Kind::Text, required: false },
+    Field { col: "aql", kind: Kind::Text, required: false },
+    Field { col: "accept_qty", kind: Kind::Num, required: false },
+    Field { col: "reject_qty", kind: Kind::Num, required: false },
     Field { col: "remark", kind: Kind::Text, required: false },
 ];
 static OQC_LOOKUPS: &[Lookup] = &[Lookup { fk: "material_id", code_col: "material_code", name_col: "material_name", source: "material" }];
@@ -86,7 +97,7 @@ static OQC: BillSpec = BillSpec {
     status_col: "status",
     initial_status: "PENDING",
     editable: &["PENDING"],
-    select: "oqc_id, oqc_no, so_id, material_id, material_code, material_name, quantity, sample_qty, inspect_result, inspector_name, inspect_time, status, remark, create_time",
+    select: "oqc_id, oqc_no, so_id, material_id, material_code, material_name, quantity, sample_qty, defect_qty, inspect_result, inspector_name, inspect_time, status, sampling_plan_id, sampling_plan_code, aql, accept_qty, reject_qty, remark, create_time",
     extra_select: "",
     search: "(CAST($1 AS text) IS NULL OR oqc_no ILIKE '%' || $1 || '%' OR COALESCE(material_code, '') ILIKE '%' || $1 || '%' OR COALESCE(material_name, '') ILIKE '%' || $1 || '%' OR COALESCE(inspector_name, '') ILIKE '%' || $1 || '%')",
     lookups: OQC_LOOKUPS,
@@ -267,6 +278,247 @@ pub async fn sampling_resolve(
         return Err(util::not_found(locale, "bill.not_found"));
     };
     Ok(Json(ApiEnvelope::ok(plan)))
+}
+
+
+// ==================== Day 111：AQL 抽样计划联动 IPQC / OQC ====================
+
+/// 是否显式关闭 AQL 自动匹配（`autoAql=false` / `auto_aql=false`）。
+pub(crate) fn aql_auto_disabled(body: &Value) -> bool {
+    match body.get("autoAql").or_else(|| body.get("auto_aql")) {
+        Some(Value::Bool(false)) => true,
+        Some(Value::String(text)) => matches!(text.trim(), "false" | "0" | "no"),
+        Some(Value::Number(number)) => number.as_i64() == Some(0),
+        _ => false,
+    }
+}
+
+/// 请求体是否已显式提供有效 sampleQty（非空且非 0）。
+pub(crate) fn aql_has_sample(body: &Value) -> bool {
+    body.get("sampleQty")
+        .or_else(|| body.get("sample_qty"))
+        .is_some_and(|value| !value.is_null() && !matches!(value, Value::String(s) if s.trim().is_empty() || s.trim() == "0"))
+}
+
+/// 把匹配到的抽样方案字段写入创建请求体（sampleQty/acceptQty/rejectQty/samplingPlanId/samplingPlanCode/aql）。
+pub(crate) fn apply_sampling_plan_to_body(body: &mut Value, plan: &Value) {
+    if let Some(obj) = body.as_object_mut() {
+        let pairs = [
+            ("sample_size", "sampleQty"),
+            ("accept_qty", "acceptQty"),
+            ("reject_qty", "rejectQty"),
+            ("plan_id", "samplingPlanId"),
+            ("plan_code", "samplingPlanCode"),
+            ("aql", "aql"),
+        ];
+        for (src, dst) in pairs {
+            if let Some(value) = plan.get(src) {
+                if !value.is_null() {
+                    obj.insert(dst.to_string(), value.clone());
+                }
+            }
+        }
+    }
+}
+
+fn body_number(body: &Value, camel: &str, snake: &str) -> Option<f64> {
+    let value = body.get(camel).or_else(|| body.get(snake))?;
+    match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(text) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+fn body_string(body: &Value, camel: &str, snake: &str) -> Option<String> {
+    match body.get(camel).or_else(|| body.get(snake)) {
+        Some(Value::String(text)) if !text.trim().is_empty() => Some(text.trim().to_string()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// Day 111：IPQC 创建（AQL 抽样联动）——未显式提供 sampleQty 且未关闭 autoAql 时，
+/// 按 materialId + inspectionQty(批量) 匹配 IPQC/ALL 的 ACTIVE 抽样方案，自动带入 sampleQty/acceptQty/rejectQty/samplingPlanId/samplingPlanCode/aql。
+pub async fn ipqc_create_auto(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(mut body): Json<Value>,
+) -> ApiResult<Value> {
+    if !aql_auto_disabled(&body) && !aql_has_sample(&body) {
+        let material_id = body_string(&body, "materialId", "material_id").and_then(|v| v.parse::<i64>().ok());
+        let lot_size = body_number(&body, "inspectionQty", "inspection_qty")
+            .or_else(|| body_number(&body, "quantity", "lotSize"))
+            .unwrap_or(0.0)
+            .max(0.0);
+        if let Some(material_id) = material_id {
+            let mut conn = state.pool.acquire().await?;
+            if let Some(plan) = resolve_sampling_plan(&mut conn, &auth.tenant_id, Some(material_id), Some("IPQC"), lot_size).await? {
+                apply_sampling_plan_to_body(&mut body, &plan);
+            }
+        }
+    }
+    super::bill::create(State(state), headers, Query(query), body, &IPQC, &auth.tenant_id).await
+}
+
+/// Day 111：OQC 创建（AQL 抽样联动）——未显式提供 sampleQty 且未关闭 autoAql 时，
+/// 按 materialId + quantity(批量) 匹配 OQC/ALL 的 ACTIVE 抽样方案，自动带入抽样字段。
+pub async fn oqc_create_auto(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Query(query): Query<ListQuery>,
+    Json(mut body): Json<Value>,
+) -> ApiResult<Value> {
+    if !aql_auto_disabled(&body) && !aql_has_sample(&body) {
+        let material_id = body_string(&body, "materialId", "material_id").and_then(|v| v.parse::<i64>().ok());
+        let lot_size = body_number(&body, "quantity", "lotSize").unwrap_or(0.0).max(0.0);
+        if let Some(material_id) = material_id {
+            let mut conn = state.pool.acquire().await?;
+            if let Some(plan) = resolve_sampling_plan(&mut conn, &auth.tenant_id, Some(material_id), Some("OQC"), lot_size).await? {
+                apply_sampling_plan_to_body(&mut body, &plan);
+            }
+        }
+    }
+    super::bill::create(State(state), headers, Query(query), body, &OQC, &auth.tenant_id).await
+}
+
+/// Day 111：IPQC AQL 判定（POST /api/v1/erp/qc/ipqc/{id}/judge）。
+/// 仅 PENDING 可判定；defect <= accept_qty → PASS，否则 FAIL；缺少抽样阈值返回 qc.aql_basis_missing；
+/// 同步写入 defect_qty、defect_rate（defect/sample 保留 4 位）、inspect_result、inspector_name、inspect_time。
+pub async fn ipqc_judge(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT ipqc_id, status, sample_qty::text AS sample_qty, defect_qty::text AS defect_qty, \
+            accept_qty::text AS accept_qty, reject_qty::text AS reject_qty FROM qc_ipqc \
+         WHERE ipqc_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0') t",
+        &[util::opt(id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    if row.get("status").and_then(Value::as_str) != Some("PENDING") {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    let sample = parse_f64(row.get("sample_qty"));
+    let accept = parse_f64(row.get("accept_qty"));
+    let reject = parse_f64(row.get("reject_qty"));
+    if row.get("sample_qty").map(|v| v.is_null()).unwrap_or(true) || row.get("accept_qty").map(|v| v.is_null()).unwrap_or(true) {
+        return Err(util::bad(locale, "qc.aql_basis_missing"));
+    }
+    let defect = match body.get("defectQty").or_else(|| body.get("defect_qty")) {
+        Some(value) if !value.is_null() => match value {
+            Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+            Value::String(text) => text.trim().parse::<f64>().unwrap_or(f64::NAN),
+            _ => f64::NAN,
+        },
+        _ => parse_f64(row.get("defect_qty")),
+    };
+    if !defect.is_finite() || defect < 0.0 || defect > sample {
+        return Err(util::bad(locale, "bill.line_invalid"));
+    }
+    let verdict = if defect <= accept { "PASS" } else { "FAIL" };
+    let inspector = body_string(&body, "inspectorName", "inspector_name");
+    util::exec(
+        conn,
+        "UPDATE qc_ipqc SET status = $2, defect_qty = CAST($3 AS numeric), \
+             defect_rate = CASE WHEN COALESCE(sample_qty, 0) > 0 THEN ROUND(CAST($3 AS numeric) / sample_qty, 4) ELSE 0 END, \
+             inspect_result = $4, inspector_name = COALESCE($5, inspector_name, 'AQL-AUTO'), inspect_time = now(), update_time = now() \
+         WHERE ipqc_id = CAST($1 AS bigint) AND tenant_id = $6",
+        &[
+            util::opt(id),
+            util::opt(verdict),
+            util::opt(format!("{defect:.6}")),
+            util::opt(verdict),
+            inspector,
+            util::opt(&auth.tenant_id),
+        ],
+    )
+    .await?;
+    let _ = reject;
+    let updated = super::bill::detail(conn, locale, &IPQC, id, &auth.tenant_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(updated)))
+}
+
+/// Day 111：OQC AQL 判定（POST /api/v1/erp/qc/oqc/{id}/judge）。
+/// 仅 PENDING 可判定；defect <= accept_qty → PASS，否则 FAIL；写入 defect_qty、inspect_result、inspector_name、inspect_time。
+pub async fn oqc_judge(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Extension(auth): Extension<AuthContext>,
+    Path(id): Path<i64>,
+    Query(query): Query<ListQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult<Value> {
+    let locale = locale::resolve(&headers, query.lang.as_deref());
+    let mut tx = state.pool.begin().await?;
+    let conn = &mut *tx;
+    let Some(row) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT oqc_id, status, sample_qty::text AS sample_qty, defect_qty::text AS defect_qty, \
+            accept_qty::text AS accept_qty, reject_qty::text AS reject_qty FROM qc_oqc \
+         WHERE oqc_id = CAST($1 AS bigint) AND tenant_id = $2 AND del_flag = '0') t",
+        &[util::opt(id), util::opt(&auth.tenant_id)],
+    )
+    .await?
+    else {
+        return Err(util::not_found(locale, "bill.not_found"));
+    };
+    if row.get("status").and_then(Value::as_str) != Some("PENDING") {
+        return Err(util::bad(locale, "bill.invalid_status"));
+    }
+    let sample = parse_f64(row.get("sample_qty"));
+    let accept = parse_f64(row.get("accept_qty"));
+    let reject = parse_f64(row.get("reject_qty"));
+    if row.get("sample_qty").map(|v| v.is_null()).unwrap_or(true) || row.get("accept_qty").map(|v| v.is_null()).unwrap_or(true) {
+        return Err(util::bad(locale, "qc.aql_basis_missing"));
+    }
+    let defect = match body.get("defectQty").or_else(|| body.get("defect_qty")) {
+        Some(value) if !value.is_null() => match value {
+            Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+            Value::String(text) => text.trim().parse::<f64>().unwrap_or(f64::NAN),
+            _ => f64::NAN,
+        },
+        _ => parse_f64(row.get("defect_qty")),
+    };
+    if !defect.is_finite() || defect < 0.0 || defect > sample {
+        return Err(util::bad(locale, "bill.line_invalid"));
+    }
+    let verdict = if defect <= accept { "PASS" } else { "FAIL" };
+    let inspector = body_string(&body, "inspectorName", "inspector_name");
+    util::exec(
+        conn,
+        "UPDATE qc_oqc SET status = $2, defect_qty = CAST($3 AS numeric), inspect_result = $4, \
+             inspector_name = COALESCE($5, inspector_name, 'AQL-AUTO'), inspect_time = now(), update_time = now() \
+         WHERE oqc_id = CAST($1 AS bigint) AND tenant_id = $6",
+        &[
+            util::opt(id),
+            util::opt(verdict),
+            util::opt(format!("{defect:.6}")),
+            util::opt(verdict),
+            inspector,
+            util::opt(&auth.tenant_id),
+        ],
+    )
+    .await?;
+    let _ = reject;
+    let updated = super::bill::detail(conn, locale, &OQC, id, &auth.tenant_id).await?;
+    tx.commit().await?;
+    Ok(Json(ApiEnvelope::ok(updated)))
 }
 
 // ==================== OEE ====================

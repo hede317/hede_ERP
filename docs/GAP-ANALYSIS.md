@@ -1,5 +1,13 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 111 / AQL 联动 IPQC、OQC（2026-12-24）：
+> 1）`migrations/087_day111_qc_aql_ipqc_oqc.sql` 为 `qc_ipqc`、`qc_oqc` 增加 `sampling_plan_id/sampling_plan_code/aql/accept_qty/reject_qty`；
+> 2）`api/src/erp/mes_ext.rs`：`ipqc_create_auto`/`oqc_create_auto` 创建时按批量与检验类型匹配 ACTIVE 抽样方案（专用优先、ALL 兜底、显式 sampleQty/autoAql=false 跳过）；
+> 3）新增 `ipqc_judge`/`oqc_judge` 按 `defect <= accept_qty` 自动判定 PASS/FAIL，写检验结果/检验员/时间，IPQC 同步写 defect_rate，缺阈值返回 `qc.aql_basis_missing`；
+> 4）`api/src/erp/mod.rs` 注册 `/qc/ipqc`、`/qc/oqc` 自动建单与 `/qc/ipqc/{id}/judge`、`/qc/oqc/{id}/judge` 路由，保留历史 actions；
+> 5）新增 `backend/tools/phase112_test.py`（33 项）；默认 `--to` 更新为 112。
+> 仍待深化：报表布局保存/发布、数据作用域扩表第二轮、收尾全量回归。
+
 > Day 110 / 事件投递失败批量重试/统计（2026-12-24）：
 > 1）`api/src/erp/more_ext.rs` 新增 `GET /events/deliveries/stats`：按消息/订阅/handler/topic 过滤汇总状态、成功率、仍失败消息数、可重试投递数、最近失败时间及 byHandler/byTopic 明细；
 > 2）新增 `POST /events/deliveries/retry-failed`：仅重试最新 FAILED 投递，支持过滤/limit/dryRun，逐条追加新投递并自动把全订阅成功的消息补偿为 CONSUMED；

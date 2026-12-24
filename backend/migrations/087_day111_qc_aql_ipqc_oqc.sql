@@ -1,0 +1,10 @@
+ALTER TABLE qc_ipqc ADD COLUMN IF NOT EXISTS sampling_plan_id bigint;
+ALTER TABLE qc_ipqc ADD COLUMN IF NOT EXISTS sampling_plan_code character varying(64);
+ALTER TABLE qc_ipqc ADD COLUMN IF NOT EXISTS aql character varying(32);
+ALTER TABLE qc_ipqc ADD COLUMN IF NOT EXISTS accept_qty numeric(18,4);
+ALTER TABLE qc_ipqc ADD COLUMN IF NOT EXISTS reject_qty numeric(18,4);
+ALTER TABLE qc_oqc ADD COLUMN IF NOT EXISTS sampling_plan_id bigint;
+ALTER TABLE qc_oqc ADD COLUMN IF NOT EXISTS sampling_plan_code character varying(64);
+ALTER TABLE qc_oqc ADD COLUMN IF NOT EXISTS aql character varying(32);
+ALTER TABLE qc_oqc ADD COLUMN IF NOT EXISTS accept_qty numeric(18,4);
+ALTER TABLE qc_oqc ADD COLUMN IF NOT EXISTS reject_qty numeric(18,4);

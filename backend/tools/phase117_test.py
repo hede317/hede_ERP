@@ -29,7 +29,7 @@ DEPT_HIDDEN = 993199
 ROLE_BUYER = 2
 USER_BUYER = 2
 USER_OTHER = 993101
-MENUS = [302, 303, 741, 730, 731, 732, 733, 752, 753, 754, 755, 796, 797, 798, 799, 800, 801, 802, 803]
+MENUS = [302, 303, 741, 730, 731, 732, 733, 752, 753, 754, 755, 796, 797, 798, 799, 800, 801, 802, 803, 541, 542, 543, 544, 545, 546]
 
 # key, table, pk_col, api_base(list/get/create/update/remove root), resource, mutate_field, response_id_key, is_root_update
 RESOURCES = [

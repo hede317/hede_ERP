@@ -30,7 +30,7 @@ DEPT_HIDDEN = 993199
 ROLE_BUYER = 2
 USER_BUYER = 2
 USER_OTHER = 993101
-MENUS = [212, 213, 216, 217]
+MENUS = [212, 213, 216, 217, 626, 627, 628, 633, 634, 635, 650, 651, 652, 656, 657, 658, 574, 575, 576, 581, 582, 583, 586, 587, 588]
 
 DOCS = [
     # key, table, pk, line_table, fk, owner_col, dept_col, base, list_path, export_path, create_path, create_body

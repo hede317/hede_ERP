@@ -140,6 +140,190 @@ enum Requirement {
 fn write_perm(method: &Method, path: &str) -> Option<&'static [&'static str]> {
     let is_post = method == Method::POST;
     let is_del = method == Method::DELETE;
+    // Day 117：按钮权限后端强制补漏——销售/采购单数路径、财务实际路径与原版按钮权限对齐
+    if path == "/api/v1/erp/so/quotation" || path.starts_with("/api/v1/erp/so/quotation/") {
+        if path.ends_with("/export") {
+            return Some(&["so:quotation:list", "so:quotation:export"]);
+        }
+        if path.contains("/confirm/") {
+            return Some(&["so:quotation:accept", "so:quotation:edit"]);
+        }
+        if path.contains("/convertToOrder/") {
+            return Some(&["so:quotation:accept", "so:quotation:add"]);
+        }
+        if path == "/api/v1/erp/so/quotation" {
+            return Some(if is_post { &["so:quotation:add"] } else { &["so:quotation:edit"] });
+        }
+        if is_del {
+            return Some(&["so:quotation:delete"]);
+        }
+        return Some(&["so:quotation:edit"]);
+    }
+    if path == "/api/v1/erp/so/contract" || path.starts_with("/api/v1/erp/so/contract/") {
+        if path.ends_with("/export") {
+            return Some(&["so:contract:list", "so:contract:export"]);
+        }
+        if path.ends_with("/submit") {
+            return Some(&["so:contract:activate", "so:contract:edit"]);
+        }
+        if path.ends_with("/terminate") {
+            return Some(&["so:contract:terminate"]);
+        }
+        if path == "/api/v1/erp/so/contract" {
+            return Some(if is_post { &["so:contract:add"] } else { &["so:contract:edit"] });
+        }
+        if is_del {
+            return Some(&["so:contract:delete"]);
+        }
+        return Some(&["so:contract:edit"]);
+    }
+    if path == "/api/v1/erp/so/return" || path.starts_with("/api/v1/erp/so/return/") {
+        if path.ends_with("/export") {
+            return Some(&["so:return:list", "so:return:export"]);
+        }
+        if path.contains("/confirm/") || path.ends_with("/submit") {
+            return Some(&["so:return:confirm", "so:return:edit"]);
+        }
+        if path.contains("/execute/") {
+            return Some(&["so:return:complete"]);
+        }
+        if path == "/api/v1/erp/so/return" {
+            return Some(if is_post { &["so:return:add"] } else { &["so:return:edit"] });
+        }
+        if is_del {
+            return Some(&["so:return:delete"]);
+        }
+        return Some(&["so:return:edit"]);
+    }
+    if path == "/api/v1/erp/so/invoice" || path.starts_with("/api/v1/erp/so/invoice/") {
+        if path.ends_with("/export") {
+            return Some(&["so:invoice:list", "so:invoice:export"]);
+        }
+        if path.contains("/cancel/") || path.contains("/redFlush/") {
+            return Some(&["so:invoice:cancel"]);
+        }
+        if path.contains("/verify/") {
+            return Some(&["so:invoice:verify"]);
+        }
+        if path.contains("/draft-from-order/") {
+            return Some(&["so:invoice:add"]);
+        }
+        if path.ends_with("/submit") {
+            return Some(&["so:invoice:verify", "so:invoice:edit"]);
+        }
+        if path == "/api/v1/erp/so/invoice" {
+            return Some(if is_post { &["so:invoice:add"] } else { &["so:invoice:edit"] });
+        }
+        if is_del {
+            return Some(&["so:invoice:delete"]);
+        }
+        return Some(&["so:invoice:edit"]);
+    }
+    if path == "/api/v1/erp/pu/contract" || path.starts_with("/api/v1/erp/pu/contract/") {
+        if path.ends_with("/export") {
+            return Some(&["pu:contract:list", "pu:contract:export"]);
+        }
+        if path.ends_with("/submit") {
+            return Some(&["pu:contract:activate", "pu:contract:edit"]);
+        }
+        if path.contains("/createOrder/") {
+            return Some(&["pu:contract:complete", "pu:contract:activate"]);
+        }
+        if path == "/api/v1/erp/pu/contract" {
+            return Some(if is_post { &["pu:contract:add"] } else { &["pu:contract:edit"] });
+        }
+        if is_del {
+            return Some(&["pu:contract:delete"]);
+        }
+        return Some(&["pu:contract:edit"]);
+    }
+    if path == "/api/v1/erp/pu/invoice" || path.starts_with("/api/v1/erp/pu/invoice/") {
+        if path.ends_with("/export") {
+            return Some(&["pu:invoice:list", "pu:invoice:export"]);
+        }
+        if path.ends_with("/receipt-candidates") || path.contains("/match/") || path.contains("/vendor-billing/") {
+            return Some(&["pu:invoice:list"]);
+        }
+        if path.contains("/generateFromPo/") || path.ends_with("/generateFromReceipts") {
+            return Some(&["pu:invoice:add"]);
+        }
+        if path.contains("/cancel/") || path.contains("/redFlush/") {
+            return Some(&["pu:invoice:cancel"]);
+        }
+        if path.contains("/verify/") || path.contains("/certify/") {
+            return Some(&["pu:invoice:verify"]);
+        }
+        if path == "/api/v1/erp/pu/invoice" {
+            return Some(if is_post { &["pu:invoice:add"] } else { &["pu:invoice:edit"] });
+        }
+        if is_del {
+            return Some(&["pu:invoice:delete"]);
+        }
+        return Some(&["pu:invoice:edit"]);
+    }
+    if path == "/api/v1/erp/pu/return" || path.starts_with("/api/v1/erp/pu/return/") {
+        if path.ends_with("/export") {
+            return Some(&["pu:return:list", "pu:return:export"]);
+        }
+        if path.ends_with("/sources") || path.contains("/sources/") || path.contains("/receipts") {
+            return Some(&["pu:return:list"]);
+        }
+        if path.contains("/confirm/") || path.ends_with("/submit") {
+            return Some(&["pu:return:confirm", "pu:return:edit"]);
+        }
+        if path.contains("/execute/") {
+            return Some(&["pu:return:complete"]);
+        }
+        if path == "/api/v1/erp/pu/return" {
+            return Some(if is_post { &["pu:return:add"] } else { &["pu:return:edit"] });
+        }
+        if is_del {
+            return Some(&["pu:return:delete"]);
+        }
+        return Some(&["pu:return:edit"]);
+    }
+    if path == "/api/v1/erp/fin/gl/account" || path.starts_with("/api/v1/erp/fin/gl/account/") {
+        if path.ends_with("/export") {
+            return Some(&["fin:account:list", "fin:account:export"]);
+        }
+        if path == "/api/v1/erp/fin/gl/account" {
+            return Some(if is_post { &["fin:account:add"] } else { &["fin:account:edit"] });
+        }
+        if is_del {
+            return Some(&["fin:account:delete"]);
+        }
+        return Some(&["fin:account:edit"]);
+    }
+    if path == "/api/v1/erp/fin/gl/voucher" || path.starts_with("/api/v1/erp/fin/gl/voucher/") {
+        if path.ends_with("/export") {
+            return Some(&["fin:voucher:list", "fin:voucher:export"]);
+        }
+        if path.contains("/post/") {
+            return Some(&["fin:voucher:post"]);
+        }
+        if path.contains("/unpost/") {
+            return Some(&["fin:voucher:unpost"]);
+        }
+        if path.contains("/cancel/") {
+            return Some(&["fin:voucher:delete", "fin:voucher:edit", "fin:voucher:post"]);
+        }
+        if path == "/api/v1/erp/fin/gl/voucher" {
+            return Some(if is_post { &["fin:voucher:add"] } else { &["fin:voucher:edit"] });
+        }
+        if is_del {
+            return Some(&["fin:voucher:delete"]);
+        }
+        return Some(&["fin:voucher:edit"]);
+    }
+    if path == "/api/v1/erp/fin/arap/receipt" || path.starts_with("/api/v1/erp/fin/arap/receipt/") {
+        if path.ends_with("/export") {
+            return Some(&["fin:receipt:list", "fin:receipt:export"]);
+        }
+        if path.ends_with("/partner-options") {
+            return Some(&["fin:receipt:list"]);
+        }
+        return Some(&["fin:receipt:add"]);
+    }
     // Day 26 / Batch P-4：生产工单 / 直接件补链原版路径按钮权限（兼容旧 prd:wo:* 按钮）
     if path == "/erp/prd/work" || path.starts_with("/erp/prd/work/") {
         if path == "/erp/prd/work/export" {

@@ -1,5 +1,12 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 117 / 按钮权限后端强制补漏（2026-12-24）：
+> 1）`rbac.rs::write_perm` 补齐销售单数路径（`/so/quotation|contract|return|invoice`）CRUD 与动作按钮映射、导出走 `*:list`；
+> 2）补齐采购单数路径（`/pu/contract|invoice|return`）CRUD 与 submit/createOrder/自动开票/核验/取消/确认/执行等按钮映射；
+> 3）补齐财务实际路径：`/fin/gl/account`、`/fin/gl/voucher`、`/fin/arap/receipt` 的按钮权限（此前映射在旧路径 `/fin/vouchers` 等未生效）；
+> 4）新增 `backend/tools/phase118_test.py`（80 项）：只读角色 10 列表/4 导出 200、56 写请求 403 无权限、9 个授权后请求通过权限层，finally 恢复 buyer 授权；同步 phase114/phase116/phase117 临时按钮夹具；
+> 仍待深化：其余专用模块（质检 IPQC/OQC、设备动作、仓储细粒度按钮）的按钮权限补漏与前端显隐联动。
+
 > Day 116 / 数据作用域扩表第三轮（财务/质检/设备 7 表）（2026-12-24）：
 > 1）新增通用宏 `scoped_master_api!`（body 主键 + 导出）与 `scoped_bill_api!`（路径主键 + action），`bill.rs` 补 `update_scoped`/`action_scoped` 并开放 crate 内 `ensure_scoped_access`；
 > 2）接入 `gl_voucher`、`fin_receipt`、`fa_asset`、`qc_iqc`、`qc_ipqc`、`qc_oqc`、`eq_equipment` 共 7 表，归属 `create_by`/`create_dept`；

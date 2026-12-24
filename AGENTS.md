@@ -59,8 +59,9 @@ python3 backend/tools/run_all_phase_tests.py --from 90 --to 93 --fail-fast
 - **金额/数量精度**：数量按 6 位小数（`util::parse_scaled / format_scaled`，单位微），金额 `Decimal`。
 - **并发安全**：涉及扣减/预留的写操作用事务 + `SELECT ... FOR UPDATE` 或原子 `UPDATE ... WHERE ... RETURNING`，保证幂等。
 - **文档同步（必做）**：
-  - `README.md`：在 `## Day 91 商业级深度深化（2026-12-24）` 之前插入新的 `## Day 92 ...` 小节；顶部"尚未完成"长段里对应描述更新。
-  - `docs/GAP-ANALYSIS.md`：在文件最顶部（Day 91 引用块之前）插入 Day 92 的 `>` 引用块，写清条目与"仍待深化"。
+  - `README.md`：在最新 `## Day NN ...` 小节之前插入新的 `## Day NN ...` 小节；顶部"尚未完成"长段里对应描述更新。
+  - `docs/GAP-ANALYSIS.md`：在文件最顶部（最新 Day 引用块之前）插入新 Day 的 `>` 引用块，写清条目与"仍待深化"。
+- **新增迁移的编译坑**：`sqlx::migrate!` 在 `backend/crates/infra` 里编译期嵌入迁移文件。如果本次只改了 api crate（没动 infra 源码），新迁移不会进二进制，需先 `touch backend/crates/infra/src/database.rs` 再 `cargo build -p hede_ERP_server`，否则启动后 `_sqlx_migrations` 里看不到新版本。
 - **不要执行 `git commit` / `git push` / `git reset` / `git checkout`**，改动留在工作区由人工审核提交。
 - 不要改 `backend/target/`、不要动 `../nexus-erp`、不要 kill 前端或其它进程；只允许重启 8082 后端。
 - 测试夹具用带时间戳的独立 ID/编号并在 `finally` 中清理，避免污染既有回归数据。

@@ -299,7 +299,7 @@ check("keeper routers exclude 工作流中心 / 成本核算 / 支付订单", al
 st, ra = call("/getRouters", token=admin, lang="en")
 data = ra.get("data") or []
 leaf = sum(len(t.get("children", [])) if t.get("children") else 1 for t in data)
-check("admin routers 16 groups / 258 pages", st == 200 and len(data) == 16 and leaf == 258, (len(data), leaf))
+check("admin routers 17 groups / 295 pages", st == 200 and len(data) == 17 and leaf == 295, (len(data), leaf))
 atxt = json.dumps(data, ensure_ascii=False)
 check("admin routers localized en (Workflow Center / Quality Inspection / Cost Accounting / Payment Orders / Equipment)", all(x in atxt for x in ["Workflow Center", "Quality Inspection", "Cost Accounting", "Payment Orders", "Equipment"]), atxt[:160])
 st, rzh = call("/getRouters", token=admin, lang="zh")

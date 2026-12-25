@@ -562,6 +562,7 @@ pub async fn maybe(
     let mut conn = state.pool.acquire().await.ok()?;
     match segs[0] {
         "eq" => eq_handle(&mut conn, auth, method, &segs[1..], query, body).await,
+        "dhr" => Some(dhr_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         _ => None,
     }
 }
@@ -2908,6 +2909,243 @@ async fn health_handle(
             insert_row(conn, auth, table, pk, &cols, &Value::Object(ins)).await?
         };
         return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+async fn dhr_sections(conn: &mut sqlx::PgConnection, auth: &AuthContext, dhr_id: &str) -> Result<Vec<Value>, ApiError> {
+    util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM dhr_section WHERE tenant_id=$1 AND dhr_id=CAST($2 AS bigint) ORDER BY COALESCE(sort_order,0), section_id) t",
+        &[util::opt(&auth.tenant_id), util::opt(dhr_id)],
+    ).await.map_err(ApiError::from)
+}
+
+async fn dhr_rehash(conn: &mut sqlx::PgConnection, auth: &AuthContext, dhr_id: &str) -> Result<Value, ApiError> {
+    util::exec(
+        conn,
+        "UPDATE dhr_section SET content_hash=md5(COALESCE(content_json,'')), coverage_status=CASE WHEN expected_item_count IS NULL THEN COALESCE(coverage_status,'PENDING') WHEN COALESCE(item_count,0) >= expected_item_count THEN 'COMPLETE' ELSE 'PARTIAL' END WHERE tenant_id=$1 AND dhr_id=CAST($2 AS bigint)",
+        &[util::opt(&auth.tenant_id), util::opt(dhr_id)],
+    ).await?;
+    util::exec(
+        conn,
+        "UPDATE dhr_record SET snapshot_hash=md5(COALESCE((SELECT string_agg(section_code||':'||COALESCE(content_hash,''), '|' ORDER BY COALESCE(sort_order,0), section_id) FROM dhr_section WHERE tenant_id=$1 AND dhr_id=CAST($2 AS bigint)), '')), update_time=now(), update_by=CAST($3 AS bigint) WHERE tenant_id=$1 AND dhr_id=CAST($2 AS bigint)",
+        &[util::opt(&auth.tenant_id), util::opt(dhr_id), util::opt(auth.user_id)],
+    ).await?;
+    let cols = load_cols(conn, "dhr_record").await?;
+    fetch_pk(conn, "dhr_record", "dhr_id", &cols, dhr_id, &auth.tenant_id)
+        .await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn dhr_insert_sections(conn: &mut sqlx::PgConnection, auth: &AuthContext, dhr_id: i64, sections: &[Value]) -> Result<(), ApiError> {
+    let scols = load_cols(conn, "dhr_section").await?;
+    for (i, sec) in sections.iter().enumerate() {
+        let code = obj_str(sec, &["sectionCode", "section_code"]).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("S{}", i + 1));
+        let item_count = obj_i64(sec, &["itemCount", "item_count"]).unwrap_or(0);
+        let expected = obj_i64(sec, &["expectedItemCount", "expected_item_count"]);
+        let content = sec.get("contentJson").or_else(|| sec.get("content_json")).cloned().unwrap_or_else(|| json!("{}"));
+        let content_text = match content { Value::String(t) => t, v => v.to_string() };
+        let cov = match expected { Some(e) if item_count >= e => "COMPLETE", Some(_) => "PARTIAL", None => "PENDING" };
+        let section_id = util::next_id(&mut *conn, "dhr_section", "section_id").await?;
+        let mut ins = json!({
+            "sectionId": section_id,
+            "dhrId": dhr_id,
+            "sectionCode": code,
+            "sectionName": obj_str(sec, &["sectionName", "section_name"]).unwrap_or_else(|| code.clone()),
+            "itemCount": item_count,
+            "contentJson": content_text,
+            "contentHash": "",
+            "sortOrder": obj_i64(sec, &["sortOrder", "sort_order"]).unwrap_or((i + 1) as i64),
+            "createTime": "__NOW__",
+            "expectedItemCount": expected,
+            "coverageStatus": cov,
+            "coverageReason": obj_str(sec, &["coverageReason", "coverage_reason"])
+        });
+        if let Some(obj) = ins.as_object_mut() {
+            obj.remove("contentHash");
+        }
+        insert_row(conn, auth, "dhr_section", "section_id", &scols, &ins).await?;
+    }
+    Ok(())
+}
+
+async fn dhr_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "dhr_record";
+    let pk = "dhr_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    if method == "GET" && first == "list" && segs.len() == 1 {
+        let data = list_rows(
+            conn, table, pk, &cols, query,
+            &["dhr_no", "work_order_no", "material_code", "material_name", "lot_no", "sn", "status"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        ).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && first == "export" && segs.len() == 1 {
+        let data = list_rows(
+            conn, table, pk, &cols, "pageSize=500", &["dhr_no", "work_order_no", "sn"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        ).await?;
+        let total = data.get("total").and_then(Value::as_i64).unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({ "fileName": "dhr.csv", "total": total, "items": data.get("items").cloned().unwrap_or_else(|| json!([])) }))));
+    }
+    if method == "POST" && first == "build" && segs.len() == 1 {
+        let sn = obj_str(body, &["sn"]).filter(|s| !s.is_empty())
+            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing sn"))?;
+        let did = util::next_id(&mut *conn, table, pk).await?;
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        b.insert("dhrId".into(), json!(did));
+        b.insert("dhrNo".into(), json!(obj_str(body, &["dhrNo", "dhr_no"]).unwrap_or_else(|| format!("DHR-{:06}", did))));
+        b.insert("sn".into(), json!(sn));
+        b.insert("status".into(), json!("DRAFT"));
+        b.insert("version".into(), json!(1));
+        b.insert("snapshotFormat".into(), json!(1));
+        b.remove("sections");
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        let sections = body.get("sections").and_then(Value::as_array).cloned().unwrap_or_else(|| vec![json!({"sectionCode":"SUMMARY","sectionName":"汇总","contentJson":"{}","itemCount":0,"expectedItemCount":0})]);
+        dhr_insert_sections(conn, auth, did, &sections).await?;
+        let row = dhr_rehash(conn, auth, &did.to_string()).await?;
+        let secs = dhr_sections(conn, auth, &did.to_string()).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "record": row, "sections": secs, "sectionCount": secs.len() }))));
+    }
+    if segs.len() == 1 && first.chars().all(|c| c.is_ascii_digit()) && !first.is_empty() {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let secs = dhr_sections(conn, auth, first).await?;
+            let n = secs.len();
+            let mut obj = row.as_object().cloned().unwrap_or_default();
+            obj.insert("sections".into(), Value::Array(secs));
+            obj.insert("sectionCount".into(), json!(n));
+            return Ok(Json(ApiEnvelope::ok(Value::Object(obj))));
+        }
+        if method == "DELETE" {
+            let _ = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let d = delete_row(conn, auth, table, pk, &cols, first).await?;
+            return Ok(Json(ApiEnvelope::ok(d)));
+        }
+    }
+    if segs.len() == 2 && first.chars().all(|c| c.is_ascii_digit()) && !first.is_empty() {
+        let sub = segs[1];
+        if method == "GET" && sub == "sections" {
+            let _ = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let secs = dhr_sections(conn, auth, first).await?;
+            let n = secs.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "dhrId": first, "sections": secs, "total": n }))));
+        }
+        if method == "GET" && sub == "signatures" {
+            let r = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let mut items = Vec::new();
+            for (kind, sig, at, by) in [
+                ("SUBMIT", "submit_signature_id", "submitted_at", "submitted_by"),
+                ("RELEASE", "release_signature_id", "released_at", "released_by"),
+                ("REJECT", "reject_signature_id", "rejected_at", "rejected_by"),
+            ] {
+                if r.get(sig).map(|v| !v.is_null()).unwrap_or(false) || r.get(at).map(|v| !v.is_null()).unwrap_or(false) {
+                    items.push(json!({ "type": kind, "signatureId": r.get(sig), "signedAt": r.get(at), "signedBy": r.get(by) }));
+                }
+            }
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "dhrId": first, "items": items, "signatures": items, "total": n }))));
+        }
+        if method == "GET" && sub == "verify" {
+            let r = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let secs = dhr_sections(conn, auth, first).await?;
+            let stored = r.get("snapshot_hash").and_then(Value::as_str).unwrap_or("").to_string();
+            let expected: String = util::scalar(
+                conn,
+                "SELECT md5(COALESCE(string_agg(section_code||':'||COALESCE(md5(COALESCE(content_json,'')),''), '|' ORDER BY COALESCE(sort_order,0), section_id), '')) FROM dhr_section WHERE tenant_id=$1 AND dhr_id=CAST($2 AS bigint)",
+                &[util::opt(&auth.tenant_id), util::opt(first)],
+            ).await?.unwrap_or_default();
+            let mut mismatches = Vec::new();
+            for s in &secs {
+                let actual: String = util::scalar(
+                    conn,
+                    "SELECT md5(COALESCE(content_json,'')) FROM dhr_section WHERE section_id=CAST($1 AS bigint)",
+                    &[util::opt(s.get("section_id").and_then(util::value_as_i64).unwrap_or(0))],
+                ).await?.unwrap_or_default();
+                let recorded = s.get("content_hash").and_then(Value::as_str).unwrap_or("");
+                if actual != recorded {
+                    mismatches.push(json!({ "sectionId": s.get("section_id"), "sectionCode": s.get("section_code"), "recorded": recorded, "actual": actual }));
+                }
+            }
+            let hash_matched = !stored.is_empty() && stored == expected;
+            let verified = hash_matched && mismatches.is_empty();
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "dhrId": first, "verified": verified, "hashMatched": hash_matched,
+                "snapshotHash": stored, "expectedHash": expected,
+                "sectionCount": secs.len(), "sectionsValid": mismatches.is_empty(), "mismatches": mismatches
+            }))));
+        }
+        if method == "PUT" && sub == "rebuild" {
+            let r = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if r.get("status").and_then(Value::as_str).unwrap_or("DRAFT") == "ARCHIVED" {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "archived DHR cannot rebuild"));
+            }
+            if let Some(arr) = body.get("sections").and_then(Value::as_array) {
+                util::exec(conn, "DELETE FROM dhr_section WHERE tenant_id=$1 AND dhr_id=CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(first)]).await?;
+                dhr_insert_sections(conn, auth, first.parse().unwrap_or(0), arr).await?;
+            }
+            let update_cols = load_cols(conn, table).await?;
+            let mut patch = json!({ "version": r.get("version").and_then(util::value_as_i64).unwrap_or(1) + 1 });
+            if let Some(obj) = patch.as_object_mut() {
+                for (k, src) in [("workOrderNo","workOrderNo"),("materialCode","materialCode"),("materialName","materialName"),("lotNo","lotNo"),("sn","sn"),("remark","remark")] {
+                    if let Some(v) = obj_str(body, &[src, &snake_case(src)]) { obj.insert(k.into(), json!(v)); }
+                }
+            }
+            let _ = update_row(conn, auth, table, pk, &update_cols, first, &patch).await?;
+            let row = dhr_rehash(conn, auth, first).await?;
+            let secs = dhr_sections(conn, auth, first).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "record": row, "sections": secs, "sectionCount": secs.len() }))));
+        }
+        if method == "PUT" && matches!(sub, "submit" | "release" | "reject" | "archive") {
+            let r = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let status = r.get("status").and_then(Value::as_str).unwrap_or("DRAFT");
+            let version = r.get("version").and_then(util::value_as_i64).unwrap_or(1) + 1;
+            let patch = match sub {
+                "submit" => {
+                    if status == "SUBMITTED" { return Ok(Json(ApiEnvelope::ok(r))); }
+                    if status != "DRAFT" && status != "REJECTED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "DHR cannot submit in current status")); }
+                    if r.get("snapshot_hash").and_then(Value::as_str).unwrap_or("").is_empty() {
+                        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "snapshot hash missing, rebuild first"));
+                    }
+                    json!({ "status": "SUBMITTED", "submittedAt": "__NOW__", "submittedBy": auth.user_id, "version": version })
+                }
+                "release" => {
+                    if status == "RELEASED" { return Ok(Json(ApiEnvelope::ok(r))); }
+                    if status != "SUBMITTED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only SUBMITTED DHR can release")); }
+                    json!({ "status": "RELEASED", "releasedAt": "__NOW__", "releasedBy": auth.user_id, "releaseSignatureId": obj_i64(body, &["signatureId", "signature_id"]).unwrap_or(auth.user_id), "version": version })
+                }
+                "reject" => {
+                    if status == "REJECTED" { return Ok(Json(ApiEnvelope::ok(r))); }
+                    if status != "SUBMITTED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only SUBMITTED DHR can reject")); }
+                    json!({ "status": "REJECTED", "rejectedAt": "__NOW__", "rejectedBy": auth.user_id, "rejectReason": obj_str(body, &["rejectReason", "reject_reason", "reason"]).unwrap_or_else(|| "REJECTED".into()), "rejectSignatureId": obj_i64(body, &["signatureId", "signature_id"]).unwrap_or(auth.user_id), "version": version })
+                }
+                _ => {
+                    if status == "ARCHIVED" { return Ok(Json(ApiEnvelope::ok(r))); }
+                    if status != "RELEASED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only RELEASED DHR can archive")); }
+                    json!({ "status": "ARCHIVED", "archivedAt": "__NOW__", "version": version })
+                }
+            };
+            let row = update_row(conn, auth, table, pk, &cols, first, &patch).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

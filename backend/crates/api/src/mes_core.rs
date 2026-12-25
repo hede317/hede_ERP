@@ -585,6 +585,7 @@ async fn eq_handle(
         "spare-part" => Some(spare_part_handle(conn, auth, method, segs, query, body).await),
         "spare-return" => Some(spare_return_handle(conn, auth, method, segs, query, body).await),
         "oee" => Some(oee_handle(conn, auth, method, segs, query, body).await),
+        "health" => Some(health_handle(conn, auth, method, segs, query, body).await),
         _ => None,
     }
 }
@@ -2781,6 +2782,132 @@ async fn oee_handle(
                 "qualityRate": round4(good as f64 / cycles as f64), "fact": row
             }))));
         }
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+async fn health_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "eq_health_record";
+    let pk = "record_id";
+    let cols = load_cols(conn, table).await?;
+    let action = segs.get(1).copied().unwrap_or("");
+    if method == "GET" && action == "list" && segs.len() == 2 {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            query,
+            &["equipment_code", "equipment_name", "grade"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && action == "trend" && segs.len() == 3 {
+        let eid = segs[2];
+        let _ = eid.parse::<i64>().map_err(|_| util::bad_msg(Locale::Zh, "sys.bad_request", "invalid equipmentId"))?;
+        let items = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_health_record WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY record_date ASC, record_id ASC LIMIT 200) t",
+            &[util::opt(&auth.tenant_id), util::opt(eid)],
+        )
+        .await?;
+        let points: Vec<Value> = items.iter().map(|x| json!({
+            "recordId": x.get("record_id"),
+            "recordDate": x.get("record_date"),
+            "score": x.get("score"),
+            "grade": x.get("grade"),
+            "prevScore": x.get("prev_score"),
+            "scoreChange": x.get("score_change"),
+            "anomalyPoints": x.get("anomaly_points"),
+            "repairCount90d": x.get("repair_count_90d"),
+            "openRepairCount": x.get("open_repair_count")
+        })).collect();
+        let n = points.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "equipmentId": segs[2], "points": points, "total": n }))));
+    }
+    if method == "POST" && action == "evaluate" && segs.len() == 2 {
+        let eid = obj_i64(body, &["equipmentId", "equipment_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentId"))?;
+        let ecols = load_cols(conn, "eq_equipment").await?;
+        let eq = fetch_pk(conn, "eq_equipment", "equipment_id", &ecols, &eid.to_string(), &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let record_date = obj_str(body, &["recordDate", "record_date"]).filter(|s| !s.is_empty())
+            .unwrap_or_else(|| String::new());
+        let record_date = if record_date.is_empty() {
+            util::scalar(&mut *conn, "SELECT CURRENT_DATE::text", &[]).await?.unwrap_or_default()
+        } else { record_date.chars().take(10).collect() };
+        let repair_90: i64 = util::scalar(
+            conn,
+            "SELECT COUNT(*)::text FROM eq_repair WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND COALESCE(create_time, now()) >= now() - interval '90 days'",
+            &[util::opt(&auth.tenant_id), util::opt(eid)],
+        ).await?.and_then(|s| s.parse().ok()).unwrap_or(0);
+        let open_repairs: i64 = util::scalar(
+            conn,
+            "SELECT COUNT(*)::text FROM eq_repair WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND status IN ('REPORTED','REPAIRING')",
+            &[util::opt(&auth.tenant_id), util::opt(eid)],
+        ).await?.and_then(|s| s.parse().ok()).unwrap_or(0);
+        let incidents_30: i64 = util::scalar(
+            conn,
+            "SELECT COUNT(*)::text FROM eq_equipment_incident WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND occurred_at >= now() - interval '30 days'",
+            &[util::opt(&auth.tenant_id), util::opt(eid)],
+        ).await?.and_then(|s| s.parse().ok()).unwrap_or(0);
+        let anomaly_points = (incidents_30 * 5).clamp(0, 40) as i64;
+        let score = (100 - anomaly_points - open_repairs * 8 - repair_90.min(10) * 2).clamp(0, 100) as i64;
+        let grade = if score >= 90 { "A" } else if score >= 80 { "B" } else if score >= 70 { "C" } else if score >= 60 { "D" } else { "E" };
+        let prev = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_health_record WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND record_date < CAST($3 AS date) AND COALESCE(del_flag,'0')='0' ORDER BY record_date DESC, record_id DESC LIMIT 1) t",
+            &[util::opt(&auth.tenant_id), util::opt(eid), util::opt(&record_date)],
+        ).await?;
+        let prev_score = prev.first().and_then(|x| x.get("score")).and_then(util::value_as_i64).unwrap_or(score);
+        let score_change = score - prev_score;
+        let detail = json!({
+            "anomalyPoints": anomaly_points,
+            "incidents30d": incidents_30,
+            "openRepairCount": open_repairs,
+            "repairCount90d": repair_90,
+            "score": score,
+            "grade": grade,
+            "evaluatedAt": util::scalar(&mut *conn, "SELECT now()::text", &[]).await?.unwrap_or_default()
+        }).to_string();
+        let existing = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_health_record WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND record_date=CAST($3 AS date) AND COALESCE(del_flag,'0')='0' ORDER BY record_id LIMIT 1) t",
+            &[util::opt(&auth.tenant_id), util::opt(eid), util::opt(&record_date)],
+        ).await?;
+        let patch = json!({
+            "equipmentCode": eq.get("equipment_code"),
+            "equipmentName": eq.get("equipment_name"),
+            "iotDeviceId": eq.get("iot_device_id"),
+            "score": score,
+            "grade": grade,
+            "anomalyPoints": anomaly_points,
+            "openRepairCount": open_repairs,
+            "detailJson": detail,
+            "prevScore": prev_score,
+            "scoreChange": score_change,
+            "recordDate": record_date,
+            "repair_count_90d": repair_90
+        });
+        let row = if let Some(ex) = existing.first() {
+            let rid = ex.get("record_id").and_then(util::value_as_i64).unwrap_or(0).to_string();
+            update_row(conn, auth, table, pk, &cols, &rid, &patch).await?
+        } else {
+            let mut ins = patch.as_object().cloned().unwrap_or_default();
+            ins.insert("equipmentId".into(), json!(eid));
+            insert_row(conn, auth, table, pk, &cols, &Value::Object(ins)).await?
+        };
+        return Ok(Json(ApiEnvelope::ok(row)));
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

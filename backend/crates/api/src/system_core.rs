@@ -225,6 +225,11 @@ pub async fn maybe(
         ("GET", ["menu", "tenantPackageMenuTreeselect", pid]) => menu_package_tree(&mut conn, auth, pid).await,
         ("GET", ["menu", "getRouters"]) => menu_routers(&mut conn, auth).await,
         ("GET", ["menu", "list"]) => menu_list(&mut conn, auth, query).await,
+        ("POST", ["menu"]) => menu_create(&mut conn, auth, body).await,
+        ("PUT", ["menu"]) => menu_update(&mut conn, auth, body).await,
+        ("DELETE", ["menu", "cascade", ids]) => menu_cascade_delete(&mut conn, auth, ids).await,
+        ("DELETE", ["menu", ids]) => menu_delete(&mut conn, auth, ids).await,
+        ("GET", ["menu", mid]) => menu_get(&mut conn, mid).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -1115,4 +1120,156 @@ async fn menu_routers(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Resu
 
 fn top_dirs_of(items: &[Value]) -> HashSet<i64> {
     items.iter().filter(|m| m.get("parentId").and_then(as_i64).unwrap_or(0) == 0).filter_map(|m| m.get("menuId").and_then(as_i64)).collect()
+}
+
+
+fn b_flag(body: &Value, keys: &[&str], default: &str) -> String {
+    for k in keys {
+        match body.get(*k) {
+            Some(Value::Bool(b)) => return if *b { "1".to_string() } else { "0".to_string() },
+            Some(Value::Number(n)) => return n.as_i64().unwrap_or(0).to_string(),
+            Some(Value::String(s)) => if s.trim() == "true" { return "1".to_string(); } else if s.trim() == "false" { return "0".to_string(); } else if !s.trim().is_empty() { return s.trim().to_string(); },
+            _ => {}
+        }
+    }
+    default.to_string()
+}
+
+async fn menu_get(conn: &mut sqlx::PgConnection, mid: &str) -> Result<Value, ApiError> {
+    let id: i64 = mid.parse().map_err(|_| not_found())?;
+    match menu_get_row(conn, id).await? {
+        Some(v) => Ok(v),
+        None => Err(not_found()),
+    }
+}
+
+fn validate_menu_type(mt: &str) -> Result<(), ApiError> {
+    if !["M", "C", "F"].contains(&mt) { return Err(bad("menuType 仅支持 M 目录 / C 菜单 / F 按钮")); }
+    Ok(())
+}
+
+async fn menu_parent_ok(conn: &mut sqlx::PgConnection, parent_id: i64, menu_id: Option<i64>) -> Result<(), ApiError> {
+    if parent_id == 0 { return Ok(()); }
+    if let Some(mid) = menu_id { if parent_id == mid { return Err(bad("上级菜单不能选择自己")); } }
+    let Some(p) = menu_get_row(conn, parent_id).await? else { return Err(bad("上级菜单不存在")); };
+    if p.get("menuType").and_then(Value::as_str) == Some("F") { return Err(bad("按钮类型不能作为上级菜单")); }
+    if let Some(mid) = menu_id {
+        // 沿父链向上校验，防止把菜单挂到自己的后代下形成环
+        let mut cur = parent_id; let mut guard = 0;
+        while cur != 0 && guard < 200 {
+            if cur == mid { return Err(bad("上级菜单不能选择自己的子菜单")); }
+            cur = util::one(conn, "SELECT to_json(parent_id)::text FROM sys_menu WHERE menu_id=CAST($1 AS bigint) LIMIT 1", &[util::opt(cur.to_string())]).await?.and_then(|v| as_i64(&v)).unwrap_or(0);
+            guard += 1;
+        }
+    }
+    Ok(())
+}
+
+async fn menu_name_unique(conn: &mut sqlx::PgConnection, name: &str, parent_id: i64, exclude: i64) -> Result<bool, ApiError> {
+    let n = count(conn, &format!("SELECT COUNT(*) FROM sys_menu WHERE menu_name='{}' AND COALESCE(parent_id,0)={parent_id} AND menu_id<>{exclude}", name.replace('\'', "''")), &[]).await;
+    Ok(n == 0)
+}
+
+async fn menu_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let name = b_str(body, &["menuName", "menu_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if name.is_empty() { return Err(bad("menuName 不能为空")); }
+    if name.chars().count() > 50 { return Err(bad("menuName 不能超过 50 个字符")); }
+    let parent_id = b_i64(body, &["parentId", "parent_id"]).unwrap_or(0);
+    let mtype = b_str(body, &["menuType", "menu_type"]).map(|x| x.trim().to_uppercase()).unwrap_or_else(|| "C".to_string());
+    validate_menu_type(&mtype)?;
+    menu_parent_ok(conn, parent_id, None).await?;
+    if !menu_name_unique(conn, &name, parent_id, 0).await? { return Err(bad("同级下菜单名称已存在")); }
+    let path = b_str(body, &["path"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if (mtype == "M" || mtype == "C") && path.is_empty() { return Err(bad("目录和菜单类型 path 不能为空")); }
+    let component = b_str(body, &["component"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let query = b_str(body, &["query", "queryParam", "query_param"]).unwrap_or_default();
+    let order = b_i64(body, &["orderNum", "order_num"]).unwrap_or(0) as i32;
+    let is_frame = b_flag(body, &["isFrame", "is_frame"], "1");
+    if is_frame != "0" && is_frame != "1" { return Err(bad("isFrame 仅支持 0/1")); }
+    let is_cache = b_flag(body, &["isCache", "is_cache"], "0");
+    if is_cache != "0" && is_cache != "1" { return Err(bad("isCache 仅支持 0/1")); }
+    let visible = b_flag(body, &["visible"], "0");
+    if visible != "0" && visible != "1" { return Err(bad("visible 仅支持 0 显示 / 1 隐藏")); }
+    let status = b_flag(body, &["status"], "0");
+    if status != "0" && status != "1" { return Err(bad("status 仅支持 0 正常 / 1 停用")); }
+    let perms = b_str(body, &["perms"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if perms.len() > 100 { return Err(bad("perms 不能超过 100 个字符")); }
+    let icon = b_str(body, &["icon"]).unwrap_or_else(|| "#".to_string());
+    let remark = b_str(body, &["remark"]).unwrap_or_default();
+    let mid: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(menu_id),0)+1 FROM sys_menu").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_menu(menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, create_by, create_time, update_by, update_time, remark) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now(),$15,now(),$16)")
+        .bind(mid).bind(&name).bind(parent_id).bind(order).bind(&path).bind(&component).bind(&query).bind(is_frame.parse::<i32>().unwrap_or(1)).bind(is_cache.parse::<i32>().unwrap_or(0)).bind(&mtype).bind(&visible).bind(&status).bind(&perms).bind(&icon).bind(auth.user_id).bind(&remark)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"menuId": mid}))
+}
+
+async fn menu_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let mid = b_i64(body, &["menuId", "menu_id"]).ok_or_else(|| bad("menuId 不能为空"))?;
+    let Some(cur) = menu_get_row(conn, mid).await? else { return Err(not_found()); };
+    let name = b_str(body, &["menuName", "menu_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(n) = &name { if n.chars().count() > 50 { return Err(bad("menuName 不能超过 50 个字符")); } }
+    let parent_id = b_i64(body, &["parentId", "parent_id"]);
+    let eff_parent = parent_id.unwrap_or_else(|| cur.get("parentId").and_then(as_i64).unwrap_or(0));
+    if let Some(pid) = parent_id { menu_parent_ok(conn, pid, Some(mid)).await?; }
+    let eff_name = name.clone().unwrap_or_else(|| cur.get("menuName").and_then(Value::as_str).unwrap_or("").to_string());
+    if !menu_name_unique(conn, &eff_name, eff_parent, mid).await? { return Err(bad("同级下菜单名称已存在")); }
+    let mtype = b_str(body, &["menuType", "menu_type"]).map(|x| x.trim().to_uppercase()).or_else(|| cur.get("menuType").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| "C".to_string());
+    validate_menu_type(&mtype)?;
+    let path = b_str(body, &["path"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).or_else(|| cur.get("path").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+    if (mtype == "M" || mtype == "C") && path.is_empty() { return Err(bad("目录和菜单类型 path 不能为空")); }
+    let component = b_str(body, &["component"]).map(|x| x.trim().to_string());
+    let query = b_str(body, &["query", "queryParam", "query_param"]);
+    let order = b_i64(body, &["orderNum", "order_num"]).map(|x| x as i32);
+    let is_frame = if body.get("isFrame").is_some() || body.get("is_frame").is_some() { Some(b_flag(body, &["isFrame", "is_frame"], "1")) } else { None };
+    if let Some(f) = &is_frame { if f != "0" && f != "1" { return Err(bad("isFrame 仅支持 0/1")); } }
+    let is_cache = if body.get("isCache").is_some() || body.get("is_cache").is_some() { Some(b_flag(body, &["isCache", "is_cache"], "0")) } else { None };
+    if let Some(f) = &is_cache { if f != "0" && f != "1" { return Err(bad("isCache 仅支持 0/1")); } }
+    let visible = if body.get("visible").is_some() { Some(b_flag(body, &["visible"], "0")) } else { None };
+    if let Some(v) = &visible { if v != "0" && v != "1" { return Err(bad("visible 仅支持 0 显示 / 1 隐藏")); } }
+    let status = if body.get("status").is_some() { Some(b_flag(body, &["status"], "0")) } else { None };
+    if let Some(v) = &status { if v != "0" && v != "1" { return Err(bad("status 仅支持 0 正常 / 1 停用")); } }
+    let perms = b_str(body, &["perms"]).map(|x| x.trim().to_string());
+    if let Some(p) = &perms { if p.len() > 100 { return Err(bad("perms 不能超过 100 个字符")); } }
+    let icon = b_str(body, &["icon"]);
+    let remark = b_str(body, &["remark"]);
+    sqlx::query("UPDATE sys_menu SET menu_name=COALESCE($1,menu_name), parent_id=COALESCE($2,parent_id), order_num=COALESCE($3,order_num), path=COALESCE($4,path), component=COALESCE($5,component), query_param=COALESCE($6,query_param), is_frame=COALESCE($7,is_frame), is_cache=COALESCE($8,is_cache), menu_type=COALESCE($9,menu_type), visible=COALESCE($10,visible), status=COALESCE($11,status), perms=COALESCE($12,perms), icon=COALESCE($13,icon), remark=COALESCE($14,remark), update_by=$15, update_time=now() WHERE menu_id=$16")
+        .bind(&name).bind(parent_id).bind(order).bind(if path.is_empty() { None::<String> } else { Some(path) }).bind(&component).bind(&query).bind(is_frame.and_then(|x| x.parse::<i32>().ok())).bind(is_cache.and_then(|x| x.parse::<i32>().ok())).bind(&mtype).bind(&visible).bind(&status).bind(&perms).bind(&icon).bind(&remark).bind(auth.user_id).bind(mid)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn menu_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let _ = auth;
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("菜单ID无效")); }
+    for mid in &list {
+        if menu_get_row(conn, *mid).await?.is_none() { continue; }
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_menu WHERE COALESCE(parent_id,0)={mid}"), &[]).await > 0 { return Err(bad(&format!("存在子菜单不允许删除: {mid}"))); }
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_role_menu WHERE menu_id={mid}"), &[]).await > 0 { return Err(bad(&format!("菜单已分配给角色不允许删除: {mid}"))); }
+    }
+    let mut deleted = 0i64;
+    for mid in &list {
+        let n = sqlx::query("DELETE FROM sys_menu WHERE menu_id=$1").bind(*mid).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+async fn menu_cascade_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("菜单ID无效")); }
+    let mut all: Vec<(i64,)> = Vec::new();
+    for mid in &list {
+        if menu_get_row(conn, *mid).await?.is_none() { return Err(bad(&format!("菜单不存在: {mid}"))); }
+    }
+    let in_clause = list.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+    let rows_v = rows(conn, &format!("WITH RECURSIVE t AS (SELECT menu_id FROM sys_menu WHERE menu_id IN ({in_clause}) UNION SELECT m.menu_id FROM sys_menu m JOIN t ON m.parent_id=t.menu_id) SELECT to_json(menu_id)::text FROM t ORDER BY menu_id"), &[]).await?;
+    for r in rows_v { if let Some(v) = as_i64(&r) { all.push((v,)); } }
+    let all_ids: Vec<i64> = all.into_iter().map(|(x,)| x).collect();
+    if all_ids.is_empty() { return Err(not_found()); }
+    let del_clause = all_ids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM sys_role_menu WHERE menu_id IN ({del_clause})"))).execute(&mut *conn).await.map_err(ApiError::from)?;
+    let n = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM sys_menu WHERE menu_id IN ({del_clause})"))).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+    let _ = auth;
+    Ok(json!({"deleted": n, "menuIds": all_ids, "roleMenuCleared": true}))
 }

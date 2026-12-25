@@ -568,6 +568,8 @@ async fn eq_handle(
     match segs.first().copied().unwrap_or("") {
         "equipment" => equipment_handle(conn, auth, method, segs, query, body).await,
         "incident" => incident_handle(conn, auth, method, segs, body).await,
+        "maintenance-plan" => Some(maintenance_plan_handle(conn, auth, method, segs, query, body).await),
+        "maintenance-record" => Some(maintenance_record_handle(conn, auth, method, segs, query, body).await),
         _ => None,
     }
 }
@@ -1166,4 +1168,225 @@ async fn incident_inner(
         }
         _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
     }
+}
+
+async fn maintenance_plan_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "eq_maintenance_plan";
+    let pk = "plan_id";
+    let cols = load_cols(conn, table).await?;
+    let action = segs.get(1).copied().unwrap_or("");
+    if segs.len() == 2 && action == "list" && method == "GET" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            query,
+            &["plan_name", "maintenance_type", "responsible_name"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if segs.len() == 2 && action == "export" && method == "POST" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            "pageSize=500",
+            &["plan_name", "maintenance_type"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        let total = data.get("total").and_then(Value::as_i64).unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "fileName": "maintenance-plan.csv",
+            "total": total,
+            "items": data.get("items").cloned().unwrap_or_else(|| json!([]))
+        }))));
+    }
+    if segs.len() == 2 && action.chars().all(|c| c.is_ascii_digit()) && !action.is_empty() {
+        return match method {
+            "GET" => {
+                let row = fetch_pk(conn, table, pk, &cols, action, &auth.tenant_id)
+                    .await?
+                    .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                Ok(Json(ApiEnvelope::ok(row)))
+            }
+            "DELETE" => {
+                let row = delete_row(conn, auth, table, pk, &cols, action).await?;
+                Ok(Json(ApiEnvelope::ok(row)))
+            }
+            _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+        };
+    }
+    if segs.len() == 1 {
+        return match method {
+            "POST" => {
+                let mut b = body.as_object().cloned().unwrap_or_default();
+                if obj_str(body, &["planName", "plan_name"]).is_none() {
+                    return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing planName"));
+                }
+                if obj_i64(body, &["equipmentId", "equipment_id"]).is_none() {
+                    return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentId"));
+                }
+                if obj_str(body, &["maintenanceType", "maintenance_type"]).is_none() {
+                    b.insert("maintenanceType".into(), json!("ROUTINE"));
+                }
+                if obj_str(body, &["status"]).is_none() {
+                    b.insert("status".into(), json!("ACTIVE"));
+                }
+                if obj_i64(body, &["cycleDays", "cycle_days"]).is_none() {
+                    b.insert("cycleDays".into(), json!(30));
+                }
+                let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+                Ok(Json(ApiEnvelope::ok(row)))
+            }
+            "PUT" => {
+                let id = obj_i64(body, &["planId", "plan_id", "id"])
+                    .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing planId"))?;
+                let row = update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?;
+                Ok(Json(ApiEnvelope::ok(row)))
+            }
+            _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+        };
+    }
+    // POST /maintenance-plan/{planId}/complete
+    if segs.len() == 3 && segs[2] == "complete" && method == "POST" {
+        let plan = fetch_pk(conn, table, pk, &cols, action, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let rcols = load_cols(conn, "eq_maintenance_record").await?;
+        let record = insert_row(
+            conn,
+            auth,
+            "eq_maintenance_record",
+            "record_id",
+            &rcols,
+            &json!({
+                "planId": plan.get("plan_id"),
+                "equipmentId": plan.get("equipment_id"),
+                "maintenanceType": obj_str(body, &["maintenanceType", "maintenance_type"])
+                    .or_else(|| plan.get("maintenance_type").and_then(Value::as_str).map(|s| s.to_string()))
+                    .unwrap_or_else(|| "ROUTINE".into()),
+                "executorId": auth.user_id,
+                "executorName": obj_str(body, &["executorName", "executor_name"]).unwrap_or_else(|| auth.user_name.clone()),
+                "executeTime": obj_str(body, &["executeTime", "execute_time"]),
+                "content": obj_str(body, &["content"]),
+                "result": obj_str(body, &["result"]).unwrap_or_else(|| "COMPLETED".into()),
+                "durationMinutes": obj_i64(body, &["durationMinutes", "duration_minutes"]),
+                "remark": obj_str(body, &["remark"])
+            }),
+        )
+        .await?;
+        util::exec(
+            conn,
+            "UPDATE eq_maintenance_plan SET next_date = COALESCE(next_date, CURRENT_DATE) + COALESCE(cycle_days, 30), \
+             update_by = CAST($1 AS bigint), update_time = now() WHERE plan_id = CAST($2 AS bigint) AND tenant_id = $3",
+            &[util::opt(auth.user_id), util::opt(action), util::opt(&auth.tenant_id)],
+        )
+        .await?;
+        let updated = fetch_pk(conn, table, pk, &cols, action, &auth.tenant_id).await?.unwrap_or(plan);
+        return Ok(Json(ApiEnvelope::ok(json!({ "plan": updated, "record": record }))));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn maintenance_record_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "eq_maintenance_record";
+    let pk = "record_id";
+    let cols = load_cols(conn, table).await?;
+    let action = segs.get(1).copied().unwrap_or("");
+    if segs.len() == 2 && action == "list" && method == "GET" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            query,
+            &["executor_name", "content", "maintenance_type", "result"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if segs.len() == 2 && action == "export" && method == "POST" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            "pageSize=500",
+            &["executor_name", "content", "maintenance_type"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        let total = data.get("total").and_then(Value::as_i64).unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "fileName": "maintenance-record.csv",
+            "total": total,
+            "items": data.get("items").cloned().unwrap_or_else(|| json!([]))
+        }))));
+    }
+    if segs.len() == 3 && action == "equipment" && method == "GET" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            query,
+            &["executor_name", "content"],
+            &[("__tenant__", auth.tenant_id.clone()), ("equipment_id", segs[2].to_string())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if segs.len() == 2 && action.chars().all(|c| c.is_ascii_digit()) && !action.is_empty() {
+        return match method {
+            "GET" => {
+                let row = fetch_pk(conn, table, pk, &cols, action, &auth.tenant_id)
+                    .await?
+                    .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                Ok(Json(ApiEnvelope::ok(row)))
+            }
+            "DELETE" => {
+                let row = delete_row(conn, auth, table, pk, &cols, action).await?;
+                Ok(Json(ApiEnvelope::ok(row)))
+            }
+            _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+        };
+    }
+    if segs.len() == 1 && method == "POST" {
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        if obj_i64(body, &["equipmentId", "equipment_id"]).is_none() {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentId"));
+        }
+        if obj_str(body, &["result"]).is_none() {
+            b.insert("result".into(), json!("COMPLETED"));
+        }
+        if obj_i64(body, &["executorId", "executor_id"]).is_none() {
+            b.insert("executorId".into(), json!(auth.user_id));
+        }
+        if obj_str(body, &["executorName", "executor_name"]).is_none() {
+            b.insert("executorName".into(), json!(auth.user_name));
+        }
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

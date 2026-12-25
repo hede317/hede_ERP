@@ -178,6 +178,9 @@ pub async fn maybe(
     } else if path == "/api/v1/app/agreement/agreed" {
         rest_owned = "app/agreement/agreed".to_string();
         rest_owned.as_str()
+    } else if let Some(tail) = path.strip_prefix("/api/v1/resource/oss/") {
+        rest_owned = format!("resource/oss/{}", tail);
+        rest_owned.as_str()
     } else {
         return None;
     };
@@ -326,6 +329,17 @@ pub async fn maybe(
         ("PUT", ["client"]) => client_update(&mut conn, auth, body).await,
         ("DELETE", ["client", ids]) => client_delete(&mut conn, auth, ids).await,
         ("GET", ["client", id]) => client_get(&mut conn, auth, id).await,
+        ("GET", ["resource", "oss", "config", "list"]) => oss_cfg_list(&mut conn, auth, query).await,
+        ("PUT", ["resource", "oss", "config", "changeStatus"]) => oss_cfg_change_status(&mut conn, auth, body).await,
+        ("POST", ["resource", "oss", "config"]) => oss_cfg_create(&mut conn, auth, body).await,
+        ("PUT", ["resource", "oss", "config"]) => oss_cfg_update(&mut conn, auth, body).await,
+        ("DELETE", ["resource", "oss", "config", ids]) => oss_cfg_delete(&mut conn, auth, ids).await,
+        ("GET", ["resource", "oss", "config", id]) => oss_cfg_get(&mut conn, auth, id).await,
+        ("GET", ["resource", "oss", "list"]) => oss_list(&mut conn, auth, query).await,
+        ("GET", ["resource", "oss", "listByIds", ids]) => oss_list_by_ids(&mut conn, auth, ids).await,
+        ("POST", ["resource", "oss", "upload"]) => oss_upload(&mut conn, auth, body).await,
+        ("GET", ["resource", "oss", "download", id]) => oss_download(&mut conn, auth, id).await,
+        ("DELETE", ["resource", "oss", ids]) => oss_delete(&mut conn, auth, ids).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -2693,6 +2707,279 @@ async fn client_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &
         let n = sqlx::query("UPDATE sys_client SET del_flag='2', status='1', update_by=$1, update_time=now() WHERE id=$2 AND COALESCE(del_flag,'0')<>'2'")
             .bind(auth.user_id).bind(*id).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
         deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+
+// ==================== Day 176 OSS 配置与文件 ====================
+
+fn oss_cfg_json(x: &Value) -> Value {
+    json!({
+        "ossConfigId": x.get("oss_config_id"), "tenantId": x.get("tenant_id"), "configKey": x.get("config_key"),
+        "accessKey": x.get("access_key"), "secretKey": x.get("secret_key"), "bucketName": x.get("bucket_name"),
+        "prefix": x.get("prefix"), "endpoint": x.get("endpoint"), "domain": x.get("domain"),
+        "isHttps": x.get("is_https"), "region": x.get("region"), "accessPolicy": x.get("access_policy"),
+        "status": x.get("status"), "ext1": x.get("ext1"), "remark": x.get("remark"), "createTime": x.get("create_time")
+    })
+}
+
+async fn oss_cfg_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT oss_config_id, tenant_id, config_key, access_key, secret_key, bucket_name, prefix, endpoint, domain, is_https, region, access_policy, status, ext1, remark, create_time FROM sys_oss_config WHERE tenant_id=$1 AND oss_config_id=CAST($2 AS bigint) LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(id.to_string())]).await?;
+    Ok(r.map(|x| oss_cfg_json(&x)))
+}
+
+async fn oss_cfg_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: &str) -> Result<Value, ApiError> {
+    let id: i64 = id.parse().map_err(|_| not_found())?;
+    match oss_cfg_row(conn, auth, id).await? { Some(v) => Ok(v), None => Err(not_found()) }
+}
+
+fn oss_cfg_where(auth: &AuthContext, query: &str) -> String {
+    let mut w = format!("WHERE tenant_id='{}'", auth.tenant_id.replace('\'', "''"));
+    for (k, col) in [("configKey", "config_key"), ("bucketName", "bucket_name"), ("endpoint", "endpoint")] {
+        let v = qp(query, k);
+        if !v.is_empty() { w.push_str(&format!(" AND {col} ILIKE '%{}%'", v.replace('\'', "''"))); }
+    }
+    for (k, col) in [("status", "status"), ("accessPolicy", "access_policy")] {
+        let v = qp(query, k);
+        if !v.is_empty() { w.push_str(&format!(" AND {col}='{}'", v.replace('\'', "''"))); }
+    }
+    w
+}
+
+async fn oss_cfg_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let w = oss_cfg_where(auth, query);
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_oss_config {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT oss_config_id, tenant_id, config_key, access_key, secret_key, bucket_name, prefix, endpoint, domain, is_https, region, access_policy, status, ext1, remark, create_time FROM sys_oss_config {} ORDER BY oss_config_id LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    let items: Vec<Value> = list.iter().map(oss_cfg_json).collect();
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+fn valid_oss_config_key(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 50 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+async fn oss_cfg_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let key = b_str(body, &["configKey", "config_key"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if !valid_oss_config_key(&key) { return Err(bad("configKey 不能为空且仅允许字母、数字、下划线、横线（≤50）")); }
+    if count(conn, "SELECT COUNT(*) FROM sys_oss_config WHERE tenant_id=$1 AND config_key=$2", &[util::opt(&auth.tenant_id), util::opt(&key)]).await > 0 { return Err(bad("配置键 configKey 已存在")); }
+    let is_https = b_flag(body, &["isHttps", "is_https"], "N").to_uppercase();
+    if is_https != "Y" && is_https != "N" { return Err(bad("isHttps 仅支持 Y / N")); }
+    let access_policy = b_flag(body, &["accessPolicy", "access_policy"], "1");
+    if !["0", "1", "2"].contains(&access_policy.as_str()) { return Err(bad("accessPolicy 仅支持 0 / 1 / 2")); }
+    let status = b_flag(body, &["status"], "1");
+    if status != "0" && status != "1" { return Err(bad("配置状态仅支持 0 正常 / 1 停用")); }
+    let g = |keys: &[&str]| b_str(body, keys).unwrap_or_default();
+    let access_key = g(&["accessKey", "access_key"]); let secret_key = g(&["secretKey", "secret_key"]);
+    let bucket = g(&["bucketName", "bucket_name"]); let prefix = g(&["prefix"]);
+    let endpoint = g(&["endpoint"]); let domain = g(&["domain"]); let region = g(&["region"]);
+    let ext1 = g(&["ext1"]); let remark = g(&["remark"]);
+    let id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(oss_config_id),0)+1 FROM sys_oss_config").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_oss_config(oss_config_id, tenant_id, config_key, access_key, secret_key, bucket_name, prefix, endpoint, domain, is_https, region, access_policy, status, ext1, remark, create_by, create_time, update_by, update_time) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now(),$16,now())")
+        .bind(id).bind(&auth.tenant_id).bind(&key).bind(&access_key).bind(&secret_key).bind(&bucket).bind(&prefix).bind(&endpoint).bind(&domain)
+        .bind(&is_https).bind(&region).bind(&access_policy).bind(&status).bind(&ext1).bind(&remark).bind(auth.user_id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"ossConfigId": id}))
+}
+
+async fn oss_cfg_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["ossConfigId", "oss_config_id"]).ok_or_else(|| bad("ossConfigId 不能为空"))?;
+    let Some(cur) = oss_cfg_row(conn, auth, id).await? else { return Err(not_found()); };
+    let key = b_str(body, &["configKey", "config_key"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(k) = &key {
+        if !valid_oss_config_key(k) { return Err(bad("configKey 格式不正确")); }
+        if k != cur.get("configKey").and_then(Value::as_str).unwrap_or("") && count(conn, "SELECT COUNT(*) FROM sys_oss_config WHERE tenant_id=$1 AND config_key=$2", &[util::opt(&auth.tenant_id), util::opt(k)]).await > 0 { return Err(bad("配置键 configKey 已存在")); }
+    }
+    let is_https = if body.get("isHttps").is_some() || body.get("is_https").is_some() { let v = b_flag(body, &["isHttps", "is_https"], "N").to_uppercase(); if v != "Y" && v != "N" { return Err(bad("isHttps 仅支持 Y / N")); } Some(v) } else { None };
+    let access_policy = if body.get("accessPolicy").is_some() || body.get("access_policy").is_some() { let v = b_flag(body, &["accessPolicy", "access_policy"], "1"); if !["0", "1", "2"].contains(&v.as_str()) { return Err(bad("accessPolicy 仅支持 0 / 1 / 2")); } Some(v) } else { None };
+    let status = if body.get("status").is_some() { let v = b_flag(body, &["status"], "1"); if v != "0" && v != "1" { return Err(bad("配置状态仅支持 0 正常 / 1 停用")); } Some(v) } else { None };
+    let access_key = b_str(body, &["accessKey", "access_key"]); let secret_key = b_str(body, &["secretKey", "secret_key"]);
+    let bucket = b_str(body, &["bucketName", "bucket_name"]); let prefix = b_str(body, &["prefix"]);
+    let endpoint = b_str(body, &["endpoint"]); let domain = b_str(body, &["domain"]); let region = b_str(body, &["region"]);
+    let ext1 = b_str(body, &["ext1"]); let remark = b_str(body, &["remark"]);
+    sqlx::query("UPDATE sys_oss_config SET config_key=COALESCE($1,config_key), access_key=COALESCE($2,access_key), secret_key=COALESCE($3,secret_key), bucket_name=COALESCE($4,bucket_name), prefix=COALESCE($5,prefix), endpoint=COALESCE($6,endpoint), domain=COALESCE($7,domain), is_https=COALESCE($8,is_https), region=COALESCE($9,region), access_policy=COALESCE($10,access_policy), status=COALESCE($11,status), ext1=COALESCE($12,ext1), remark=COALESCE($13,remark), update_by=$14, update_time=now() WHERE tenant_id=$15 AND oss_config_id=$16")
+        .bind(&key).bind(&access_key).bind(&secret_key).bind(&bucket).bind(&prefix).bind(&endpoint).bind(&domain).bind(&is_https).bind(&region)
+        .bind(&access_policy).bind(&status).bind(&ext1).bind(&remark).bind(auth.user_id).bind(&auth.tenant_id).bind(id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn oss_cfg_change_status(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["ossConfigId", "oss_config_id"]).ok_or_else(|| bad("ossConfigId 不能为空"))?;
+    let Some(cur) = oss_cfg_row(conn, auth, id).await? else { return Err(not_found()); };
+    let status = b_flag(body, &["status"], "1");
+    if status != "0" && status != "1" { return Err(bad("配置状态仅支持 0 正常 / 1 停用")); }
+    if cur.get("configKey").and_then(Value::as_str) == Some("master") && status == "1" { return Err(bad("主配置 master 不允许停用")); }
+    sqlx::query("UPDATE sys_oss_config SET status=$1, update_by=$2, update_time=now() WHERE tenant_id=$3 AND oss_config_id=$4")
+        .bind(&status).bind(auth.user_id).bind(&auth.tenant_id).bind(id).execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn oss_cfg_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("OSS配置ID无效")); }
+    for id in &list {
+        if let Some(c) = oss_cfg_row(conn, auth, *id).await? {
+            if c.get("configKey").and_then(Value::as_str) == Some("master") { return Err(bad("主配置 master 不允许删除")); }
+        }
+    }
+    let mut deleted = 0i64;
+    for id in &list {
+        let n = sqlx::query("DELETE FROM sys_oss_config WHERE tenant_id=$1 AND oss_config_id=$2").bind(&auth.tenant_id).bind(*id).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+fn oss_meta(x: &Value) -> (String, String, i64, String) {
+    let raw = x.get("ext1").and_then(Value::as_str).unwrap_or("");
+    let meta: Value = serde_json::from_str(raw).unwrap_or(json!({}));
+    (
+        meta.get("storage").and_then(Value::as_str).unwrap_or("local").to_string(),
+        meta.get("path").and_then(Value::as_str).unwrap_or("").to_string(),
+        meta.get("size").and_then(Value::as_i64).or_else(|| meta.get("size").and_then(Value::as_str).and_then(|s| s.parse().ok())).unwrap_or(0),
+        meta.get("contentType").and_then(Value::as_str).unwrap_or("application/octet-stream").to_string(),
+    )
+}
+
+fn oss_json(x: &Value) -> Value {
+    let (storage, path, size, content_type) = oss_meta(x);
+    json!({
+        "ossId": x.get("oss_id"), "fileName": x.get("file_name"), "originalName": x.get("original_name"),
+        "fileSuffix": x.get("file_suffix"), "url": x.get("url"), "service": x.get("service"),
+        "createTime": x.get("create_time"), "size": size, "contentType": content_type,
+        "storage": storage, "path": path
+    })
+}
+
+async fn oss_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT oss_id, tenant_id, file_name, original_name, file_suffix, url, ext1, create_time, service FROM sys_oss WHERE tenant_id=$1 AND oss_id=CAST($2 AS bigint) LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(id.to_string())]).await?;
+    Ok(r)
+}
+
+fn oss_where(auth: &AuthContext, query: &str) -> String {
+    let mut w = format!("WHERE tenant_id='{}'", auth.tenant_id.replace('\'', "''"));
+    for (k, col) in [("fileName", "file_name"), ("originalName", "original_name"), ("fileSuffix", "file_suffix"), ("service", "service")] {
+        let v = qp(query, k);
+        if !v.is_empty() { w.push_str(&format!(" AND {col} ILIKE '%{}%'", v.replace('\'', "''"))); }
+    }
+    w
+}
+
+async fn oss_list_rows(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<(Vec<Value>, i64, i64, i64), ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let w = oss_where(auth, query);
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_oss {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT oss_id, tenant_id, file_name, original_name, file_suffix, url, ext1, create_time, service FROM sys_oss {} ORDER BY oss_id DESC LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    Ok((list.iter().map(oss_json).collect(), total, p, s))
+}
+
+async fn oss_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (items, total, p, s) = oss_list_rows(conn, auth, query).await?;
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn oss_list_by_ids(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("ossId 无效")); }
+    let in_list = list.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+    let rows_v = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT oss_id, tenant_id, file_name, original_name, file_suffix, url, ext1, create_time, service FROM sys_oss WHERE tenant_id='{}' AND oss_id IN ({}) ORDER BY oss_id DESC) t", auth.tenant_id.replace('\'', "''"), in_list), &[]).await?;
+    Ok(Value::Array(rows_v.iter().map(oss_json).collect()))
+}
+
+fn sanitize_oss_file_name(name: &str) -> Option<String> {
+    let n = name.trim();
+    if n.is_empty() || n.len() > 120 { return None; }
+    if n.contains('/') || n.contains('\\') || n.contains("..") { return None; }
+    if !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') { return None; }
+    Some(n.to_string())
+}
+
+fn oss_local_root() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("HEDE_ERP_OSS_LOCAL_DIR").unwrap_or_else(|_| "./uploads/oss".to_string()))
+}
+
+async fn oss_upload(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    use base64::Engine;
+    let raw_b64 = b_str(body, &["contentBase64", "content_base64", "base64", "content"]).unwrap_or_default();
+    if raw_b64.trim().is_empty() { return Err(bad("contentBase64 不能为空")); }
+    let b64 = if let Some(idx) = raw_b64.find("base64,") { &raw_b64[idx + 7..] } else { raw_b64.as_str() };
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| bad("contentBase64 不是合法的 Base64"))?;
+    if bytes.is_empty() { return Err(bad("上传内容不能为空")); }
+    if bytes.len() > 8 * 1024 * 1024 { return Err(bad("文件大小超过 8MB 限制")); }
+    let id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(oss_id),0)+1 FROM sys_oss").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    let orig = b_str(body, &["originalName", "original_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).unwrap_or_else(|| format!("p176_file_{id}.bin"));
+    let fname = match b_str(body, &["fileName", "file_name"]).and_then(|x| sanitize_oss_file_name(&x)) {
+        Some(n) => n,
+        None => format!("oss_{}.bin", id),
+    };
+    let suffix = b_str(body, &["fileSuffix", "file_suffix"]).map(|x| x.trim().trim_start_matches('.').to_string()).filter(|x| !x.is_empty()).unwrap_or_else(|| {
+        orig.rsplit('.').next().filter(|s| *s != orig && !s.is_empty()).unwrap_or("bin").to_string()
+    });
+    let content_type = b_str(body, &["contentType", "content_type"]).unwrap_or_else(|| "application/octet-stream".to_string());
+    let storage = crate::minio::storage_mode().to_string();
+    let key = format!("{}/{}", auth.tenant_id, fname);
+    let path: String;
+    if storage == "minio" {
+        crate::minio::put_object(&key, &bytes).await.map_err(|e| bad(&format!("对象存储写入失败: {e}")))?;
+        path = key.clone();
+    } else {
+        let mut dir = oss_local_root();
+        if dir.is_relative() {
+            if let Ok(cwd) = std::env::current_dir() { dir = cwd.join(dir); }
+        }
+        dir = dir.join(&auth.tenant_id);
+        std::fs::create_dir_all(&dir).map_err(|e| bad(&format!("创建上传目录失败: {e}")))?;
+        let p = dir.join(&fname);
+        std::fs::write(&p, &bytes).map_err(|e| bad(&format!("写入文件失败: {e}")))?;
+        path = std::fs::canonicalize(&p).unwrap_or(p).to_string_lossy().to_string();
+    }
+    let url = b_str(body, &["url"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).unwrap_or_else(|| format!("/upload/oss/{}/{}", auth.tenant_id, fname));
+    let service = b_str(body, &["service"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).unwrap_or_else(|| storage.clone());
+    let meta = json!({"storage": storage, "path": path, "size": bytes.len(), "contentType": content_type, "key": key}).to_string();
+    sqlx::query("INSERT INTO sys_oss(oss_id, tenant_id, file_name, original_name, file_suffix, url, ext1, service, create_by, create_time) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())")
+        .bind(id).bind(&auth.tenant_id).bind(&fname).bind(&orig).bind(&suffix).bind(&url).bind(&meta).bind(&service).bind(auth.user_id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    let row = oss_row(conn, auth, id).await?.ok_or_else(not_found)?;
+    let mut v = oss_json(&row);
+    v["url"] = json!(url);
+    Ok(v)
+}
+
+async fn oss_download(conn: &mut sqlx::PgConnection, auth: &AuthContext, id_s: &str) -> Result<Value, ApiError> {
+    use base64::Engine;
+    let id: i64 = id_s.parse().map_err(|_| not_found())?;
+    let Some(row) = oss_row(conn, auth, id).await? else { return Err(not_found()); };
+    let (storage, _, size, content_type) = oss_meta(&row);
+    let meta: Value = serde_json::from_str(row.get("ext1").and_then(Value::as_str).unwrap_or("")).unwrap_or(json!({}));
+    let bytes = if storage == "minio" {
+        let key = meta.get("key").and_then(Value::as_str).or_else(|| meta.get("path").and_then(Value::as_str)).unwrap_or("").to_string();
+        crate::minio::get_object(&key).await.map_err(|_| not_found())?
+    } else {
+        let path = meta.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        std::fs::read(&path).map_err(|_| not_found())?
+    };
+    let mut v = oss_json(&row);
+    v["size"] = json!(bytes.len());
+    v["contentType"] = json!(content_type);
+    v["downloadUrl"] = json!(format!("/api/v1/resource/oss/download/{}", id));
+    v["base64"] = json!(base64::engine::general_purpose::STANDARD.encode(&bytes));
+    let _ = size;
+    Ok(v)
+}
+
+async fn oss_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("ossId 无效")); }
+    let mut deleted = 0i64;
+    for id in &list {
+        if let Some(row) = oss_row(conn, auth, *id).await? {
+            let (storage, path, _, _) = oss_meta(&row);
+            if storage != "minio" && !path.is_empty() { let _ = std::fs::remove_file(&path); }
+            let n = sqlx::query("DELETE FROM sys_oss WHERE tenant_id=$1 AND oss_id=$2").bind(&auth.tenant_id).bind(*id).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+            deleted += n as i64;
+        }
     }
     Ok(json!({"deleted": deleted}))
 }

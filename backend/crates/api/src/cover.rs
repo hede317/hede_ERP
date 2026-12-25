@@ -97,6 +97,7 @@ pub async fn dispatch(
         }
     }
     if path.starts_with("/api/v1/system/")
+        || path.starts_with("/api/v1/resource/oss/")
         || path == "/api/v1/app/notice/latest"
         || path == "/api/v1/app/agreement/agreed"
     {

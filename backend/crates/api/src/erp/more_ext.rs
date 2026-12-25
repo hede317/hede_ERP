@@ -1,7 +1,7 @@
 //! Day 11：IoT 平台 / AI 分段与向量检索与 Agent / IM 群聊与长轮询实时推送 /
 //! 支付渠道与退款对账 / 园区站点 / 报表模板与设计器 / 事件队列（RocketMQ 轻量替代）/ 安全部署自检。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -332,6 +332,108 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
 }
 
+fn lexical_terms(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let chars: Vec<char> = lower.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut terms: Vec<String> = Vec::new();
+    for part in lower.split(|c: char| c.is_whitespace() || c.is_ascii_punctuation()).filter(|p| p.chars().count() >= 2) {
+        terms.push(part.to_string());
+    }
+    // 中文等无空格文本用二元字符组补充词项，提升轻量检索召回。
+    for win in chars.windows(2) {
+        if win.iter().all(|c| c.is_alphanumeric() || (*c as u32) >= 0x4e00) {
+            terms.push(win.iter().collect());
+        }
+    }
+    terms.sort();
+    terms.dedup();
+    terms
+}
+
+fn lexical_overlap(query_terms: &[String], content: &str) -> f32 {
+    if query_terms.is_empty() {
+        return 0.0;
+    }
+    let lower = content.to_lowercase();
+    let hits = query_terms.iter().filter(|t| lower.contains(t.as_str())).count();
+    (hits as f32 / query_terms.len() as f32).clamp(0.0, 1.0)
+}
+
+fn embedding_gateway_config() -> Option<(String, String, String)> {
+    let base = std::env::var("HEDE_ERP_EMBEDDING_URL").ok()
+        .or_else(|| std::env::var("HEDE_ERP_EMBEDDING_BASE_URL").ok())
+        .or_else(|| std::env::var("EMBEDDING_BASE_URL").ok())?;
+    let base = base.trim().trim_end_matches('/').to_string();
+    if base.is_empty() {
+        return None;
+    }
+    let url = if base.ends_with("/embeddings") {
+        base
+    } else if base.ends_with("/v1") {
+        format!("{base}/embeddings")
+    } else {
+        format!("{base}/v1/embeddings")
+    };
+    let key = std::env::var("HEDE_ERP_EMBEDDING_API_KEY").ok()
+        .or_else(|| std::env::var("EMBEDDING_API_KEY").ok())
+        .unwrap_or_default();
+    let model = std::env::var("HEDE_ERP_EMBEDDING_MODEL").ok()
+        .or_else(|| std::env::var("EMBEDDING_MODEL").ok())
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "text-embedding-3-small".to_string());
+    Some((url, key.trim().to_string(), model))
+}
+
+async fn embed_texts_via_gateway(cfg: &(String, String, String), inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client.post(&cfg.0).json(&json!({"model": cfg.2, "input": inputs}));
+    if !cfg.1.is_empty() {
+        req = req.bearer_auth(&cfg.1);
+    }
+    let resp = req.send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("embedding gateway HTTP {}", resp.status()));
+    }
+    let body: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let data = body.get("data").and_then(Value::as_array).ok_or_else(|| "embedding gateway missing data".to_string())?;
+    let mut pairs: Vec<(usize, Vec<f32>)> = Vec::new();
+    for (pos, item) in data.iter().enumerate() {
+        let idx = item.get("index").and_then(Value::as_u64).map(|i| i as usize).unwrap_or(pos);
+        let vec: Vec<f32> = item.get("embedding").and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_f64).map(|v| v as f32).collect())
+            .unwrap_or_default();
+        if vec.is_empty() {
+            return Err("embedding gateway returned empty embedding".to_string());
+        }
+        pairs.push((idx, vec));
+    }
+    pairs.sort_by_key(|(i, _)| *i);
+    let vecs: Vec<Vec<f32>> = pairs.into_iter().map(|(_, v)| v).collect();
+    if vecs.len() != inputs.len() {
+        return Err(format!("embedding gateway returned {} vectors for {} inputs", vecs.len(), inputs.len()));
+    }
+    Ok(vecs)
+}
+
+/// 调用 OpenAI 兼容 /embeddings 网关；未配置或失败时按文本逐条回退本地 32 维哈希向量。
+async fn embed_texts_with_gateway(inputs: &[String]) -> (Vec<Vec<f32>>, String) {
+    if inputs.is_empty() {
+        return (Vec::new(), "local-hash".to_string());
+    }
+    if let Some(cfg) = embedding_gateway_config() {
+        if let Ok(vecs) = embed_texts_via_gateway(&cfg, inputs).await {
+            if vecs.len() == inputs.len() && vecs.iter().all(|v| !v.is_empty()) {
+                return (vecs, "openai-compatible".to_string());
+            }
+        }
+    }
+    (inputs.iter().map(|s| embed_text(s)).collect(), "local-hash".to_string())
+}
+
 fn chunk_text(content: &str, chunk_size: usize, overlap: usize) -> Vec<String> {
     let chars: Vec<char> = content.chars().collect();
     if chars.is_empty() {
@@ -353,6 +455,27 @@ fn chunk_text(content: &str, chunk_size: usize, overlap: usize) -> Vec<String> {
         start += step;
     }
     chunks
+}
+
+fn pgvector_literal(vector: &[f32]) -> String {
+    let parts: Vec<String> = vector.iter().map(|v| format!("{v}")).collect();
+    format!("[{}]", parts.join(","))
+}
+
+/// 只有 pgvector 扩展与 Day188 迁移列都就绪时才启用 SQL 向量存储/检索，否则自动回退 JSON + 内存余弦。
+async fn pgvector_ready(conn: &mut sqlx::PgConnection) -> bool {
+    util::scalar(
+        conn,
+        "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') \
+           AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' \
+             AND table_name = 'ext_ai_chunk' AND column_name = 'embedding_vec') THEN '1' ELSE '0' END",
+        &[],
+    )
+    .await
+    .ok()
+    .flatten()
+    .as_deref()
+        == Some("1")
 }
 
 pub async fn ai_doc_chunks_create(
@@ -388,27 +511,55 @@ pub async fn ai_doc_chunks_create(
         &[util::opt(doc_id), util::opt(&auth.tenant_id)],
     )
     .await?;
+    let (chunk_vectors, embedding_provider) = embed_texts_with_gateway(&chunks).await;
+    let embedding_dimensions = chunk_vectors.first().map(|v| v.len()).unwrap_or(0);
+    let use_pgvector = pgvector_ready(conn).await;
+    let vector_store = if use_pgvector { "pgvector" } else { "json" };
     let mut next_chunk_id = util::next_id(conn, "ext_ai_chunk", "chunk_id").await?;
     let mut items = Vec::new();
     for (idx, chunk) in chunks.iter().enumerate() {
-        let embedding = json!(embed_text(chunk)).to_string();
+        let vector = chunk_vectors.get(idx).cloned().unwrap_or_default();
+        let embedding = json!(vector).to_string();
         let tokens = chunk.chars().count() as i64;
-        util::exec(
-            conn,
-            "INSERT INTO ext_ai_chunk (chunk_id, tenant_id, doc_id, chunk_no, content, embedding, tokens, create_time) \
-             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS int), $5, $6, CAST($7 AS int), now())",
-            &[
-                util::opt(next_chunk_id),
-                util::opt(&auth.tenant_id),
-                util::opt(doc_id),
-                util::opt(idx as i64),
-                util::opt(chunk),
-                util::opt(&embedding),
-                util::opt(tokens),
-            ],
-        )
-        .await?;
-        items.push(json!({"chunk_id": next_chunk_id, "chunk_no": idx, "content": chunk, "tokens": tokens}));
+        if use_pgvector {
+            let vec_literal = pgvector_literal(&vector);
+            let vec_1536 = if vector.len() == 1536 { Some(vec_literal.clone()) } else { None };
+            util::exec(
+                conn,
+                "INSERT INTO ext_ai_chunk (chunk_id, tenant_id, doc_id, chunk_no, content, embedding, embedding_vec, embedding_dim, embedding_vec_1536, tokens, create_time) \
+                 VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS int), $5, $6, CAST($7 AS vector), CAST($8 AS int), CAST($9 AS vector(1536)), CAST($10 AS int), now())",
+                &[
+                    util::opt(next_chunk_id),
+                    util::opt(&auth.tenant_id),
+                    util::opt(doc_id),
+                    util::opt(idx as i64),
+                    util::opt(chunk),
+                    util::opt(&embedding),
+                    util::opt(&vec_literal),
+                    util::opt(vector.len() as i64),
+                    vec_1536.clone(),
+                    util::opt(tokens),
+                ],
+            )
+            .await?;
+        } else {
+            util::exec(
+                conn,
+                "INSERT INTO ext_ai_chunk (chunk_id, tenant_id, doc_id, chunk_no, content, embedding, tokens, create_time) \
+                 VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS int), $5, $6, CAST($7 AS int), now())",
+                &[
+                    util::opt(next_chunk_id),
+                    util::opt(&auth.tenant_id),
+                    util::opt(doc_id),
+                    util::opt(idx as i64),
+                    util::opt(chunk),
+                    util::opt(&embedding),
+                    util::opt(tokens),
+                ],
+            )
+            .await?;
+        }
+        items.push(json!({"chunk_id": next_chunk_id, "chunk_no": idx, "content": chunk, "tokens": tokens, "embeddingDimensions": embedding_dimensions}));
         next_chunk_id += 1;
     }
     let exists = util::scalar(
@@ -426,7 +577,7 @@ pub async fn ai_doc_chunks_create(
         .await;
     }
     tx.commit().await?;
-    Ok(Json(ApiEnvelope::ok(json!({"docId": doc_id, "chunkCount": chunks.len(), "items": items}))))
+    Ok(Json(ApiEnvelope::ok(json!({"docId": doc_id, "chunkCount": chunks.len(), "items": items, "embeddingProvider": embedding_provider, "embeddingDimensions": embedding_dimensions, "vectorStore": vector_store}))))
 }
 
 pub async fn ai_doc_chunks_list(
@@ -458,9 +609,51 @@ pub async fn ai_vector_search(
     let Some(q) = params_text(&params, "q").or_else(|| params_text(&params, "query")) else {
         return Ok(Json(ApiEnvelope::ok(json!({"query": "", "items": []}))));
     };
-    let top_k = params_text(&params, "topK").and_then(|v| v.parse::<usize>().ok()).unwrap_or(5);
-    let query_vec = embed_text(&q);
+    let top_k = params_text(&params, "topK").and_then(|v| v.parse::<usize>().ok()).unwrap_or(5).clamp(1, 50);
+    let local_query_vec = embed_text(&q);
+    let (mut qvecs, embedding_provider) = embed_texts_with_gateway(&[q.clone()]).await;
+    let query_vec = qvecs.pop().unwrap_or_else(|| local_query_vec.clone());
+    let query_terms = lexical_terms(&q);
     let mut conn = state.pool.acquire().await?;
+    let use_pgvector = pgvector_ready(&mut conn).await;
+    let vector_store = if use_pgvector { "pgvector" } else { "json" };
+    // pgvector 候选召回：1536 维走固定列 HNSW 余弦索引，其它维度走 embedding_vec 同维过滤；失败不影响后续混合评分。
+    let mut pg_scores: HashMap<i64, f32> = HashMap::new();
+    if use_pgvector && !query_vec.is_empty() {
+        let query_literal = pgvector_literal(&query_vec);
+        let vec_rows = if query_vec.len() == 1536 {
+            util::rows(
+                &mut conn,
+                "SELECT row_to_json(t)::text FROM (SELECT chunk_id, (1 - (embedding_vec_1536 <=> CAST($2 AS vector(1536))))::float8 AS vector_score \
+                 FROM ext_ai_chunk WHERE tenant_id = $1 AND embedding_vec_1536 IS NOT NULL \
+                 ORDER BY embedding_vec_1536 <=> CAST($2 AS vector(1536)) LIMIT 200) t",
+                &[util::opt(&auth.tenant_id), util::opt(&query_literal)],
+            )
+            .await
+            .unwrap_or_default()
+        } else {
+            util::rows(
+                &mut conn,
+                "SELECT row_to_json(t)::text FROM (SELECT chunk_id, (1 - (embedding_vec <=> CAST($2 AS vector)))::float8 AS vector_score \
+                 FROM ext_ai_chunk WHERE tenant_id = $1 AND embedding_dim = CAST($3 AS int) AND embedding_vec IS NOT NULL \
+                 ORDER BY embedding_vec <=> CAST($2 AS vector) LIMIT 200) t",
+                &[
+                    util::opt(&auth.tenant_id),
+                    util::opt(&query_literal),
+                    util::opt(query_vec.len() as i64),
+                ],
+            )
+            .await
+            .unwrap_or_default()
+        };
+        for row in &vec_rows {
+            if let Some(cid) = row.get("chunk_id").and_then(util::value_as_i64) {
+                if let Some(score) = row.get("vector_score").and_then(Value::as_f64) {
+                    pg_scores.insert(cid, score as f32);
+                }
+            }
+        }
+    }
     let rows = util::rows(
         &mut conn,
         "SELECT row_to_json(t)::text FROM (SELECT chunk_id, doc_id, chunk_no, content, embedding, tokens FROM ext_ai_chunk WHERE tenant_id = $1) t",
@@ -469,15 +662,29 @@ pub async fn ai_vector_search(
     .await?;
     let mut scored: Vec<(f32, Value)> = Vec::new();
     for row in &rows {
+        let cid = row.get("chunk_id").and_then(util::value_as_i64).unwrap_or(0);
         let embedding: Vec<f32> = row
             .get("embedding")
             .and_then(Value::as_str)
             .and_then(|text| serde_json::from_str(text).ok())
             .unwrap_or_default();
-        if embedding.len() != query_vec.len() {
+        let content = row.get("content").and_then(Value::as_str).unwrap_or("");
+        let lexical = lexical_overlap(&query_terms, content);
+        let vector = if let Some(score) = pg_scores.get(&cid) {
+            *score
+        } else if embedding.len() == query_vec.len() {
+            cosine(&query_vec, &embedding)
+        } else if embedding.len() == local_query_vec.len() {
+            // 兼容历史本地 32 维哈希向量：网关维度变化时仍可做向量相似度。
+            cosine(&local_query_vec, &embedding)
+        } else {
+            0.0
+        };
+        // 混合评分：向量余弦 + 关键词/二元组重合度，缺少向量或旧维度数据仍可命中。
+        let score = (vector * 0.6 + lexical * 0.4).clamp(0.0, 1.0);
+        if score <= 0.0 {
             continue;
         }
-        let score = cosine(&query_vec, &embedding);
         scored.push((
             score,
             json!({
@@ -500,7 +707,7 @@ pub async fn ai_vector_search(
             item
         })
         .collect();
-    Ok(Json(ApiEnvelope::ok(json!({"query": q, "items": items, "total": items.len()}))))
+    Ok(Json(ApiEnvelope::ok(json!({"query": q, "items": items, "total": items.len(), "embeddingProvider": embedding_provider, "vectorStore": vector_store, "vectorCandidates": pg_scores.len()}))))
 }
 
 static AI_AGENT_FIELDS: &[Field] = &[
@@ -581,6 +788,17 @@ pub async fn ai_agent_run(
 // ==================== IM 群聊 + 长轮询/SSE 实时推送 ====================
 
 static CHAT_TX: OnceLock<broadcast::Sender<Value>> = OnceLock::new();
+
+static REDIS_IM_TX: OnceLock<broadcast::Sender<String>> = OnceLock::new();
+
+fn redis_im_rx() -> broadcast::Receiver<String> {
+    let tx = REDIS_IM_TX.get_or_init(|| {
+        let (tx, _) = broadcast::channel(256);
+        crate::cache::spawn_im_subscriber(crate::cache::IM_CHANNEL, tx.clone());
+        tx
+    });
+    tx.subscribe()
+}
 
 fn chat_tx() -> &'static broadcast::Sender<Value> {
     CHAT_TX.get_or_init(|| broadcast::channel(256).0)
@@ -777,13 +995,26 @@ pub async fn chat_message_send(
     if let Some(obj) = broadcast_payload.as_object_mut() {
         obj.insert("tenant_id".to_string(), json!(auth.tenant_id));
     }
+    let payload_text = broadcast_payload.to_string();
+    let _ = state.cache.publish(crate::cache::IM_CHANNEL, &payload_text);
     let _ = chat_tx().send(broadcast_payload);
     Ok(Json(ApiEnvelope::ok(row)))
 }
 
 /// SSE 实时推送（Authorization Bearer，可选 `groupId` 过滤；事件 connected / message）。
+/// 本进程广播负责低延迟；同时每 1.5s 轮询 `ext_chat_message` 作为跨实例兜底（共享数据库即可多节点推送）。
+struct ChatStreamState {
+    rx: broadcast::Receiver<Value>,
+    redis_rx: broadcast::Receiver<String>,
+    pool: sqlx::PgPool,
+    tenant: String,
+    group_filter: Option<i64>,
+    last_id: i64,
+    queue: VecDeque<Value>,
+}
+
 pub async fn chat_stream(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     headers: HeaderMap,
     Extension(auth): Extension<AuthContext>,
     Query(params): Query<HashMap<String, String>>,
@@ -792,28 +1023,131 @@ pub async fn chat_stream(
     let group_filter = params_text(&params, "groupId").and_then(|v| v.parse::<i64>().ok());
     let tenant = auth.tenant_id.clone();
     let rx = chat_tx().subscribe();
+    let redis_rx = redis_im_rx();
+    let initial_last_id = {
+        let mut conn = state.pool.acquire().await.ok();
+        if let Some(conn) = conn.as_deref_mut() {
+            util::scalar(
+                conn,
+                "SELECT COALESCE(MAX(message_id), 0)::text FROM ext_chat_message \
+                 WHERE tenant_id = $1 AND del_flag = '0' AND (CAST($2 AS bigint) = 0 OR group_id = CAST($2 AS bigint))",
+                &[util::opt(&tenant), util::opt(group_filter.unwrap_or(0))],
+            )
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0)
+        } else {
+            0
+        }
+    };
     let connected = stream::once(async {
         Ok::<Event, Infallible>(Event::default().event("connected").data("{\"ok\":true}"))
     });
-    let updates = stream::unfold(rx, move |mut rx| {
-        let tenant = tenant.clone();
-        async move {
-            loop {
-                match rx.recv().await {
+    let initial = ChatStreamState {
+        rx,
+        redis_rx,
+        pool: state.pool.clone(),
+        tenant,
+        group_filter,
+        last_id: initial_last_id,
+        queue: VecDeque::new(),
+    };
+    let updates = stream::unfold(initial, move |mut st| async move {
+        loop {
+            if let Some(payload) = st.queue.pop_front() {
+                let mid = payload.get("message_id").and_then(util::value_as_i64).unwrap_or(0);
+                if mid > st.last_id {
+                    st.last_id = mid;
+                }
+                if payload.get("tenant_id").and_then(Value::as_str).unwrap_or(&st.tenant) != st.tenant {
+                    continue;
+                }
+                if let Some(gid) = st.group_filter {
+                    if payload.get("group_id").and_then(util::value_as_i64) != Some(gid) {
+                        continue;
+                    }
+                }
+                let data = payload.to_string();
+                return Some((Ok::<Event, Infallible>(Event::default().event("message").data(data)), st));
+            }
+            let mut ticker = tokio::time::interval(Duration::from_millis(1500));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            ticker.tick().await;
+            tokio::select! {
+                biased;
+                recv = st.rx.recv() => match recv {
                     Ok(payload) => {
-                        if payload.get("tenant_id").and_then(Value::as_str).unwrap_or("") != tenant {
+                        if payload.get("tenant_id").and_then(Value::as_str).unwrap_or("") != st.tenant {
                             continue;
                         }
-                        if let Some(gid) = group_filter {
+                        if let Some(gid) = st.group_filter {
                             if payload.get("group_id").and_then(util::value_as_i64) != Some(gid) {
                                 continue;
                             }
                         }
+                        let mid = payload.get("message_id").and_then(util::value_as_i64).unwrap_or(0);
+                        if mid <= st.last_id {
+                            continue;
+                        }
+                        st.last_id = mid;
                         let data = payload.to_string();
-                        return Some((Ok::<Event, Infallible>(Event::default().event("message").data(data)), rx));
+                        return Some((Ok::<Event, Infallible>(Event::default().event("message").data(data)), st));
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => return None,
+                    Err(_) => {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        continue;
+                    }
+                },
+                redis_msg = st.redis_rx.recv() => match redis_msg {
+                    Ok(text) => {
+                        let Ok(payload) = serde_json::from_str::<Value>(&text) else { continue };
+                        if payload.get("tenant_id").and_then(Value::as_str).unwrap_or("") != st.tenant {
+                            continue;
+                        }
+                        if let Some(gid) = st.group_filter {
+                            if payload.get("group_id").and_then(util::value_as_i64) != Some(gid) {
+                                continue;
+                            }
+                        }
+                        let mid = payload.get("message_id").and_then(util::value_as_i64).unwrap_or(0);
+                        if mid <= st.last_id {
+                            continue;
+                        }
+                        st.last_id = mid;
+                        let data = payload.to_string();
+                        return Some((Ok::<Event, Infallible>(Event::default().event("message").data(data)), st));
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        continue;
+                    }
+                },
+                _ = ticker.tick() => {
+                    let mut conn = match st.pool.acquire().await {
+                        Ok(c) => c,
+                        Err(_) => continue,
+                    };
+                    let rows = util::rows(
+                        &mut conn,
+                        "SELECT row_to_json(t)::text FROM (SELECT message_id, group_id, sender_id, sender_name, content, msg_type, create_time \
+                         FROM ext_chat_message WHERE tenant_id = $1 AND del_flag = '0' AND message_id > CAST($2 AS bigint) \
+                           AND (CAST($3 AS bigint) = 0 OR group_id = CAST($3 AS bigint)) \
+                         ORDER BY message_id ASC LIMIT 20) t",
+                        &[util::opt(&st.tenant), util::opt(st.last_id), util::opt(st.group_filter.unwrap_or(0))],
+                    )
+                    .await
+                    .unwrap_or_default();
+                    for row in rows {
+                        let mut payload = row;
+                        if let Some(obj) = payload.as_object_mut() {
+                            obj.insert("tenant_id".to_string(), json!(st.tenant));
+                        }
+                        st.queue.push_back(payload);
+                    }
                 }
             }
         }

@@ -140,7 +140,7 @@ def main():
     # 2) 元数据 API 六语言
     st, body = call("/api/v1/meta/tables?lang=zh-CN", token=tok)
     items = (body.get("data") or []) if st == 200 else []
-    check("meta/tables zh 200 且有 678 表", st == 200 and len(items) == 678, (st, len(items)))
+    check("meta/tables zh 200 且有 682 表", st == 200 and len(items) == 682, (st, len(items)))
     check("meta/tables 无未翻译表名", all(i.get("label") and i["label"] != i["table"] for i in items), [i for i in items if i.get("label") == i.get("table")][:3])
 
     st, body = call("/api/v1/meta/tables?lang=en-US", token=tok)
@@ -220,7 +220,7 @@ def main():
     check_dict_arrays(ai_js, "AI_TEXTS", "ai.js")
     check_dict_arrays(special_js, "SP_TEXTS", "special.js")
 
-    print(f"\nPHASE184 RESULT: {P} passed / {F} failed")
+    print(f"\nPHASE184 RESULT: {P} passed, {F} failed")
     return 0 if F == 0 else 1
 
 

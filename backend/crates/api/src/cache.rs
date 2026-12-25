@@ -13,6 +13,7 @@ pub const SESSION_PREFIX: &str = "hederp:session:";
 pub const REVOKED_PREFIX: &str = "hederp:revoked:";
 pub const NONCE_PREFIX: &str = "hederp:nonce:";
 pub const RATE_LIMIT_PREFIX: &str = "hederp:ratelimit:";
+pub const IM_CHANNEL: &str = "hederp:im:messages";
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -143,9 +144,18 @@ fn read_resp(reader: &mut BufReader<TcpStream>) -> Result<Resp, String> {
 
 impl RedisClient {
     fn connect(&self) -> Result<BufReader<TcpStream>, String> {
+        self.connect_with_read_timeout(Some(Duration::from_millis(1000)))
+    }
+
+    fn connect_subscriber(&self) -> Result<BufReader<TcpStream>, String> {
+        // 订阅连接专职阻塞读取：不设置读超时，避免空闲 30 秒被误判为断线而反复重连。
+        self.connect_with_read_timeout(None)
+    }
+
+    fn connect_with_read_timeout(&self, read_timeout: Option<Duration>) -> Result<BufReader<TcpStream>, String> {
         let addr = format!("{}:{}", self.host, self.port);
         let stream = TcpStream::connect(&addr).map_err(|err| format!("connect {addr}: {err}"))?;
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
+        let _ = stream.set_read_timeout(read_timeout);
         let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
         let _ = stream.set_nodelay(true);
         let mut reader = BufReader::new(stream);
@@ -281,6 +291,21 @@ impl CacheStore {
         match &self.backend {
             Backend::Memory(_) => "memory",
             Backend::Redis(_) => "redis",
+        }
+    }
+
+    /// Redis PUBLISH（内存后端返回 false）；用于 IM 跨实例事件通知。
+    pub fn publish(&self, channel: &str, payload: &str) -> bool {
+        match &self.backend {
+            Backend::Memory(_) => false,
+            Backend::Redis(client) => match client.command(&["PUBLISH", channel, payload]) {
+                Ok(Resp::Int(n)) => n > 0,
+                Ok(_) => true,
+                Err(err) => {
+                    tracing::warn!(%err, "redis PUBLISH failed, channel={channel}");
+                    false
+                }
+            },
         }
     }
 
@@ -505,6 +530,59 @@ impl CacheStore {
 
     pub fn is_revoked(&self, jti: &str) -> bool {
         self.get(&format!("{REVOKED_PREFIX}{jti}")).is_some()
+    }
+}
+
+/// 启动 IM 消息 Redis pubsub 订阅线程：收到频道消息写入 tokio broadcast，供本进程 SSE 连接即时推送。
+/// 未配置 HEDE_ERP_REDIS_URL 时返回 false；断线自动重连并重新 SUBSCRIBE。
+pub fn spawn_im_subscriber(channel: &str, tx: tokio::sync::broadcast::Sender<String>) -> bool {
+    let Some(url) = std::env::var("HEDE_ERP_REDIS_URL").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    let Some(client) = parse_redis_url(&url) else {
+        tracing::warn!("invalid HEDE_ERP_REDIS_URL, IM pubsub disabled");
+        return false;
+    };
+    let channel = channel.to_string();
+    let spawn = std::thread::Builder::new().name("hede-im-redis-sub".to_string()).spawn(move || loop {
+        match client.connect_subscriber() {
+            Ok(mut reader) => {
+                if let Err(err) = write_command(reader.get_mut(), &["SUBSCRIBE", &channel]) {
+                    tracing::warn!(%err, "redis SUBSCRIBE write failed, retrying");
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+                tracing::info!(channel = %channel, "IM redis pubsub subscribed");
+                loop {
+                    match read_resp(&mut reader) {
+                        Ok(Resp::Array(items)) if items.len() >= 3 => {
+                            if let (Resp::Bulk(Some(kind)), Resp::Bulk(Some(payload))) = (&items[0], &items[2]) {
+                                if kind == "message" {
+                                    let _ = tx.send(payload.clone());
+                                }
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            tracing::warn!(%err, "IM redis pubsub read ended, reconnecting");
+                            break;
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Err(err) => {
+                tracing::warn!(%err, "IM redis pubsub connect failed, retrying");
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    });
+    match spawn {
+        Ok(_) => true,
+        Err(err) => {
+            tracing::warn!(%err, "IM redis pubsub thread spawn failed");
+            false
+        }
     }
 }
 

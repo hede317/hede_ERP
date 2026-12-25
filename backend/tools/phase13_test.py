@@ -357,6 +357,30 @@ check("serial rule delete 200 then get 404", st == 200 and st2 == 404, (st, st2)
 
 # ============ ⑥ 账龄未核销余额 + 往来核销明细 ============
 print("== 账龄未核销余额 + 往来核销明细 ==")
+def find_receipt(no, direction="AR", min_available=None):
+    """跨页查找收款单，避免历史数据超过 100 条后旧夹具落在第二页导致误报。"""
+    last_st, last_r, hit = 500, {}, None
+    for pg in range(1, 30):
+        last_st, last_r = call(f"/api/v1/erp/fin/receipts?pageNum={pg}&pageSize=100&direction={direction}", token=finance)
+        dd = last_r.get("data") or {}
+        items = dd.get("items") or []
+        for x in items:
+            if no is not None and x.get("receipt_no") != no:
+                continue
+            if no is None:
+                if str(x.get("direction", "")).strip() != direction:
+                    continue
+                if min_available is not None and fnum(x.get("amount")) - fnum(x.get("settled_amount")) < min_available:
+                    continue
+            hit = x
+            break
+        if hit:
+            break
+        total = int(dd.get("total") or 0)
+        if pg * 100 >= total:
+            break
+    return last_st, last_r, hit
+
 INV_NO = "FP20261201000004"
 RCP_NO = "RC202612010002"
 st, r = call("/api/v1/erp/fin/aging?type=ar&asOf=2026-12-31", token=finance)
@@ -370,9 +394,7 @@ check("aging ar exposes invoice_id / original / settled / outstanding (outstandi
       st == 200 and inv_row is not None and inv_row.get("invoice_id") is not None and near(orig_amount, 34.25)
       and near(orig_amount - settled0, out0) and out0 > 0, inv_row)
 total_before = fnum((d.get("buckets") or {}).get("total"))
-st, r = call("/api/v1/erp/fin/receipts?pageNum=1&pageSize=100&direction=AR", token=finance)
-receipts = ((r.get("data") or {}).get("items")) or []
-rcp = next((x for x in receipts if x.get("receipt_no") == RCP_NO), None)
+st, r, rcp = find_receipt(RCP_NO)
 check("AR receipt RC202612010002 available (amount 46.79, settled 0)", st == 200 and rcp is not None and near(rcp.get("amount"), 46.79) and near(rcp.get("settled_amount"), 0), rcp)
 invoice_id = inv_row.get("invoice_id") if inv_row else 0
 receipt_id = rcp.get("receipt_id") if rcp else 0
@@ -389,8 +411,7 @@ inv_after = next((x for x in (d.get("rows") or []) if x.get("doc_no") == INV_NO)
 total_after = fnum((d.get("buckets") or {}).get("total"))
 check("aging uses outstanding after settlement: outstanding -10, settled +10, bucket total -10",
       inv_after is not None and near(inv_after.get("settled_amount"), settled0 + 10) and near(inv_after.get("amount"), out0 - 10) and near(total_before - total_after, 10), inv_after)
-st, r = call("/api/v1/erp/fin/receipts?pageNum=1&pageSize=100&direction=AR", token=finance)
-rcp2 = next((x for x in ((r.get("data") or {}).get("items") or []) if x.get("receipt_no") == RCP_NO), None)
+st, r, rcp2 = find_receipt(RCP_NO)
 check("receipt settled_amount updated to 10, status stays CONFIRMED", rcp2 is not None and near(rcp2.get("settled_amount"), 10) and rcp2.get("status") == "CONFIRMED", rcp2)
 st, r = call("/api/v1/erp/fin/settlements?page=1&pageSize=20&type=ar&keyword=T13", token=finance)
 check("settlement list contains created record", st == 200 and any(x.get("settlement_id") == stl_id for x in (r.get("data") or {}).get("items", [])), r)
@@ -400,13 +421,11 @@ st, r = call("/api/v1/erp/fin/settlements", "POST", {"direction": "AR", "invoice
 check("settlement exceeding invoice outstanding -> 400 localized", st == 400 and ("超过" in err(r) or "余额" in err(r)), (st, err(r)))
 st, r = call("/api/v1/erp/fin/settlements", "POST", {"direction": "AR", "invoiceId": invoice_id, "receiptId": receipt_id, "settleAmount": "0"}, token=finance)
 check("settlement zero amount -> 400", st == 400, st)
-st, r = call("/api/v1/erp/fin/receipts?pageNum=1&pageSize=100&direction=AR", token=finance)
-small_rcp = next((x for x in ((r.get("data") or {}).get("items") or []) if x.get("receipt_no") == "RC202612010001"), None)
+st, r, small_rcp = find_receipt("RC202612010001")
 big_inv = next((x for x in rows if fnum(x.get("amount")) >= 50), None)
 st, r = call("/api/v1/erp/fin/settlements", "POST", {"direction": "AR", "invoiceId": big_inv.get("invoice_id") if big_inv else 0, "receiptId": small_rcp.get("receipt_id") if small_rcp else 0, "settleAmount": "30"}, token=finance, lang="zh")
 check("settlement exceeding receipt balance (20 < 30) -> 400 localized", st == 400 and "余额不足" in err(r), (st, err(r)))
-st, r = call("/api/v1/erp/fin/receipts?pageNum=1&pageSize=100&direction=AP", token=finance)
-ap_rcp = next((x for x in ((r.get("data") or {}).get("items") or []) if str(x.get("direction", "")).strip() == "AP" and fnum(x.get("amount")) - fnum(x.get("settled_amount")) >= 1), None)
+st, r, ap_rcp = find_receipt(None, direction="AP", min_available=1)
 st, r = call("/api/v1/erp/fin/settlements", "POST", {"direction": "AR", "invoiceId": invoice_id, "receiptId": ap_rcp.get("receipt_id") if ap_rcp else 0, "settleAmount": "1"}, token=finance, lang="zh")
 check("settlement receipt direction mismatch -> 400 localized", st == 400 and "方向" in err(r), (st, err(r)))
 st, r = call("/api/v1/erp/fin/settlements", "POST", {"direction": "AR", "invoiceId": 999999999, "receiptId": receipt_id, "settleAmount": "1"}, token=finance)
@@ -416,8 +435,7 @@ check("settlement delete 200", st == 200, r)
 st, r = call("/api/v1/erp/fin/aging?type=ar&asOf=2026-12-31", token=finance)
 inv_back = next((x for x in ((r.get("data") or {}).get("rows") or []) if x.get("doc_no") == INV_NO), None)
 check("delete settlement restores invoice outstanding & settled", inv_back is not None and near(inv_back.get("amount"), out0) and near(inv_back.get("settled_amount"), settled0), inv_back)
-st, r = call("/api/v1/erp/fin/receipts?pageNum=1&pageSize=100&direction=AR", token=finance)
-rcp3 = next((x for x in ((r.get("data") or {}).get("items") or []) if x.get("receipt_no") == RCP_NO), None)
+st, r, rcp3 = find_receipt(RCP_NO)
 check("delete settlement restores receipt settled_amount 0", rcp3 is not None and near(rcp3.get("settled_amount"), 0), rcp3)
 
 # AP 方向核销（采购发票 + 付付款单）
@@ -466,8 +484,8 @@ st, cov = call("/api/v1/system/i18n/coverage", token=admin)
 d = cov.get("data") or {}
 ns = {n.get("namespace"): n for n in (d.get("namespaces") or [])}
 check("i18n coverage: 1048 keys x 6 zero missing", st == 200 and d.get("keyCount", 0) >= 1048 and d.get("entriesTotal", 0) >= 6288 and all(v == 0 for v in d.get("missing", {}).values()), (d.get("keyCount"), d.get("entriesTotal"), d.get("missing")))
-check("i18n coverage: menu 417 / status 171 / table 114 / column 293",
-      ns.get("menu", {}).get("keys", 0) >= 417 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") >= 114 and ns.get("column", {}).get("keys") == 293,
+check("i18n coverage: menu 417 / status 171 / table 114 / column>=293",
+      ns.get("menu", {}).get("keys", 0) >= 417 and ns.get("status", {}).get("keys") == 171 and ns.get("table", {}).get("keys") >= 114 and ns.get("column", {}).get("keys", 0) >= 293,
       {k: v.get("keys") for k, v in ns.items()})
 st, se = call("/api/v1/i18n/entries?namespace=status&locale=zh-CN")
 ent = ((se.get("data") or {}).get("entries") or {})

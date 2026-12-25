@@ -2,7 +2,7 @@
 //! 覆盖 `/api/v1/ai/*` 中此前落入 cover 轻量兜底的动作型/聚合型路由，全部读写真实 `ai_*` 表。
 
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use sqlx::PgConnection;
@@ -156,6 +156,144 @@ async fn default_model(conn: &mut PgConnection, tenant: &str) -> Option<Value> {
     None
 }
 
+fn chat_completions_url(api_host: &str) -> String {
+    let base = api_host.trim().trim_end_matches('/');
+    if base.ends_with("/chat/completions") {
+        base.to_string()
+    } else if base.ends_with("/v1") {
+        format!("{base}/chat/completions")
+    } else {
+        format!("{base}/v1/chat/completions")
+    }
+}
+
+/// 解析真实 LLM 网关配置：
+/// 1) 优先使用 `ai_model` + `ai_provider` 中启用的默认模型（或显式指定 modelId）；
+/// 2) 未配置数据库模型时读取环境变量 `HEDE_ERP_LLM_BASE_URL` / `HEDE_ERP_LLM_API_KEY` / `HEDE_ERP_LLM_MODEL`；
+/// 3) 均不可用时返回 None，由调用方回退本地规则回复。
+async fn llm_model_config(
+    conn: &mut PgConnection,
+    auth: &AuthContext,
+    body: &Value,
+) -> Option<Value> {
+    let wanted = body_i64(body, &["modelId", "model_id"]).unwrap_or(0);
+    let row = util::one(
+        conn,
+        "SELECT row_to_json(x)::text FROM (SELECT m.id, m.model_name AS \"modelName\", \
+         COALESCE(m.api_protocol,'') AS \"apiProtocol\", COALESCE(m.temperature,0.7)::float8 AS temperature, \
+         COALESCE(m.max_tokens,1024) AS \"maxTokens\", p.api_host AS \"apiHost\", p.api_key AS \"apiKey\", \
+         p.provider_type AS \"providerType\", p.name AS \"providerName\" \
+         FROM ai_model m JOIN ai_provider p ON p.id = m.provider_id AND p.tenant_id = m.tenant_id \
+         WHERE m.tenant_id = $1 AND COALESCE(m.del_flag,'0') = '0' AND COALESCE(m.status,'0') = '0' \
+         AND COALESCE(p.del_flag,'0') = '0' AND COALESCE(p.status,'0') = '0' \
+         AND (CAST($2 AS bigint) = 0 OR m.id = CAST($2 AS bigint)) \
+         ORDER BY (CASE WHEN COALESCE(m.is_default,'N') = 'Y' THEN 0 ELSE 1 END), m.id LIMIT 1) x",
+        &[Some(auth.tenant_id.clone()), Some(wanted.to_string())],
+    )
+    .await
+    .ok()
+    .flatten();
+    if let Some(row) = row {
+        let host = row.get("apiHost").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if host.starts_with("http://") || host.starts_with("https://") {
+            return Some(row);
+        }
+    }
+    let base = std::env::var("HEDE_ERP_LLM_BASE_URL")
+        .or_else(|_| std::env::var("HEDE_ERP_OPENAI_BASE_URL"))
+        .or_else(|_| std::env::var("LLM_BASE_URL"))
+        .ok()?;
+    if base.trim().is_empty() {
+        return None;
+    }
+    let model_name = std::env::var("HEDE_ERP_LLM_MODEL")
+        .or_else(|_| std::env::var("LLM_MODEL"))
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "gpt-4o-mini".to_string());
+    let api_key = std::env::var("HEDE_ERP_LLM_API_KEY")
+        .or_else(|_| std::env::var("HEDE_ERP_OPENAI_API_KEY"))
+        .or_else(|_| std::env::var("LLM_API_KEY"))
+        .unwrap_or_default();
+    Some(json!({
+        "modelName": model_name,
+        "apiHost": base,
+        "apiKey": api_key,
+        "apiProtocol": "openai-compatible",
+        "providerType": "openai",
+        "temperature": 0.7,
+        "maxTokens": 1024
+    }))
+}
+
+async fn call_llm_gateway(
+    config: &Value,
+    history: &[Value],
+    content: &str,
+    system_prompt: &str,
+) -> Result<(String, i64, i64, String), String> {
+    let host = config.get("apiHost").and_then(Value::as_str).unwrap_or("").trim();
+    let model_name = config.get("modelName").and_then(Value::as_str).unwrap_or("gpt-4o-mini");
+    let api_key = config.get("apiKey").and_then(Value::as_str).unwrap_or("");
+    let temperature = config.get("temperature").and_then(Value::as_f64).unwrap_or(0.7);
+    let max_tokens = config.get("maxTokens").and_then(Value::as_i64).unwrap_or(1024).clamp(64, 8192);
+    let mut messages: Vec<Value> = Vec::new();
+    if !system_prompt.trim().is_empty() {
+        messages.push(json!({"role": "system", "content": system_prompt}));
+    }
+    for item in history {
+        let role = item.get("role").and_then(Value::as_str).unwrap_or("user");
+        let text = item.get("content").and_then(Value::as_str).unwrap_or("");
+        if !text.is_empty() {
+            messages.push(json!({"role": role, "content": text}));
+        }
+    }
+    messages.push(json!({"role": "user", "content": content}));
+    let url = chat_completions_url(host);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("build client: {e}"))?;
+    let mut req = client.post(&url).json(&json!({
+        "model": model_name,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": false
+    }));
+    if !api_key.trim().is_empty() {
+        req = req.bearer_auth(api_key.trim());
+    }
+    let resp = req.send().await.map_err(|e| format!("request failed: {e}"))?;
+    let status = resp.status();
+    let body_text = resp.text().await.map_err(|e| format!("read body: {e}"))?;
+    if !status.is_success() {
+        return Err(format!("gateway status {}: {}", status.as_u16(), truncate_chars(&body_text, 200)));
+    }
+    let payload: Value = serde_json::from_str(&body_text).map_err(|e| format!("invalid json: {e}"))?;
+    let reply = payload
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| "gateway returned empty content".to_string())?;
+    let prompt_tokens = payload
+        .pointer("/usage/prompt_tokens")
+        .and_then(Value::as_i64)
+        .unwrap_or((content.chars().count() as i64 / 4).max(1));
+    let completion_tokens = payload
+        .pointer("/usage/completion_tokens")
+        .and_then(Value::as_i64)
+        .unwrap_or((reply.chars().count() as i64 / 4).max(1));
+    let used_model = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or(model_name)
+        .to_string();
+    Ok((reply, prompt_tokens.max(1), completion_tokens.max(1), used_model))
+}
+
 async fn chat_send_inner(
     conn: &mut PgConnection,
     auth: &AuthContext,
@@ -222,9 +360,10 @@ async fn chat_send_inner(
         }
     };
 
-    let model_name = body_str(body, &["modelName", "model_name"])
+    let mut model_name = body_str(body, &["modelName", "model_name"])
         .unwrap_or_else(|| default_model_name.clone());
     let model_id = body_i64(body, &["modelId", "model_id"]).or(default_model_id);
+    let llm_config = llm_model_config(conn, auth, body).await;
 
     // 用户消息
     let user_mid = util::next_id(conn, "ai_message", "id").await?;
@@ -247,12 +386,44 @@ async fn chat_send_inner(
     )
     .await?;
 
-    // 助手回复（本地规则：未配置真实模型网关时保证对话链路可用）
-    let reply = format!(
+    // 助手回复：优先调用真实 LLM 网关，未配置或调用失败时回退本地规则，保证对话链路可用。
+    let mut reply = format!(
         "已收到：{}（本地规则回复；接入真实模型后由模型生成）",
         truncate_chars(&content, 200)
     );
-    let output_tokens = (reply.chars().count() as i64 / 4).max(1);
+    let mut input_tokens = input_tokens;
+    let mut output_tokens = (reply.chars().count() as i64 / 4).max(1);
+    let mut provider = "local-rule".to_string();
+    if let Some(config) = llm_config.as_ref() {
+        let hist_rows = util::rows(
+            conn,
+            "SELECT row_to_json(x)::text FROM (SELECT role, content FROM ai_message \
+             WHERE tenant_id = $1 AND session_id = CAST($2 AS bigint) AND COALESCE(del_flag,'0') = '0' \
+             AND id < CAST($3 AS bigint) ORDER BY id DESC LIMIT 10) x",
+            &[
+                Some(auth.tenant_id.clone()),
+                Some(sid.to_string()),
+                Some(user_mid.to_string()),
+            ],
+        )
+        .await
+        .unwrap_or_default();
+        let history: Vec<Value> = hist_rows.into_iter().rev().collect();
+        let system_prompt = body_str(body, &["systemPrompt", "system_prompt"])
+            .unwrap_or_else(|| "你是 hede_ERP 企业管理系统 AI 助手，请使用简洁、准确的中文回答用户问题。".to_string());
+        match call_llm_gateway(config, &history, &content, &system_prompt).await {
+            Ok((text, pt, ct, used_model)) => {
+                reply = text;
+                input_tokens = pt;
+                output_tokens = ct;
+                model_name = used_model;
+                provider = "openai-compatible".to_string();
+            }
+            Err(err) => {
+                tracing::warn!(%err, "LLM gateway call failed, falling back to local rule reply");
+            }
+        }
+    }
     let assistant_mid = util::next_id(conn, "ai_message", "id").await?;
     util::exec(
         conn,
@@ -300,6 +471,7 @@ async fn chat_send_inner(
         "userMessageId": user_mid,
         "reply": reply,
         "modelName": model_name,
+        "provider": provider,
         "status": "COMPLETED"
     }))
 }

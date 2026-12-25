@@ -25,3 +25,6 @@ futures-util.workspace = true
 tokio.workspace = true
 rust_decimal.workspace = true
 sha2 = "0.11"
+ring = "0.17"
+
+opcua = { version = "0.12", default-features = false, features = ["client"] }

@@ -2,11 +2,13 @@
 //! 覆盖设备状态/运维、告警确认/恢复、指令下发/重发、事件处理、固件/OTA、网关配置/作业、
 //! 工业存储/死信、产品物模型发布、仿真运行等动作型接口。
 
-use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use sqlx::PgConnection;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use hede_ERP_common::{ApiEnvelope, AppError};
 
@@ -1945,6 +1947,55 @@ async fn simulation_action(conn: &mut PgConnection, auth: &AuthContext, id: &str
 // ---------------- HTTP 入口 ----------------
 
 async fn ingress_http(conn: &mut PgConnection, auth: &AuthContext, body: &Value) -> ApiResult<Value> {
+    ingest_payload_with_source(conn, auth, body, "HTTP", "ack/http").await
+}
+
+/// 外部 MQTT（EMQX/Mosquitto）消息桥接：若 device_code 在 iot_device 中存在，则复用 IoT 遥测入库管线。
+pub async fn ingest_mqtt_payload(pool: &sqlx::PgPool, device_code: &str, payload: &Value) -> Result<Option<Value>, String> {
+    let mut conn = pool.acquire().await.map_err(|err| err.to_string())?;
+    let device = sqlx::query_as::<_, (i64, String)>(
+        "SELECT device_id, tenant_id FROM iot_device WHERE device_code = $1 ORDER BY device_id LIMIT 1",
+    )
+    .bind(device_code)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|err| err.to_string())?;
+    let Some((device_id, tenant_id)) = device else {
+        return Ok(None);
+    };
+    let auth = AuthContext {
+        user_id: 0,
+        tenant_id,
+        user_name: "mqtt-bridge".to_string(),
+        is_admin: false,
+        role_keys: Vec::new(),
+        perms: std::sync::Arc::new(HashSet::new()),
+    };
+    let mut body = match payload {
+        Value::Object(map) => payload.clone(),
+        other => json!({ "value": other.clone() }),
+    };
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("deviceCode".to_string(), json!(device_code));
+        if obj.get("properties").is_none() {
+            let metric = obj.get("metric").and_then(Value::as_str).unwrap_or("value").to_string();
+            let value = obj.get("value").cloned().unwrap_or(Value::Null);
+            obj.insert("properties".to_string(), json!({ metric: { "value": value } }));
+        }
+    }
+    match ingest_payload_with_source(&mut conn, &auth, &body, "MQTT", "ack/mqtt").await {
+        Ok(response) => Ok(Some(json!({"deviceId": device_id, "result": response.0}))),
+        Err(err) => Err(crate::error::error_message(&err.0)),
+    }
+}
+
+async fn ingest_payload_with_source(
+    conn: &mut PgConnection,
+    auth: &AuthContext,
+    body: &Value,
+    source_protocol: &str,
+    ack_topic: &str,
+) -> ApiResult<Value> {
     let device = device_resolve(conn, auth, body).await?;
     let device_id = device.get("deviceId").and_then(|v| v.as_i64()).unwrap_or(0);
     let device_code = device.get("deviceCode").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1988,7 +2039,7 @@ async fn ingress_http(conn: &mut PgConnection, auth: &AuthContext, body: &Value)
         conn,
         "INSERT INTO iot_ingress_receipt (receipt_id, tenant_id, device_id, message_id, payload_hash, model_version, raw_payload, \
          source_protocol, ingest_mode, committed_at_ms, receive_day, ack_topic) \
-         VALUES ($1, $2, CAST($3 AS bigint), $4, md5($5), $6, $5, 'HTTP', 'LIVE', CAST($7 AS bigint), CAST($8 AS integer), 'ack/http')",
+         VALUES ($1, $2, CAST($3 AS bigint), $4, md5($5), $6, $5, $9, 'LIVE', CAST($7 AS bigint), CAST($8 AS integer), $10)",
         &[
             Some(receipt_id.clone()),
             Some(auth.tenant_id.clone()),
@@ -1998,6 +2049,8 @@ async fn ingress_http(conn: &mut PgConnection, auth: &AuthContext, body: &Value)
             Some(model_version.clone()),
             Some(now.to_string()),
             Some(day.to_string()),
+            Some(source_protocol.to_string()),
+            Some(ack_topic.to_string()),
         ],
     )
     .await?;
@@ -2024,7 +2077,7 @@ async fn ingress_http(conn: &mut PgConnection, auth: &AuthContext, body: &Value)
              property_code, data_type, numeric_value, text_value, bool_value, unit, model_version, collect_time_ms, receive_time_ms, \
              quality, source_protocol, ingest_mode) \
              VALUES (CAST($1 AS bigint), CAST($2 AS integer), $3, $4, CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, $9, \
-             CAST($10 AS numeric), $11, CAST($12 AS smallint), $13, $14, CAST($15 AS bigint), CAST($15 AS bigint), 'GOOD', 'HTTP', 'LIVE')",
+             CAST($10 AS numeric), $11, CAST($12 AS smallint), $13, $14, CAST($15 AS bigint), CAST($15 AS bigint), 'GOOD', $16, 'LIVE')",
             &[
                 Some(sample_id.to_string()),
                 Some(day.to_string()),
@@ -2041,6 +2094,7 @@ async fn ingress_http(conn: &mut PgConnection, auth: &AuthContext, body: &Value)
                 unit.clone(),
                 Some(model_version.clone()),
                 Some(now.to_string()),
+                Some(source_protocol.to_string()),
             ],
         )
         .await?;
@@ -2050,7 +2104,7 @@ async fn ingress_http(conn: &mut PgConnection, auth: &AuthContext, body: &Value)
              product_id, data_type, numeric_value, text_value, bool_value, unit, model_version, collect_time_ms, receive_time_ms, \
              quality, source_protocol, ingest_mode) \
              VALUES ($1, CAST($2 AS bigint), $3, CAST($4 AS bigint), CAST($5 AS integer), $6, $7, CAST($8 AS bigint), $9, \
-             CAST($10 AS numeric), $11, CAST($12 AS smallint), $13, $14, CAST($15 AS bigint), CAST($15 AS bigint), 'GOOD', 'HTTP', 'LIVE') \
+             CAST($10 AS numeric), $11, CAST($12 AS smallint), $13, $14, CAST($15 AS bigint), CAST($15 AS bigint), 'GOOD', $16, 'LIVE') \
              ON CONFLICT (tenant_id, device_id, property_code) DO UPDATE SET sample_id = EXCLUDED.sample_id, receive_day = EXCLUDED.receive_day, \
              receipt_id = EXCLUDED.receipt_id, data_type = EXCLUDED.data_type, numeric_value = EXCLUDED.numeric_value, \
              text_value = EXCLUDED.text_value, bool_value = EXCLUDED.bool_value, unit = EXCLUDED.unit, model_version = EXCLUDED.model_version, \
@@ -2072,6 +2126,7 @@ async fn ingress_http(conn: &mut PgConnection, auth: &AuthContext, body: &Value)
                 unit,
                 Some(model_version.clone()),
                 Some(now.to_string()),
+                Some(source_protocol.to_string()),
             ],
         )
         .await?;
@@ -2081,6 +2136,1139 @@ async fn ingress_http(conn: &mut PgConnection, auth: &AuthContext, body: &Value)
         "receiptId": receipt_id, "deviceId": device_id, "deviceCode": device_code,
         "messageId": message_id, "accepted": accepted, "committedAtMs": now
     }))
+}
+
+// ---------------- Day 188：Modbus TCP 真实采集 ----------------
+
+static MODBUS_TID: AtomicU16 = AtomicU16::new(1);
+
+const MODBUS_DATA_TYPES: &[&str] = &["U16", "S16", "U32", "S32", "F32", "U64", "S64", "F64", "BOOL"];
+const MODBUS_BYTE_ORDERS: &[&str] = &["ABCD", "CDAB", "BADC", "DCBA"];
+
+fn modbus_quantity_for(data_type: &str) -> i64 {
+    match data_type {
+        "U32" | "S32" | "F32" => 2,
+        "U64" | "S64" | "F64" => 4,
+        _ => 1,
+    }
+}
+
+fn modbus_value_as_f64(value: &Value) -> Option<f64> {
+    value.as_f64().or_else(|| value.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+}
+
+fn modbus_reorder_bytes(bytes: &[u8], byte_order: &str) -> Vec<u8> {
+    match byte_order {
+        "CDAB" if bytes.len() == 4 => vec![bytes[2], bytes[3], bytes[0], bytes[1]],
+        "BADC" if bytes.len() == 4 => vec![bytes[1], bytes[0], bytes[3], bytes[2]],
+        "DCBA" if bytes.len() == 4 => vec![bytes[3], bytes[2], bytes[1], bytes[0]],
+        "CDAB" if bytes.len() >= 2 => {
+            // 64 位等长读：按 2 字节字反序（ABCDEFGH -> GHEFCDAB）。
+            let words: Vec<&[u8]> = bytes.chunks(2).collect();
+            words.into_iter().rev().flatten().copied().collect()
+        }
+        "BADC" => bytes.chunks(2).flat_map(|c| c.iter().rev().copied()).collect(),
+        "DCBA" => bytes.iter().rev().copied().collect(),
+        _ => bytes.to_vec(),
+    }
+}
+
+/// 解析 Modbus 返回的数据区：寄存器按字节序还原，线圈按位解析。
+fn modbus_decode_point(bytes: &[u8], data_type: &str, byte_order: &str, function: u8) -> Result<(String, Option<f64>, Option<bool>), String> {
+    if function == 1 || function == 2 || data_type.eq_ignore_ascii_case("BOOL") && bytes.len() == 1 && (function == 1 || function == 2) {
+        let bit = bytes.first().map(|b| (b & 0x01) != 0).unwrap_or(false);
+        return Ok(("BOOL".to_string(), Some(if bit { 1.0 } else { 0.0 }), Some(bit)));
+    }
+    let data = modbus_reorder_bytes(bytes, byte_order);
+    let raw = match data_type.to_ascii_uppercase().as_str() {
+        "U16" => u16::from_be_bytes([*data.first().ok_or("empty modbus data")?, *data.get(1).ok_or("short modbus data")?]) as f64,
+        "S16" => i16::from_be_bytes([*data.first().ok_or("empty modbus data")?, *data.get(1).ok_or("short modbus data")?]) as f64,
+        "U32" => u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as f64,
+        "S32" => i32::from_be_bytes([data[0], data[1], data[2], data[3]]) as f64,
+        "F32" => f32::from_be_bytes([data[0], data[1], data[2], data[3]]) as f64,
+        "U64" => u64::from_be_bytes([data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]]) as f64,
+        "S64" => i64::from_be_bytes([data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]]) as f64,
+        "F64" => f64::from_be_bytes([data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]]),
+        "BOOL" => {
+            let v = data.first().map(|b| *b != 0).unwrap_or(false);
+            return Ok(("BOOL".to_string(), Some(if v { 1.0 } else { 0.0 }), Some(v)));
+        }
+        other => return Err(format!("unsupported modbus data type: {other}")),
+    };
+    if !raw.is_finite() {
+        return Err("modbus value is not finite".to_string());
+    }
+    Ok(("DOUBLE".to_string(), Some(raw), None))
+}
+
+async fn modbus_read_raw(host: &str, port: u16, unit_id: u8, function: u8, address: u16, quantity: u16, timeout_ms: u64) -> Result<Vec<u8>, String> {
+    let fut = async {
+        let mut stream = tokio::net::TcpStream::connect((host, port)).await.map_err(|err| format!("connect {host}:{port}: {err}"))?;
+        let _ = stream.set_nodelay(true);
+        let tid = MODBUS_TID.fetch_add(1, Ordering::Relaxed);
+        let mut req = Vec::with_capacity(12);
+        req.extend_from_slice(&tid.to_be_bytes());
+        req.extend_from_slice(&0u16.to_be_bytes());
+        req.extend_from_slice(&6u16.to_be_bytes());
+        req.push(unit_id);
+        req.push(function);
+        req.extend_from_slice(&address.to_be_bytes());
+        req.extend_from_slice(&quantity.to_be_bytes());
+        stream.write_all(&req).await.map_err(|err| format!("write request: {err}"))?;
+        let mut mbap = [0u8; 7];
+        stream.read_exact(&mut mbap).await.map_err(|err| format!("read mbap: {err}"))?;
+        let resp_tid = u16::from_be_bytes([mbap[0], mbap[1]]);
+        let protocol = u16::from_be_bytes([mbap[2], mbap[3]]);
+        let len = u16::from_be_bytes([mbap[4], mbap[5]]) as usize;
+        if resp_tid != tid {
+            return Err(format!("transaction id mismatch: expected {tid}, got {resp_tid}"));
+        }
+        if protocol != 0 || mbap[6] != unit_id || len < 2 || len > 260 {
+            return Err(format!("invalid modbus mbap header (protocol={protocol}, unit={}, len={len})", mbap[6]));
+        }
+        let mut pdu = vec![0u8; len - 1];
+        stream.read_exact(&mut pdu).await.map_err(|err| format!("read pdu: {err}"))?;
+        if pdu.is_empty() {
+            return Err("empty modbus pdu".to_string());
+        }
+        if pdu[0] == (function | 0x80) {
+            return Err(format!("modbus exception code {}", pdu.get(1).copied().unwrap_or(0)));
+        }
+        if pdu[0] != function {
+            return Err(format!("unexpected modbus function {} (want {function})", pdu[0]));
+        }
+        let byte_count = *pdu.get(1).ok_or("modbus response missing byte count")? as usize;
+        if pdu.len() < 2 + byte_count {
+            return Err(format!("modbus response too short: have {}, need {}", pdu.len(), 2 + byte_count));
+        }
+        Ok(pdu[2..2 + byte_count].to_vec())
+    };
+    match tokio::time::timeout(Duration::from_millis(timeout_ms.max(200)), fut).await {
+        Ok(res) => res,
+        Err(_) => Err(format!("modbus timeout after {timeout_ms}ms")),
+    }
+}
+
+async fn modbus_points_list(conn: &mut PgConnection, auth: &AuthContext, device_id: i64) -> Result<Vec<Value>, sqlx::Error> {
+    let rows = util::rows(
+        conn,
+        "SELECT row_to_json(x)::text FROM (SELECT point_id AS \"pointId\", property_code AS \"propertyCode\", property_name AS \"propertyName\", \
+         function_code AS \"functionCode\", address, quantity, data_type AS \"dataType\", scale::text AS \"scale\", value_offset::text AS \"offset\", \
+         byte_order AS \"byteOrder\", unit, enabled FROM iot_modbus_point \
+         WHERE tenant_id = $1 AND device_id = CAST($2 AS bigint) ORDER BY point_id) x",
+        &[util::opt(&auth.tenant_id), util::opt(device_id)],
+    )
+    .await?;
+    Ok(rows)
+}
+
+async fn modbus_config_get(conn: &mut PgConnection, auth: &AuthContext, device_id: i64) -> ApiResult<Value> {
+    let _ = device_by_id(conn, auth, device_id).await?;
+    let cfg = util::one(
+        conn,
+        "SELECT row_to_json(x)::text FROM (SELECT host, port, unit_id AS \"unitId\", timeout_ms AS \"timeoutMs\", enabled FROM iot_modbus_device \
+         WHERE tenant_id = $1 AND device_id = CAST($2 AS bigint) LIMIT 1) x",
+        &[util::opt(&auth.tenant_id), util::opt(device_id)],
+    )
+    .await?;
+    let points = modbus_points_list(conn, auth, device_id).await.map_err(ApiError::from)?;
+    let configured = cfg.is_some();
+    let cfg = cfg.unwrap_or(Value::Null);
+    okv(json!({
+        "deviceId": device_id,
+        "configured": configured,
+        "host": cfg.get("host").cloned().unwrap_or(Value::Null),
+        "port": cfg.get("port").cloned().unwrap_or(Value::Null),
+        "unitId": cfg.get("unitId").cloned().unwrap_or(Value::Null),
+        "timeoutMs": cfg.get("timeoutMs").cloned().unwrap_or(Value::Null),
+        "enabled": cfg.get("enabled").cloned().unwrap_or(Value::Null),
+        "points": points,
+    }))
+}
+
+async fn modbus_config_put(conn: &mut PgConnection, auth: &AuthContext, device_id: i64, body: &Value) -> ApiResult<Value> {
+    let _ = device_by_id(conn, auth, device_id).await?;
+    let host = body_str(body, &["host"]).map(|s| s.trim().to_string()).unwrap_or_default();
+    if host.is_empty() {
+        return bad("Modbus host 不能为空");
+    }
+    let port = body_i64(body, &["port"]).unwrap_or(502);
+    if !(1..=65535).contains(&port) {
+        return bad("Modbus port 必须在 1..65535 之间");
+    }
+    let unit_id = body_i64(body, &["unitId", "unit_id", "slaveId", "slave_id"]).unwrap_or(1);
+    if !(1..=247).contains(&unit_id) {
+        return bad("Modbus unitId 必须在 1..247 之间");
+    }
+    let timeout_ms = body_i64(body, &["timeoutMs", "timeout_ms"]).unwrap_or(2000).clamp(200, 30000);
+    let points = body.get("points").and_then(Value::as_array).cloned().unwrap_or_default();
+    if points.is_empty() {
+        return bad("Modbus points 不能为空");
+    }
+    if points.len() > 200 {
+        return bad("Modbus points 不能超过 200 个");
+    }
+    #[derive(Clone)]
+    struct PointInput {
+        property_code: String,
+        property_name: Option<String>,
+        function_code: i64,
+        address: i64,
+        quantity: i64,
+        data_type: String,
+        scale: String,
+        offset: String,
+        byte_order: String,
+        unit: Option<String>,
+    }
+    let mut parsed: Vec<PointInput> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for item in &points {
+        let property_code = body_str(item, &["propertyCode", "property_code"]).unwrap_or_default().trim().to_string();
+        if property_code.is_empty() {
+            return bad("Modbus point propertyCode 不能为空");
+        }
+        if !seen.insert(property_code.clone()) {
+            return bad(format!("Modbus point propertyCode 重复: {property_code}"));
+        }
+        let function_code = body_i64(item, &["functionCode", "function_code"]).unwrap_or(3);
+        if !(1..=4).contains(&function_code) {
+            return bad(format!("Modbus point {property_code} functionCode 仅支持 1/2/3/4"));
+        }
+        let data_type = body_str(item, &["dataType", "data_type"])
+            .map(|s| s.trim().to_ascii_uppercase())
+            .unwrap_or_else(|| if function_code <= 2 { "BOOL".to_string() } else { "U16".to_string() });
+        if !MODBUS_DATA_TYPES.contains(&data_type.as_str()) {
+            return bad(format!("Modbus point {property_code} 不支持的数据类型: {data_type}"));
+        }
+        if function_code <= 2 && data_type != "BOOL" {
+            return bad(format!("Modbus 线圈点位 {property_code} 的数据类型必须为 BOOL"));
+        }
+        let address = body_i64(item, &["address", "registerAddress", "register_address"]).unwrap_or(0);
+        if !(0..=65535).contains(&address) {
+            return bad(format!("Modbus point {property_code} address 超出 0..65535"));
+        }
+        let quantity = body_i64(item, &["quantity", "registerCount", "register_count"]).unwrap_or_else(|| modbus_quantity_for(&data_type));
+        let max_quantity = if function_code <= 2 { 2000 } else { 125 };
+        if !(1..=max_quantity).contains(&quantity) {
+            return bad(format!("Modbus point {property_code} quantity 超出 1..{max_quantity}"));
+        }
+        let byte_order = body_str(item, &["byteOrder", "byte_order"]).map(|s| s.trim().to_ascii_uppercase()).unwrap_or_else(|| "ABCD".to_string());
+        if !MODBUS_BYTE_ORDERS.contains(&byte_order.as_str()) {
+            return bad(format!("Modbus point {property_code} byteOrder 仅支持 ABCD/CDAB/BADC/DCBA"));
+        }
+        let scale = item.get("scale").and_then(modbus_value_as_f64).unwrap_or(1.0);
+        let offset = item.get("offset").and_then(modbus_value_as_f64).unwrap_or(0.0);
+        if !scale.is_finite() || !offset.is_finite() {
+            return bad(format!("Modbus point {property_code} scale/offset 非法"));
+        }
+        parsed.push(PointInput {
+            property_code,
+            property_name: body_str(item, &["propertyName", "property_name"]),
+            function_code,
+            address,
+            quantity,
+            data_type,
+            scale: format!("{scale}"),
+            offset: format!("{offset}"),
+            byte_order,
+            unit: body_str(item, &["unit"]),
+        });
+    }
+    util::exec(
+        conn,
+        "INSERT INTO iot_modbus_device (tenant_id, device_id, host, port, unit_id, timeout_ms, enabled, create_time, update_time) \
+         VALUES ($1, CAST($2 AS bigint), $3, CAST($4 AS int), CAST($5 AS int), CAST($6 AS int), 1, now(), now()) \
+         ON CONFLICT (tenant_id, device_id) DO UPDATE SET host = EXCLUDED.host, port = EXCLUDED.port, unit_id = EXCLUDED.unit_id, \
+         timeout_ms = EXCLUDED.timeout_ms, enabled = 1, update_time = now()",
+        &[
+            util::opt(&auth.tenant_id),
+            util::opt(device_id),
+            util::opt(&host),
+            util::opt(port),
+            util::opt(unit_id),
+            util::opt(timeout_ms),
+        ],
+    )
+    .await?;
+    util::exec(
+        conn,
+        "DELETE FROM iot_modbus_point WHERE tenant_id = $1 AND device_id = CAST($2 AS bigint)",
+        &[util::opt(&auth.tenant_id), util::opt(device_id)],
+    )
+    .await?;
+    let mut next_point_id = util::next_id(conn, "iot_modbus_point", "point_id").await?;
+    for point in &parsed {
+        util::exec(
+            conn,
+            "INSERT INTO iot_modbus_point (point_id, tenant_id, device_id, property_code, property_name, function_code, address, \
+             quantity, data_type, scale, value_offset, byte_order, unit, enabled, create_time, update_time) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, CAST($6 AS smallint), CAST($7 AS int), CAST($8 AS int), \
+             $9, CAST($10 AS numeric), CAST($11 AS numeric), $12, $13, 1, now(), now())",
+            &[
+                util::opt(next_point_id),
+                util::opt(&auth.tenant_id),
+                util::opt(device_id),
+                util::opt(&point.property_code),
+                point.property_name.clone(),
+                util::opt(point.function_code),
+                util::opt(point.address),
+                util::opt(point.quantity),
+                util::opt(&point.data_type),
+                util::opt(&point.scale),
+                util::opt(&point.offset),
+                util::opt(&point.byte_order),
+                point.unit.clone(),
+            ],
+        )
+        .await?;
+        next_point_id += 1;
+    }
+    let points = modbus_points_list(conn, auth, device_id).await.map_err(ApiError::from)?;
+    okv(json!({
+        "deviceId": device_id, "configured": true, "host": host, "port": port, "unitId": unit_id,
+        "timeoutMs": timeout_ms, "enabled": true, "points": points,
+    }))
+}
+
+async fn modbus_poll(state: &AppState, conn: &mut PgConnection, auth: &AuthContext, device_id: i64, body: &Value) -> ApiResult<Value> {
+    let device = device_by_id(conn, auth, device_id).await?;
+    let Some(cfg) = util::one(
+        conn,
+        "SELECT row_to_json(x)::text FROM (SELECT host, port, unit_id AS \"unitId\", timeout_ms AS \"timeoutMs\" FROM iot_modbus_device \
+         WHERE tenant_id = $1 AND device_id = CAST($2 AS bigint) AND enabled = 1 LIMIT 1) x",
+        &[util::opt(&auth.tenant_id), util::opt(device_id)],
+    )
+    .await? else {
+        return bad("该设备未配置 Modbus 采集，请先 PUT /api/v1/iot/device/{id}/modbus/config");
+    };
+    let host = body_str(body, &["host"]).unwrap_or_else(|| cfg.get("host").and_then(Value::as_str).unwrap_or("").to_string());
+    let port = body_i64(body, &["port"]).unwrap_or_else(|| cfg.get("port").and_then(Value::as_i64).unwrap_or(502)) as u16;
+    let unit_id = body_i64(body, &["unitId", "unit_id"]).unwrap_or_else(|| cfg.get("unitId").and_then(Value::as_i64).unwrap_or(1)) as u8;
+    let timeout_ms = body_i64(body, &["timeoutMs", "timeout_ms"]).unwrap_or_else(|| cfg.get("timeoutMs").and_then(Value::as_i64).unwrap_or(2000)).clamp(200, 30000) as u64;
+    let points = modbus_points_list(conn, auth, device_id).await.map_err(ApiError::from)?;
+    let points: Vec<Value> = points.into_iter().filter(|p| p.get("enabled").and_then(Value::as_i64).unwrap_or(1) != 0).collect();
+    if points.is_empty() {
+        return bad("该设备没有启用的 Modbus 点位");
+    }
+    let device_code = device.get("deviceCode").and_then(Value::as_str).unwrap_or("").to_string();
+    let product_id = device.get("productId").and_then(Value::as_i64).unwrap_or(0);
+    let started = Instant::now();
+    let mut readings: Vec<(Value, String, Option<String>, Option<String>, Option<String>)> = Vec::new();
+    for point in &points {
+        let property_code = point.get("propertyCode").and_then(Value::as_str).unwrap_or("").to_string();
+        let function_code = point.get("functionCode").and_then(Value::as_i64).unwrap_or(3) as u8;
+        let address = point.get("address").and_then(Value::as_i64).unwrap_or(0) as u16;
+        let quantity = point.get("quantity").and_then(Value::as_i64).unwrap_or(1) as u16;
+        let data_type = point.get("dataType").and_then(Value::as_str).unwrap_or("U16").to_string();
+        let byte_order = point.get("byteOrder").and_then(Value::as_str).unwrap_or("ABCD").to_string();
+        let scale = point.get("scale").and_then(Value::as_str).and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+        let offset = point.get("offset").and_then(Value::as_str).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        let unit = point.get("unit").and_then(Value::as_str).map(|v| v.to_string());
+        let raw_bytes = match modbus_read_raw(&host, port, unit_id, function_code, address, quantity, timeout_ms).await {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                let _ = util::exec(
+                    conn,
+                    "UPDATE iot_device SET connection_status = 'OFFLINE', update_time = now() WHERE device_id = CAST($1 AS bigint) AND tenant_id = $2",
+                    &[util::opt(device_id), util::opt(&auth.tenant_id)],
+                )
+                .await;
+                return bad(format!("Modbus 采集失败（{property_code}）: {err}"));
+            }
+        };
+        let (db_type, raw_num, bool_val) = match modbus_decode_point(&raw_bytes, &data_type, &byte_order, function_code) {
+            Ok(v) => v,
+            Err(err) => return bad(format!("Modbus 数据解析失败（{property_code}）: {err}")),
+        };
+        let scaled = raw_num.map(|v| v * scale + offset);
+        let value_json = if let Some(b) = bool_val {
+            json!(b)
+        } else if let Some(v) = scaled {
+            serde_json::Number::from_f64(v).map(Value::Number).unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        let num_bind = scaled.map(|v| format!("{v}"));
+        let bool_bind = bool_val.map(|b| if b { "1".to_string() } else { "0".to_string() });
+        readings.push((
+            json!({
+                "propertyCode": property_code,
+                "propertyName": point.get("propertyName").cloned().unwrap_or(Value::Null),
+                "functionCode": function_code,
+                "address": address,
+                "quantity": quantity,
+                "dataType": db_type,
+                "rawBytes": raw_bytes.len(),
+                "rawValue": raw_num,
+                "value": value_json,
+                "unit": unit,
+                "quality": "GOOD",
+            }),
+            db_type,
+            num_bind,
+            bool_bind,
+            unit,
+        ));
+    }
+    let now = now_millis();
+    let day = (now / 86_400_000) as i32;
+    let receipt_id = format!("modbus-{:x}-{:x}", now, device_id);
+    let message_id = format!("modbus-poll-{now}");
+    let raw_payload = json!({"host": host, "port": port, "unitId": unit_id, "readings": readings.iter().map(|(item, _, _, _, _)| item.clone()).collect::<Vec<_>>()}).to_string();
+    let model_version = device.get("firmwareVersion").and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or("modbus-v1").to_string();
+    util::exec(
+        conn,
+        "INSERT INTO iot_ingress_receipt (receipt_id, tenant_id, device_id, message_id, payload_hash, model_version, raw_payload, \
+         source_protocol, ingest_mode, committed_at_ms, receive_day, ack_topic) \
+         VALUES ($1, $2, CAST($3 AS bigint), $4, md5($5), $6, $5, 'MODBUS_TCP', 'LIVE', CAST($7 AS bigint), CAST($8 AS integer), 'ack/modbus')",
+        &[
+            util::opt(&receipt_id),
+            util::opt(&auth.tenant_id),
+            util::opt(device_id),
+            util::opt(&message_id),
+            util::opt(&raw_payload),
+            util::opt(&model_version),
+            util::opt(now),
+            util::opt(day),
+        ],
+    )
+    .await?;
+    let mut items = Vec::new();
+    let mut next_data_id = util::next_id(conn, "iot_device_data", "data_id").await?;
+    for (idx, (item, db_type, num, bool_text, unit)) in readings.iter().enumerate() {
+        let code = item.get("propertyCode").and_then(Value::as_str).unwrap_or("").to_string();
+        let name = item.get("propertyName").and_then(Value::as_str).unwrap_or("").to_string();
+        let sample_id = util::scalar(
+            conn,
+            "SELECT (COALESCE(MAX(sample_id),0)+1)::text FROM iot_telemetry_sample WHERE receive_day = CAST($1 AS integer)",
+            &[util::opt(day)],
+        )
+        .await?
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(1);
+        util::exec(
+            conn,
+            "INSERT INTO iot_telemetry_sample (sample_id, receive_day, receipt_id, tenant_id, device_id, device_code, product_id, \
+             property_code, data_type, numeric_value, text_value, bool_value, unit, model_version, collect_time_ms, receive_time_ms, \
+             quality, source_protocol, ingest_mode) \
+             VALUES (CAST($1 AS bigint), CAST($2 AS integer), $3, $4, CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, $9, \
+             CAST($10 AS numeric), NULL, CAST($11 AS smallint), $12, $13, CAST($14 AS bigint), CAST($14 AS bigint), 'GOOD', 'MODBUS_TCP', 'LIVE')",
+            &[
+                util::opt(sample_id),
+                util::opt(day),
+                util::opt(&receipt_id),
+                util::opt(&auth.tenant_id),
+                util::opt(device_id),
+                util::opt(&device_code),
+                util::opt(product_id),
+                util::opt(&code),
+                util::opt(db_type),
+                num.clone(),
+                bool_text.clone(),
+                unit.clone(),
+                util::opt(&model_version),
+                util::opt(now),
+            ],
+        )
+        .await?;
+        util::exec(
+            conn,
+            "INSERT INTO iot_telemetry_latest (tenant_id, device_id, property_code, sample_id, receive_day, receipt_id, device_code, \
+             product_id, data_type, numeric_value, text_value, bool_value, unit, model_version, collect_time_ms, receive_time_ms, \
+             quality, source_protocol, ingest_mode) \
+             VALUES ($1, CAST($2 AS bigint), $3, CAST($4 AS bigint), CAST($5 AS integer), $6, $7, CAST($8 AS bigint), $9, \
+             CAST($10 AS numeric), NULL, CAST($11 AS smallint), $12, $13, CAST($14 AS bigint), CAST($14 AS bigint), 'GOOD', 'MODBUS_TCP', 'LIVE') \
+             ON CONFLICT (tenant_id, device_id, property_code) DO UPDATE SET sample_id = EXCLUDED.sample_id, receive_day = EXCLUDED.receive_day, \
+             receipt_id = EXCLUDED.receipt_id, data_type = EXCLUDED.data_type, numeric_value = EXCLUDED.numeric_value, \
+             text_value = EXCLUDED.text_value, bool_value = EXCLUDED.bool_value, unit = EXCLUDED.unit, model_version = EXCLUDED.model_version, \
+             collect_time_ms = EXCLUDED.collect_time_ms, receive_time_ms = EXCLUDED.receive_time_ms, quality = EXCLUDED.quality, \
+             source_protocol = EXCLUDED.source_protocol, ingest_mode = EXCLUDED.ingest_mode",
+            &[
+                util::opt(&auth.tenant_id),
+                util::opt(device_id),
+                util::opt(&code),
+                util::opt(sample_id),
+                util::opt(day),
+                util::opt(&receipt_id),
+                util::opt(&device_code),
+                util::opt(product_id),
+                util::opt(db_type),
+                num.clone(),
+                bool_text.clone(),
+                unit.clone(),
+                util::opt(&model_version),
+                util::opt(now),
+            ],
+        )
+        .await?;
+        util::exec(
+            conn,
+            "INSERT INTO iot_device_data (data_id, tenant_id, device_id, device_code, property_code, property_name, data_type, numeric_value, \
+             text_value, bool_value, collect_time, receive_time, quality, source, source_msg_id, create_time, unit) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, $7, CAST($8 AS numeric), NULL, CAST($9 AS smallint), \
+             to_timestamp(CAST($10 AS double precision) / 1000.0), now(), 'GOOD', 'MODBUS_TCP', $11, now(), $12)",
+            &[
+                util::opt(next_data_id),
+                util::opt(&auth.tenant_id),
+                util::opt(device_id),
+                util::opt(&device_code),
+                util::opt(&code),
+                util::opt(&name),
+                util::opt(db_type),
+                num.clone(),
+                bool_text.clone(),
+                util::opt(now),
+                util::opt(format!("{receipt_id}-{idx}")),
+                unit.clone(),
+            ],
+        )
+        .await?;
+        next_data_id += 1;
+        items.push(item.clone());
+    }
+    util::exec(
+        conn,
+        "INSERT INTO iot_device_activity (tenant_id, device_id, last_report_ms, last_live_ms, last_backfill_ms, last_http_live_ms) \
+         VALUES ($1, CAST($2 AS bigint), CAST($3 AS bigint), CAST($3 AS bigint), 0, 0) \
+         ON CONFLICT (tenant_id, device_id) DO UPDATE SET last_report_ms = EXCLUDED.last_report_ms, last_live_ms = EXCLUDED.last_live_ms",
+        &[util::opt(&auth.tenant_id), util::opt(device_id), util::opt(now)],
+    )
+    .await?;
+    util::exec(
+        conn,
+        "UPDATE iot_device SET connection_status = 'ONLINE', last_online_time = now(), update_time = now() \
+         WHERE device_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(device_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    let _ = state; // state 预留给后续长连接池/定时采集 worker
+    okv(json!({
+        "deviceId": device_id, "deviceCode": device_code, "receiptId": receipt_id, "host": host, "port": port,
+        "unitId": unit_id, "sourceProtocol": "MODBUS_TCP", "collectedAtMs": now, "latencyMs": started.elapsed().as_millis() as i64,
+        "accepted": items.len(), "items": items,
+    }))
+}
+
+// ---------------- Day 188：OPC-UA 真实客户端采集 ----------------
+
+#[derive(Clone)]
+struct OpcuaPointSpec {
+    property_code: String,
+    property_name: Option<String>,
+    node_id: String,
+    data_type: String,
+    scale: f64,
+    offset: f64,
+    unit: Option<String>,
+}
+
+struct OpcuaReading {
+    property_code: String,
+    property_name: Option<String>,
+    node_id: String,
+    quality: String,
+    db_type: String,
+    num: Option<String>,
+    text: Option<String>,
+    bool_text: Option<String>,
+    raw_value: Value,
+    value: Value,
+    unit: Option<String>,
+}
+
+fn opcua_ua_string(s: &opcua::types::UAString) -> String {
+    s.value().clone().unwrap_or_default()
+}
+
+fn opcua_variant_text(v: &opcua::types::Variant) -> String {
+    use opcua::types::Variant;
+    match v {
+        Variant::String(s) => opcua_ua_string(s),
+        Variant::DateTime(dt) => dt.to_string(),
+        Variant::Guid(g) => g.to_string(),
+        Variant::NodeId(n) => n.to_string(),
+        Variant::QualifiedName(q) => format!("{q:?}"),
+        Variant::LocalizedText(t) => t.to_string(),
+        Variant::StatusCode(s) => format!("{s}"),
+        Variant::ByteString(b) => base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b.as_ref()),
+        Variant::Boolean(b) => b.to_string(),
+        Variant::SByte(v) => v.to_string(),
+        Variant::Byte(v) => v.to_string(),
+        Variant::Int16(v) => v.to_string(),
+        Variant::UInt16(v) => v.to_string(),
+        Variant::Int32(v) => v.to_string(),
+        Variant::UInt32(v) => v.to_string(),
+        Variant::Int64(v) => v.to_string(),
+        Variant::UInt64(v) => v.to_string(),
+        Variant::Float(v) => v.to_string(),
+        Variant::Double(v) => v.to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn opcua_convert_variant(v: &opcua::types::Variant, forced_type: &str, scale: f64, offset: f64) -> (String, Option<String>, Option<String>, Option<String>, Value, Value) {
+    use opcua::types::Variant;
+    let forced = forced_type.to_ascii_uppercase();
+    let numeric_raw = v.as_f64();
+    let bool_raw = match v {
+        Variant::Boolean(b) => Some(*b),
+        _ => None,
+    };
+    let text_raw = match (v, bool_raw, numeric_raw) {
+        (Variant::Boolean(_), _, _) | (_, Some(_), _) | (_, _, Some(_)) => None,
+        _ => Some(opcua_variant_text(v)),
+    };
+    let raw_value = if let Some(b) = bool_raw {
+        json!(b)
+    } else if let Some(n) = numeric_raw {
+        serde_json::Number::from_f64(n).map(Value::Number).unwrap_or(Value::Null)
+    } else if let Some(t) = &text_raw {
+        json!(t)
+    } else {
+        Value::Null
+    };
+    match forced.as_str() {
+        "BOOL" => {
+            let b = bool_raw.or_else(|| numeric_raw.map(|n| n != 0.0)).or_else(|| text_raw.as_deref().map(|t| matches!(t.to_ascii_lowercase().as_str(), "true" | "1" | "on"))).unwrap_or(false);
+            let bt = if b { "1".to_string() } else { "0".to_string() };
+            ("BOOL".to_string(), None, None, Some(bt), raw_value, json!(b))
+        }
+        "STRING" => {
+            let t = text_raw.or_else(|| numeric_raw.map(|n| n.to_string())).or_else(|| bool_raw.map(|b| b.to_string())).unwrap_or_default();
+            ("STRING".to_string(), None, Some(t.clone()), None, raw_value, json!(t))
+        }
+        _ => {
+            if let Some(b) = bool_raw {
+                let bt = if b { "1".to_string() } else { "0".to_string() };
+                ("BOOL".to_string(), None, None, Some(bt), raw_value, json!(b))
+            } else if let Some(n) = numeric_raw {
+                let scaled = n * scale + offset;
+                let value = serde_json::Number::from_f64(scaled).map(Value::Number).unwrap_or(Value::Null);
+                ("DOUBLE".to_string(), Some(format!("{scaled}")), None, None, raw_value, value)
+            } else {
+                let t = text_raw.unwrap_or_default();
+                ("STRING".to_string(), None, Some(t.clone()), None, raw_value, json!(t))
+            }
+        }
+    }
+}
+
+fn opcua_read_blocking(
+    endpoint_url: &str,
+    security_policy: &str,
+    security_mode: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+    points: &[OpcuaPointSpec],
+) -> Result<Vec<OpcuaReading>, String> {
+    use opcua::client::prelude::*;
+    use std::str::FromStr;
+
+    if !security_policy.eq_ignore_ascii_case("None") || !security_mode.eq_ignore_ascii_case("None") {
+        return Err(format!("当前 OPC-UA 客户端仅支持 SecurityPolicy=None / SecurityMode=None（收到 {security_policy}/{security_mode}）"));
+    }
+    let mut pki_dir = std::env::temp_dir();
+    pki_dir.push("hede_erp_opcua_pki");
+    let _ = std::fs::create_dir_all(&pki_dir);
+    let mut client = ClientBuilder::new()
+        .application_name("hede-ERP OPC-UA Client")
+        .application_uri("urn:hede-erp:opcua-client")
+        .product_uri("urn:hede-erp:opcua-client")
+        .pki_dir(&pki_dir)
+        .create_sample_keypair(false)
+        .trust_server_certs(true)
+        .verify_server_certs(false)
+        .session_retry_limit(0)
+        .session_retry_interval(500)
+        .session_timeout(10_000)
+        .client()
+        .ok_or_else(|| "创建 OPC-UA 客户端失败".to_string())?;
+    let endpoint: EndpointDescription = (endpoint_url, "None", MessageSecurityMode::None, UserTokenPolicy::anonymous()).into();
+    let identity = match (username.filter(|s| !s.is_empty()), password) {
+        (Some(u), Some(p)) => IdentityToken::UserName(u.to_string(), p.to_string()),
+        _ => IdentityToken::Anonymous,
+    };
+    let session = client.connect_to_endpoint(endpoint, identity).map_err(|e| format!("OPC-UA 连接失败: {e}"))?;
+    let mut read_ids = Vec::with_capacity(points.len());
+    for point in points {
+        let node_id = NodeId::from_str((*point).node_id.trim()).map_err(|e| format!("OPC-UA NodeId 非法（{}）: {e:?}", point.property_code))?;
+        read_ids.push(ReadValueId {
+            node_id,
+            attribute_id: AttributeId::Value as u32,
+            index_range: UAString::null(),
+            data_encoding: QualifiedName::null(),
+        });
+    }
+    let values = {
+        let guard = session.read();
+        guard.read(&read_ids, TimestampsToReturn::Both, 0.0).map_err(|e| format!("OPC-UA Read 服务失败: {e}"))?
+    };
+    let readings = points
+        .iter()
+        .enumerate()
+        .map(|(idx, point)| {
+            let dv = values.get(idx);
+            let quality = dv
+                .and_then(|v| v.status)
+                .map(|s| if s.is_good() { "GOOD" } else { "BAD" })
+                .unwrap_or("GOOD")
+                .to_string();
+            let (db_type, num, text, bool_text, raw_value, value) = match dv.and_then(|v| v.value.as_ref()) {
+                Some(v) => opcua_convert_variant(v, &point.data_type, point.scale, point.offset),
+                None => ("NULL".to_string(), None, None, None, Value::Null, Value::Null),
+            };
+            OpcuaReading {
+                property_code: point.property_code.clone(),
+                property_name: point.property_name.clone(),
+                node_id: point.node_id.clone(),
+                quality,
+                db_type,
+                num,
+                text,
+                bool_text,
+                raw_value,
+                value,
+                unit: point.unit.clone(),
+            }
+        })
+        .collect();
+    session.read().disconnect();
+    Ok(readings)
+}
+
+async fn opcua_points_list(conn: &mut PgConnection, auth: &AuthContext, device_id: i64) -> Result<Vec<Value>, sqlx::Error> {
+    let rows = util::rows(
+        conn,
+        "SELECT row_to_json(x)::text FROM (SELECT point_id AS \"pointId\", property_code AS \"propertyCode\", property_name AS \"propertyName\", \
+         node_id AS \"nodeId\", data_type AS \"dataType\", scale::text AS \"scale\", value_offset::text AS \"offset\", unit, enabled \
+         FROM iot_opcua_point WHERE tenant_id = $1 AND device_id = CAST($2 AS bigint) ORDER BY point_id) x",
+        &[util::opt(&auth.tenant_id), util::opt(device_id)],
+    )
+    .await?;
+    Ok(rows)
+}
+
+async fn opcua_config_get(conn: &mut PgConnection, auth: &AuthContext, device_id: i64) -> ApiResult<Value> {
+    let _ = device_by_id(conn, auth, device_id).await?;
+    let cfg = util::one(
+        conn,
+        "SELECT row_to_json(x)::text FROM (SELECT endpoint_url AS \"endpointUrl\", security_policy AS \"securityPolicy\", \
+         security_mode AS \"securityMode\", username, (password IS NOT NULL AND password <> '') AS \"hasPassword\", \
+         timeout_ms AS \"timeoutMs\", enabled FROM iot_opcua_device WHERE tenant_id = $1 AND device_id = CAST($2 AS bigint) LIMIT 1) x",
+        &[util::opt(&auth.tenant_id), util::opt(device_id)],
+    )
+    .await?;
+    let points = opcua_points_list(conn, auth, device_id).await.map_err(ApiError::from)?;
+    let configured = cfg.is_some();
+    let cfg = cfg.unwrap_or(Value::Null);
+    okv(json!({
+        "deviceId": device_id,
+        "configured": configured,
+        "endpointUrl": cfg.get("endpointUrl").cloned().unwrap_or(Value::Null),
+        "securityPolicy": cfg.get("securityPolicy").cloned().unwrap_or(Value::Null),
+        "securityMode": cfg.get("securityMode").cloned().unwrap_or(Value::Null),
+        "username": cfg.get("username").cloned().unwrap_or(Value::Null),
+        "hasPassword": cfg.get("hasPassword").cloned().unwrap_or(Value::Null),
+        "timeoutMs": cfg.get("timeoutMs").cloned().unwrap_or(Value::Null),
+        "enabled": cfg.get("enabled").cloned().unwrap_or(Value::Null),
+        "points": points,
+    }))
+}
+
+async fn opcua_config_put(conn: &mut PgConnection, auth: &AuthContext, device_id: i64, body: &Value) -> ApiResult<Value> {
+    let _ = device_by_id(conn, auth, device_id).await?;
+    let endpoint_url = body_str(body, &["endpointUrl", "endpoint_url"]).map(|s| s.trim().to_string()).unwrap_or_default();
+    if !endpoint_url.starts_with("opc.tcp://") {
+        return bad("OPC-UA endpointUrl 必须以 opc.tcp:// 开头");
+    }
+    let security_policy = body_str(body, &["securityPolicy", "security_policy"]).unwrap_or_else(|| "None".to_string());
+    let security_mode = body_str(body, &["securityMode", "security_mode"]).unwrap_or_else(|| "None".to_string());
+    if !security_policy.eq_ignore_ascii_case("None") || !security_mode.eq_ignore_ascii_case("None") {
+        return bad("当前 OPC-UA 客户端仅支持 SecurityPolicy=None / SecurityMode=None");
+    }
+    let username = body_str(body, &["username"]).filter(|s| !s.is_empty());
+    let password = body_str(body, &["password"]);
+    let timeout_ms = body_i64(body, &["timeoutMs", "timeout_ms"]).unwrap_or(5000).clamp(500, 60000);
+    let points = body.get("points").and_then(Value::as_array).cloned().unwrap_or_default();
+    if points.is_empty() {
+        return bad("OPC-UA points 不能为空");
+    }
+    if points.len() > 500 {
+        return bad("OPC-UA points 不能超过 500 个");
+    }
+    struct PointInput {
+        property_code: String,
+        property_name: Option<String>,
+        node_id: String,
+        data_type: String,
+        scale: String,
+        offset: String,
+        unit: Option<String>,
+    }
+    let mut parsed: Vec<PointInput> = Vec::new();
+    let mut seen = HashSet::new();
+    for item in &points {
+        let property_code = body_str(item, &["propertyCode", "property_code"]).unwrap_or_default().trim().to_string();
+        if property_code.is_empty() {
+            return bad("OPC-UA point propertyCode 不能为空");
+        }
+        if !seen.insert(property_code.clone()) {
+            return bad(format!("OPC-UA point propertyCode 重复: {property_code}"));
+        }
+        let node_id = body_str(item, &["nodeId", "node_id"]).unwrap_or_default().trim().to_string();
+        if node_id.is_empty() {
+            return bad(format!("OPC-UA point {property_code} nodeId 不能为空"));
+        }
+        let data_type = body_str(item, &["dataType", "data_type"]).map(|s| s.trim().to_ascii_uppercase()).unwrap_or_else(|| "AUTO".to_string());
+        if !["AUTO", "DOUBLE", "BOOL", "STRING"].contains(&data_type.as_str()) {
+            return bad(format!("OPC-UA point {property_code} dataType 仅支持 AUTO/DOUBLE/BOOL/STRING"));
+        }
+        let scale = item.get("scale").and_then(modbus_value_as_f64).unwrap_or(1.0);
+        let offset = item.get("offset").and_then(modbus_value_as_f64).unwrap_or(0.0);
+        if !scale.is_finite() || !offset.is_finite() {
+            return bad(format!("OPC-UA point {property_code} scale/offset 非法"));
+        }
+        parsed.push(PointInput {
+            property_code,
+            property_name: body_str(item, &["propertyName", "property_name"]),
+            node_id,
+            data_type,
+            scale: format!("{scale}"),
+            offset: format!("{offset}"),
+            unit: body_str(item, &["unit"]),
+        });
+    }
+    util::exec(
+        conn,
+        "INSERT INTO iot_opcua_device (tenant_id, device_id, endpoint_url, security_policy, security_mode, username, password, timeout_ms, enabled, create_time, update_time) \
+         VALUES ($1, CAST($2 AS bigint), $3, 'None', 'None', $4, $5, CAST($6 AS int), 1, now(), now()) \
+         ON CONFLICT (tenant_id, device_id) DO UPDATE SET endpoint_url = EXCLUDED.endpoint_url, security_policy = 'None', security_mode = 'None', \
+         username = EXCLUDED.username, password = EXCLUDED.password, timeout_ms = EXCLUDED.timeout_ms, enabled = 1, update_time = now()",
+        &[
+            util::opt(&auth.tenant_id),
+            util::opt(device_id),
+            util::opt(&endpoint_url),
+            username.clone(),
+            password.clone(),
+            util::opt(timeout_ms),
+        ],
+    )
+    .await?;
+    util::exec(
+        conn,
+        "DELETE FROM iot_opcua_point WHERE tenant_id = $1 AND device_id = CAST($2 AS bigint)",
+        &[util::opt(&auth.tenant_id), util::opt(device_id)],
+    )
+    .await?;
+    let mut next_point_id = util::next_id(conn, "iot_opcua_point", "point_id").await?;
+    for point in &parsed {
+        util::exec(
+            conn,
+            "INSERT INTO iot_opcua_point (point_id, tenant_id, device_id, property_code, property_name, node_id, data_type, scale, value_offset, unit, enabled, create_time, update_time) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, $7, CAST($8 AS numeric), CAST($9 AS numeric), $10, 1, now(), now())",
+            &[
+                util::opt(next_point_id),
+                util::opt(&auth.tenant_id),
+                util::opt(device_id),
+                util::opt(&point.property_code),
+                point.property_name.clone(),
+                util::opt(&point.node_id),
+                util::opt(&point.data_type),
+                util::opt(&point.scale),
+                util::opt(&point.offset),
+                point.unit.clone(),
+            ],
+        )
+        .await?;
+        next_point_id += 1;
+    }
+    let points = opcua_points_list(conn, auth, device_id).await.map_err(ApiError::from)?;
+    okv(json!({
+        "deviceId": device_id, "configured": true, "endpointUrl": endpoint_url,
+        "securityPolicy": "None", "securityMode": "None", "username": username,
+        "hasPassword": password.is_some(), "timeoutMs": timeout_ms, "enabled": true, "points": points,
+    }))
+}
+
+async fn opcua_poll(state: &AppState, conn: &mut PgConnection, auth: &AuthContext, device_id: i64, body: &Value) -> ApiResult<Value> {
+    let device = device_by_id(conn, auth, device_id).await?;
+    let Some(cfg) = util::one(
+        conn,
+        "SELECT row_to_json(x)::text FROM (SELECT endpoint_url AS \"endpointUrl\", security_policy AS \"securityPolicy\", \
+         security_mode AS \"securityMode\", username, password, timeout_ms AS \"timeoutMs\" FROM iot_opcua_device \
+         WHERE tenant_id = $1 AND device_id = CAST($2 AS bigint) AND enabled = 1 LIMIT 1) x",
+        &[util::opt(&auth.tenant_id), util::opt(device_id)],
+    )
+    .await? else {
+        return bad("该设备未配置 OPC-UA 采集，请先 PUT /api/v1/iot/device/{id}/opcua/config");
+    };
+    let endpoint_url = body_str(body, &["endpointUrl", "endpoint_url"])
+        .unwrap_or_else(|| cfg.get("endpointUrl").and_then(Value::as_str).unwrap_or("").to_string());
+    let security_policy = cfg.get("securityPolicy").and_then(Value::as_str).unwrap_or("None").to_string();
+    let security_mode = cfg.get("securityMode").and_then(Value::as_str).unwrap_or("None").to_string();
+    let username = cfg.get("username").and_then(Value::as_str).map(|s| s.to_string());
+    let password = cfg.get("password").and_then(Value::as_str).map(|s| s.to_string());
+    let timeout_ms = body_i64(body, &["timeoutMs", "timeout_ms"]).unwrap_or_else(|| cfg.get("timeoutMs").and_then(Value::as_i64).unwrap_or(5000)).clamp(500, 60000) as u64;
+    let points_json = opcua_points_list(conn, auth, device_id).await.map_err(ApiError::from)?;
+    let points_json: Vec<Value> = points_json.into_iter().filter(|p| p.get("enabled").and_then(Value::as_i64).unwrap_or(1) != 0).collect();
+    if points_json.is_empty() {
+        return bad("该设备没有启用的 OPC-UA 点位");
+    }
+    let specs: Vec<OpcuaPointSpec> = points_json
+        .iter()
+        .map(|p| OpcuaPointSpec {
+            property_code: p.get("propertyCode").and_then(Value::as_str).unwrap_or("").to_string(),
+            property_name: p.get("propertyName").and_then(Value::as_str).map(|s| s.to_string()),
+            node_id: p.get("nodeId").and_then(Value::as_str).unwrap_or("").to_string(),
+            data_type: p.get("dataType").and_then(Value::as_str).unwrap_or("AUTO").to_string(),
+            scale: p.get("scale").and_then(Value::as_str).and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0),
+            offset: p.get("offset").and_then(Value::as_str).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0),
+            unit: p.get("unit").and_then(Value::as_str).map(|s| s.to_string()),
+        })
+        .collect();
+    let device_code = device.get("deviceCode").and_then(Value::as_str).unwrap_or("").to_string();
+    let product_id = device.get("productId").and_then(Value::as_i64).unwrap_or(0);
+    let started = Instant::now();
+    let ep = endpoint_url.clone();
+    let sp = security_policy.clone();
+    let sm = security_mode.clone();
+    let us = username.clone();
+    let pw = password.clone();
+    let specs_for_task = specs.clone();
+    let result = tokio::time::timeout(
+        Duration::from_millis(timeout_ms),
+        tokio::task::spawn_blocking(move || opcua_read_blocking(&ep, &sp, &sm, us.as_deref(), pw.as_deref(), &specs_for_task)),
+    )
+    .await;
+    let readings = match result {
+        Ok(Ok(Ok(readings))) => readings,
+        Ok(Ok(Err(err))) => {
+            let _ = util::exec(
+                conn,
+                "UPDATE iot_device SET connection_status = 'OFFLINE', update_time = now() WHERE device_id = CAST($1 AS bigint) AND tenant_id = $2",
+                &[util::opt(device_id), util::opt(&auth.tenant_id)],
+            )
+            .await;
+            return bad(format!("OPC-UA 采集失败: {err}"));
+        }
+        Ok(Err(err)) => return bad(format!("OPC-UA 采集任务异常: {err}")),
+        Err(_) => {
+            let _ = util::exec(
+                conn,
+                "UPDATE iot_device SET connection_status = 'OFFLINE', update_time = now() WHERE device_id = CAST($1 AS bigint) AND tenant_id = $2",
+                &[util::opt(device_id), util::opt(&auth.tenant_id)],
+            )
+            .await;
+            return bad(format!("OPC-UA 采集超时（{timeout_ms}ms）"));
+        }
+    };
+    let mut items = Vec::new();
+    let mut tuples: Vec<(Value, String, Option<String>, Option<String>, Option<String>, Option<String>)> = Vec::new();
+    for reading in &readings {
+        let item = json!({
+            "propertyCode": reading.property_code,
+            "propertyName": reading.property_name,
+            "nodeId": reading.node_id,
+            "dataType": reading.db_type,
+            "rawValue": reading.raw_value,
+            "value": reading.value,
+            "quality": reading.quality,
+            "unit": reading.unit,
+        });
+        items.push(item.clone());
+        tuples.push((
+            item,
+            reading.db_type.clone(),
+            reading.num.clone(),
+            reading.text.clone(),
+            reading.bool_text.clone(),
+            reading.unit.clone(),
+        ));
+    }
+    let now = now_millis();
+    let day = (now / 86_400_000) as i32;
+    let receipt_id = format!("opcua-{:x}-{:x}", now, device_id);
+    let message_id = format!("opcua-poll-{now}");
+    let raw_payload = json!({"endpointUrl": endpoint_url, "readings": items}).to_string();
+    let model_version = device.get("firmwareVersion").and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or("opcua-v1").to_string();
+    let _ = persist_scada_readings(
+        conn,
+        auth,
+        device_id,
+        &device_code,
+        product_id,
+        "OPC_UA",
+        "ack/opcua",
+        &receipt_id,
+        &message_id,
+        &raw_payload,
+        &model_version,
+        now,
+        day,
+        &tuples,
+    )
+    .await?;
+    let _ = state;
+    okv(json!({
+        "deviceId": device_id, "deviceCode": device_code, "receiptId": receipt_id, "endpointUrl": endpoint_url,
+        "sourceProtocol": "OPC_UA", "collectedAtMs": now, "latencyMs": started.elapsed().as_millis() as i64,
+        "accepted": items.len(), "items": items,
+    }))
+}
+
+async fn persist_scada_readings(
+    conn: &mut PgConnection,
+    auth: &AuthContext,
+    device_id: i64,
+    device_code: &str,
+    product_id: i64,
+    source_protocol: &str,
+    ack_topic: &str,
+    receipt_id: &str,
+    message_id: &str,
+    raw_payload: &str,
+    model_version: &str,
+    now: i64,
+    day: i32,
+    readings: &[(Value, String, Option<String>, Option<String>, Option<String>, Option<String>)],
+) -> ApiResult<()> {
+    util::exec(
+        conn,
+        "INSERT INTO iot_ingress_receipt (receipt_id, tenant_id, device_id, message_id, payload_hash, model_version, raw_payload, \
+         source_protocol, ingest_mode, committed_at_ms, receive_day, ack_topic) \
+         VALUES ($1, $2, CAST($3 AS bigint), $4, md5($5), $6, $5, $7, 'LIVE', CAST($8 AS bigint), CAST($9 AS integer), $10)",
+        &[
+            util::opt(receipt_id),
+            util::opt(&auth.tenant_id),
+            util::opt(device_id),
+            util::opt(message_id),
+            util::opt(raw_payload),
+            util::opt(model_version),
+            util::opt(source_protocol),
+            util::opt(now),
+            util::opt(day),
+            util::opt(ack_topic),
+        ],
+    )
+    .await?;
+    let mut next_data_id = util::next_id(conn, "iot_device_data", "data_id").await?;
+    for (idx, (item, db_type, num, text, bool_text, unit)) in readings.iter().enumerate() {
+        let code = item.get("propertyCode").and_then(Value::as_str).unwrap_or("").to_string();
+        let name = item.get("propertyName").and_then(Value::as_str).unwrap_or("").to_string();
+        let quality = item.get("quality").and_then(Value::as_str).unwrap_or("GOOD").to_string();
+        let sample_id = util::scalar(
+            conn,
+            "SELECT (COALESCE(MAX(sample_id),0)+1)::text FROM iot_telemetry_sample WHERE receive_day = CAST($1 AS integer)",
+            &[util::opt(day)],
+        )
+        .await?
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(1);
+        util::exec(
+            conn,
+            "INSERT INTO iot_telemetry_sample (sample_id, receive_day, receipt_id, tenant_id, device_id, device_code, product_id, \
+             property_code, data_type, numeric_value, text_value, bool_value, unit, model_version, collect_time_ms, receive_time_ms, \
+             quality, source_protocol, ingest_mode) \
+             VALUES (CAST($1 AS bigint), CAST($2 AS integer), $3, $4, CAST($5 AS bigint), $6, CAST($7 AS bigint), $8, $9, \
+             CAST($10 AS numeric), $11, CAST($12 AS smallint), $13, $14, CAST($15 AS bigint), CAST($15 AS bigint), $16, $17, 'LIVE')",
+            &[
+                util::opt(sample_id),
+                util::opt(day),
+                util::opt(receipt_id),
+                util::opt(&auth.tenant_id),
+                util::opt(device_id),
+                util::opt(device_code),
+                util::opt(product_id),
+                util::opt(&code),
+                util::opt(db_type),
+                num.clone(),
+                text.clone(),
+                bool_text.clone(),
+                unit.clone(),
+                util::opt(model_version),
+                util::opt(now),
+                util::opt(&quality),
+                util::opt(source_protocol),
+            ],
+        )
+        .await?;
+        util::exec(
+            conn,
+            "INSERT INTO iot_telemetry_latest (tenant_id, device_id, property_code, sample_id, receive_day, receipt_id, device_code, \
+             product_id, data_type, numeric_value, text_value, bool_value, unit, model_version, collect_time_ms, receive_time_ms, \
+             quality, source_protocol, ingest_mode) \
+             VALUES ($1, CAST($2 AS bigint), $3, CAST($4 AS bigint), CAST($5 AS integer), $6, $7, CAST($8 AS bigint), $9, \
+             CAST($10 AS numeric), $11, CAST($12 AS smallint), $13, $14, CAST($15 AS bigint), CAST($15 AS bigint), $16, $17, 'LIVE') \
+             ON CONFLICT (tenant_id, device_id, property_code) DO UPDATE SET sample_id = EXCLUDED.sample_id, receive_day = EXCLUDED.receive_day, \
+             receipt_id = EXCLUDED.receipt_id, data_type = EXCLUDED.data_type, numeric_value = EXCLUDED.numeric_value, \
+             text_value = EXCLUDED.text_value, bool_value = EXCLUDED.bool_value, unit = EXCLUDED.unit, model_version = EXCLUDED.model_version, \
+             collect_time_ms = EXCLUDED.collect_time_ms, receive_time_ms = EXCLUDED.receive_time_ms, quality = EXCLUDED.quality, \
+             source_protocol = EXCLUDED.source_protocol, ingest_mode = EXCLUDED.ingest_mode",
+            &[
+                util::opt(&auth.tenant_id),
+                util::opt(device_id),
+                util::opt(&code),
+                util::opt(sample_id),
+                util::opt(day),
+                util::opt(receipt_id),
+                util::opt(device_code),
+                util::opt(product_id),
+                util::opt(db_type),
+                num.clone(),
+                text.clone(),
+                bool_text.clone(),
+                unit.clone(),
+                util::opt(model_version),
+                util::opt(now),
+                util::opt(&quality),
+                util::opt(source_protocol),
+            ],
+        )
+        .await?;
+        util::exec(
+            conn,
+            "INSERT INTO iot_device_data (data_id, tenant_id, device_id, device_code, property_code, property_name, data_type, numeric_value, \
+             text_value, bool_value, collect_time, receive_time, quality, source, source_msg_id, create_time, unit) \
+             VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, $6, $7, CAST($8 AS numeric), $9, CAST($10 AS smallint), \
+             to_timestamp(CAST($11 AS double precision) / 1000.0), now(), $12, $13, $14, now(), $15)",
+            &[
+                util::opt(next_data_id),
+                util::opt(&auth.tenant_id),
+                util::opt(device_id),
+                util::opt(device_code),
+                util::opt(&code),
+                util::opt(&name),
+                util::opt(db_type),
+                num.clone(),
+                text.clone(),
+                bool_text.clone(),
+                util::opt(now),
+                util::opt(&quality),
+                util::opt(source_protocol),
+                util::opt(format!("{receipt_id}-{idx}")),
+                unit.clone(),
+            ],
+        )
+        .await?;
+        next_data_id += 1;
+    }
+    util::exec(
+        conn,
+        "INSERT INTO iot_device_activity (tenant_id, device_id, last_report_ms, last_live_ms, last_backfill_ms, last_http_live_ms) \
+         VALUES ($1, CAST($2 AS bigint), CAST($3 AS bigint), CAST($3 AS bigint), 0, 0) \
+         ON CONFLICT (tenant_id, device_id) DO UPDATE SET last_report_ms = EXCLUDED.last_report_ms, last_live_ms = EXCLUDED.last_live_ms",
+        &[util::opt(&auth.tenant_id), util::opt(device_id), util::opt(now)],
+    )
+    .await?;
+    util::exec(
+        conn,
+        "UPDATE iot_device SET connection_status = 'ONLINE', last_online_time = now(), update_time = now() \
+         WHERE device_id = CAST($1 AS bigint) AND tenant_id = $2",
+        &[util::opt(device_id), util::opt(&auth.tenant_id)],
+    )
+    .await?;
+    Ok(axum::Json(ApiEnvelope::ok(())))
 }
 
 // ---------------- 路由分发 ----------------
@@ -2097,6 +3285,12 @@ async fn dispatch(
     let segs: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
     match (method, segs.as_slice()) {
         // ---- 设备 ----
+        ("GET", ["device", id, "modbus", "config"]) if id.parse::<i64>().is_ok() => modbus_config_get(conn, auth, id.parse::<i64>().unwrap_or(0)).await,
+        ("PUT", ["device", id, "modbus", "config"]) if id.parse::<i64>().is_ok() => modbus_config_put(conn, auth, id.parse::<i64>().unwrap_or(0), body).await,
+        ("POST", ["device", id, "modbus", "poll"]) if id.parse::<i64>().is_ok() => modbus_poll(state, conn, auth, id.parse::<i64>().unwrap_or(0), body).await,
+        ("GET", ["device", id, "opcua", "config"]) if id.parse::<i64>().is_ok() => opcua_config_get(conn, auth, id.parse::<i64>().unwrap_or(0)).await,
+        ("PUT", ["device", id, "opcua", "config"]) if id.parse::<i64>().is_ok() => opcua_config_put(conn, auth, id.parse::<i64>().unwrap_or(0), body).await,
+        ("POST", ["device", id, "opcua", "poll"]) if id.parse::<i64>().is_ok() => opcua_poll(state, conn, auth, id.parse::<i64>().unwrap_or(0), body).await,
         ("GET", ["device", id, "latest"]) if id.parse::<i64>().is_ok() => device_latest(conn, auth, id.parse::<i64>().unwrap_or(0)).await,
         ("GET", ["device", id, "status"]) if id.parse::<i64>().is_ok() => device_status(conn, auth, id.parse::<i64>().unwrap_or(0)).await,
         ("GET", ["device", id, "data"]) if id.parse::<i64>().is_ok() => device_data(conn, auth, id.parse::<i64>().unwrap_or(0), q).await,
@@ -2332,6 +3526,8 @@ pub async fn maybe(
     let rel = path.strip_prefix("/api/v1/iot/")?;
     let segs: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
     let handled = match segs.as_slice() {
+        ["device", id, "modbus", sub @ ("config" | "poll")] => id.parse::<i64>().is_ok(),
+        ["device", id, "opcua", sub @ ("config" | "poll")] => id.parse::<i64>().is_ok(),
         ["device", id, sub] if id.parse::<i64>().is_ok() => matches!(*sub, "latest" | "status" | "data" | "realtime" | "resetSecret" | "ops" | "lifecycle" | "mesLink" | "snapshot" | "modelVersion"),
         ["device", "export"] => true,
         ["deviceGroup", _, "deviceIds"] => segs[1].parse::<i64>().is_ok(),

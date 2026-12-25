@@ -3,7 +3,10 @@
 覆盖支付订单 CRUD/导出、支付链接、免登录支付/退款回调、查询、退款，以及发票 CRUD/导出。
 用法：python3 backend/tools/phase48_test.py
 """
+import hashlib
+import hmac
 import json
+import os
 import subprocess
 import time
 import urllib.error
@@ -16,6 +19,12 @@ TENANT = "000000"
 P = 0
 F = 0
 SUF = str(int(time.time()) % 1000000)
+PAY_SECRET = os.environ.get("HEDE_ERP_PAY_GATEWAY_SECRET", "hede_ERP-pay-callback-dev-secret")
+
+
+def notify_url(channel, order_no, kind="pay"):
+    sign = hmac.new(PAY_SECRET.encode(), f"notify|{channel}|{order_no}|{kind}".encode(), hashlib.sha256).hexdigest()
+    return f"/api/v1/pay/{channel}/notify?orderNumber={urllib.parse.quote(str(order_no))}&type={kind}&sign={sign}"
 
 
 def call(path, method="GET", body=None, token=None):
@@ -111,7 +120,7 @@ def main():
     check("支付状态查询（待支付）", ok(r) and data(r).get("orderStatus") == "待支付", r)
     r = call(f"/api/v1/pay/refund/{ON}", "POST", {}, token=token)
     check("未支付订单拒绝退款", r[0] == 400 or r[1].get("ok") is False, r)
-    r = call(f"/api/v1/pay/alipay/notify?orderNumber={urllib.parse.quote(ON)}&type=pay")
+    r = call(notify_url("alipay", ON, "pay"))
     check("支付回调免登录成功", r[0] == 200 and "success" in str(r[1]), r)
     r = call(f"/api/v1/pay/query/{ON}", "POST", {}, token=token)
     check("回调后订单已支付", ok(r) and data(r).get("orderStatus") == "已支付" and data(r).get("payTime"), r)
@@ -121,7 +130,7 @@ def main():
     check("重复退款拒绝", r[0] == 400 or r[1].get("ok") is False, r)
     r = call(f"/api/v1/pay/alipay/url/{ON}", token=token)
     check("已退款订单禁止再次支付", r[0] == 400 or r[1].get("ok") is False, r)
-    r = call("/api/v1/pay/alipay/notify?orderNumber=NOTEXIST48")
+    r = call(notify_url("alipay", "NOTEXIST48", "pay"))
     check("未知订单回调返回 fail", r[0] == 200 and "fail" in str(r[1]), r)
     r = call("/api/v1/pay/alipay/url/NOTEXIST48", token=token)
     check("未知订单支付链接 404", r[0] == 404, r)
@@ -130,11 +139,11 @@ def main():
     r = call("/api/v1/pay/order", "POST", {"orderContent": "退款回调订单48", "totalAmount": 88, "payType": "wechat"}, token=token)
     OID2, ON2 = data(r).get("orderId"), data(r).get("orderNumber")
     check("第二订单创建", ok(r) and OID2 and ON2, r)
-    r = call(f"/api/v1/pay/wechat/notify?orderNumber={urllib.parse.quote(ON2)}&type=pay")
+    r = call(notify_url("wechat", ON2, "pay"))
     check("微信支付回调", r[0] == 200 and "success" in str(r[1]), r)
     r = call(f"/api/v1/pay/query/{ON2}", "POST", {}, token=token)
     check("微信回调后已支付", ok(r) and data(r).get("orderStatus") == "已支付", r)
-    r = call(f"/api/v1/pay/wechat/notify?orderNumber={urllib.parse.quote(ON2)}&type=refund")
+    r = call(notify_url("wechat", ON2, "refund"))
     check("退款回调", r[0] == 200 and "success" in str(r[1]), r)
     r = call(f"/api/v1/pay/query/{ON2}", "POST", {}, token=token)
     check("退款回调后已退款", ok(r) and data(r).get("orderStatus") == "已退款", r)

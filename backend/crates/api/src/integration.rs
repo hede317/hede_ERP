@@ -55,7 +55,7 @@ async fn require_api_key(req: Request, next: Next) -> Response {
 
 /// Webhook 目标地址 SSRF 防护：只允许 http/https 公网地址；回环/私网/链路本地默认拒绝，
 /// 可用 HEDE_ERP_WEBHOOK_ALLOW_PRIVATE=true 在可信内网放开。
-fn webhook_url_allowed(url: &str) -> bool {
+pub(crate) fn webhook_url_allowed(url: &str) -> bool {
     if std::env::var("HEDE_ERP_WEBHOOK_ALLOW_PRIVATE").as_deref() == Ok("true") {
         return true;
     }

@@ -336,6 +336,7 @@ def main():
     psql(f"DELETE FROM ai_engineering_device WHERE device_id IN (CAST('{device_id}' AS bigint), CAST('{dev2}' AS bigint));")
     psql(f"DELETE FROM ai_chat_attachment WHERE attachment_id = '{att_id}';")
     if ocr_doc_id:
+        psql(f"DELETE FROM ai_knowledge_chunk WHERE tenant_id = '{TENANT}' AND document_id = CAST('{ocr_doc_id}' AS bigint);")
         psql(f"DELETE FROM ai_knowledge_document WHERE id = CAST('{ocr_doc_id}' AS bigint);")
 
     print(f"\nDay 49 result: {P} passed, {F} failed")

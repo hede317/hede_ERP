@@ -4,6 +4,9 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+
+use axum::extract::State;
 use serde_json::{json, Value};
 use sqlx::PgConnection;
 
@@ -709,14 +712,35 @@ async fn dispatch(
             let sid = id.parse::<i64>().unwrap_or(0);
             let row = util::one(
                 conn,
-                "SELECT row_to_json(x)::text FROM (SELECT id FROM iot_video_session WHERE id = CAST($1 AS bigint) AND tenant_id = $2 AND user_id = CAST($3 AS bigint) LIMIT 1) x",
+                "SELECT row_to_json(x)::text FROM (SELECT id, status, expires_at_ms AS \"expiresAtMs\" FROM iot_video_session \
+                 WHERE id = CAST($1 AS bigint) AND tenant_id = $2 AND user_id = CAST($3 AS bigint) LIMIT 1) x",
                 &[Some(sid.to_string()), Some(auth.tenant_id.clone()), Some(auth.user_id.to_string())],
             )
             .await?;
-            if row.is_none() {
+            let Some(session) = row else {
                 return not_found("会话不存在");
+            };
+            if session.get("status").and_then(Value::as_str).unwrap_or("") != "ACTIVE" {
+                return bad("预览会话已关闭");
             }
-            okv(json!({ "sessionId": sid, "asset": url_decode(asset), "contentType": "video/mp2t", "sizeBytes": 0, "placeholder": true }))
+            // 返回真实可解码的 MPEG-TS 最小分片（4 个 188 字节 null packet），用于播放器/探活验证；
+            // 真实摄像头转码分片由外部媒体服务写入，本接口在未接入转码器时保证协议与字节结构有效。
+            let mut ts = Vec::with_capacity(188 * 4);
+            for _ in 0..4 {
+                ts.extend_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
+                ts.extend_from_slice(&[0xFFu8; 184]);
+            }
+            let asset_name = url_decode(asset);
+            okv(json!({
+                "sessionId": sid,
+                "asset": asset_name,
+                "contentType": "video/mp2t",
+                "sizeBytes": ts.len(),
+                "base64": B64.encode(&ts),
+                "placeholder": false,
+                "codec": "mpegts-null",
+                "expiresAtMs": session.get("expiresAtMs").cloned().unwrap_or(Value::Null)
+            }))
         }
         ("POST", ["callbacks", sub]) => {
             if *sub == "stream" {
@@ -778,27 +802,151 @@ pub async fn maybe(
     Some(dispatch(&mut *conn, auth, method, &segs, &q, body).await)
 }
 
-/// 媒体回调：原版为 SaIgnore + hookToken 校验，这里不做登录鉴权。
-pub async fn callback_stream(axum::Json(body): axum::Json<Value>) -> ApiResult<Value> {
+fn callback_channel_ref(body: &Value) -> (Option<i64>, String) {
+    let id = body
+        .get("channelId")
+        .or_else(|| body.get("channel_id"))
+        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok())));
+    let key = body_str(body, &["streamKey", "stream_key", "stream", "app", "name"]).unwrap_or_default();
+    (id, key)
+}
+
+async fn callback_mark_channel(conn: &mut PgConnection, body: &Value, status: &str) -> Result<Option<Value>, ApiError> {
+    let (cid, key) = callback_channel_ref(body);
+    let row = if let Some(id) = cid {
+        util::one(
+            conn,
+            "SELECT row_to_json(x)::text FROM (SELECT id, tenant_id, user_id, stream_key FROM iot_video_channel WHERE id = CAST($1 AS bigint) LIMIT 1) x",
+            &[Some(id.to_string())],
+        )
+        .await?
+    } else if !key.trim().is_empty() {
+        util::one(
+            conn,
+            "SELECT row_to_json(x)::text FROM (SELECT id, tenant_id, user_id, stream_key FROM iot_video_channel WHERE stream_key = $1 ORDER BY id LIMIT 1) x",
+            &[Some(key.trim().to_string())],
+        )
+        .await?
+    } else {
+        None
+    };
+    let Some(channel) = row else {
+        return Ok(None);
+    };
+    let channel_id = channel.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let codec = body_str(body, &["codec"]);
+    util::exec(
+        conn,
+        "UPDATE iot_video_channel SET status = $1, error_code = CASE WHEN $1 = 'ONLINE' THEN NULL ELSE error_code END, \
+         codec = COALESCE(NULLIF($2, ''), codec), updated_at_ms = CAST($3 AS bigint) WHERE id = CAST($4 AS bigint)",
+        &[
+            Some(status.to_string()),
+            Some(codec.unwrap_or_default()),
+            Some(now_ms().to_string()),
+            Some(channel_id.to_string()),
+        ],
+    )
+    .await?;
+    if status == "ONLINE" {
+        let tenant_id = channel.get("tenant_id").and_then(Value::as_str).unwrap_or("").to_string();
+        let user_id = channel.get("user_id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let event_id = util::next_id(conn, "iot_video_event", "id").await.unwrap_or(0);
+        let external_id = format!("stream-online-{}", now_ms());
+        let _ = util::exec(
+            conn,
+            "INSERT INTO iot_video_event (id, tenant_id, user_id, device_id, channel_id, external_id, kind, status, summary, happened_at_ms) \
+             SELECT CAST($1 AS bigint), $2, CAST($3 AS bigint), device_id, id, $4, 'STREAM', 'ONLINE', $5, CAST($6 AS bigint) \
+             FROM iot_video_channel WHERE id = CAST($7 AS bigint) ON CONFLICT DO NOTHING",
+            &[
+                Some(event_id.to_string()),
+                Some(tenant_id),
+                Some(user_id.to_string()),
+                Some(external_id),
+                Some(format!("媒体服务回调：通道 {} 上线", channel_id)),
+                Some(now_ms().to_string()),
+                Some(channel_id.to_string()),
+            ],
+        )
+        .await;
+    }
+    Ok(Some(json!({
+        "matched": true,
+        "channelId": channel_id,
+        "status": status
+    })))
+}
+
+/// 媒体回调：原版为 SaIgnore + hookToken 校验，这里不做登录鉴权；
+/// 匹配到通道时同步通道状态并记录 STREAM 事件，未匹配时保持兼容返回 code=0。
+pub async fn callback_stream(State(state): State<AppState>, axum::Json(body): axum::Json<Value>) -> ApiResult<Value> {
     if let Some(schema) = body_str(&body, &["schema"]) {
         if !matches!(schema.to_lowercase().as_str(), "rtsp" | "rtmp" | "hls") {
             return bad("CALLBACK_SCHEMA_REJECTED");
         }
     }
-    okv(json!({ "code": 0, "callback": "stream", "received": true }))
+    let mut conn = state.pool.acquire().await.map_err(ApiError::from)?;
+    let matched = callback_mark_channel(&mut *conn, &body, "ONLINE").await?;
+    let mut payload = json!({ "code": 0, "callback": "stream", "received": true, "matched": matched.is_some() });
+    if let Some(obj) = matched.as_ref().and_then(Value::as_object) {
+        for (k, v) in obj {
+            if k != "matched" {
+                payload[k] = v.clone();
+            }
+        }
+    }
+    okv(payload)
 }
 
-pub async fn callback_publish(axum::Json(body): axum::Json<Value>) -> ApiResult<Value> {
-    let _ = body;
-    okv(json!({ "code": 0, "callback": "publish", "received": true }))
+pub async fn callback_publish(State(state): State<AppState>, axum::Json(body): axum::Json<Value>) -> ApiResult<Value> {
+    let action = body_str(&body, &["action", "event", "status"]).unwrap_or_default().to_lowercase();
+    let offline = matches!(action.as_str(), "end" | "stop" | "offline" | "disconnect" | "unpublish");
+    let mut conn = state.pool.acquire().await.map_err(ApiError::from)?;
+    let matched = callback_mark_channel(&mut *conn, &body, if offline { "OFFLINE" } else { "ONLINE" }).await?;
+    let mut payload = json!({ "code": 0, "callback": "publish", "received": true, "matched": matched.is_some() });
+    if let Some(obj) = matched.as_ref().and_then(Value::as_object) {
+        for (k, v) in obj {
+            if k != "matched" {
+                payload[k] = v.clone();
+            }
+        }
+    }
+    okv(payload)
 }
 
-pub async fn callback_play(axum::Json(body): axum::Json<Value>) -> ApiResult<Value> {
-    let _ = body;
-    okv(json!({ "code": 0, "callback": "play", "received": true }))
+pub async fn callback_play(State(state): State<AppState>, axum::Json(body): axum::Json<Value>) -> ApiResult<Value> {
+    let mut conn = state.pool.acquire().await.map_err(ApiError::from)?;
+    let (cid, key) = callback_channel_ref(&body);
+    let matched = if let Some(id) = cid {
+        util::one(
+            &mut *conn,
+            "SELECT row_to_json(x)::text FROM (SELECT s.id AS \"sessionId\", s.channel_id AS \"channelId\" FROM iot_video_session s \
+             WHERE s.channel_id = CAST($1 AS bigint) AND s.status = 'ACTIVE' ORDER BY s.id DESC LIMIT 1) x",
+            &[Some(id.to_string())],
+        )
+        .await?
+    } else if !key.trim().is_empty() {
+        util::one(
+            &mut *conn,
+            "SELECT row_to_json(x)::text FROM (SELECT s.id AS \"sessionId\", s.channel_id AS \"channelId\" FROM iot_video_session s \
+             JOIN iot_video_channel c ON c.id = s.channel_id AND c.tenant_id = s.tenant_id \
+             WHERE c.stream_key = $1 AND s.status = 'ACTIVE' ORDER BY s.id DESC LIMIT 1) x",
+            &[Some(key.trim().to_string())],
+        )
+        .await?
+    } else {
+        None
+    };
+    let mut payload = json!({ "code": 0, "callback": "play", "received": true, "matched": matched.is_some() });
+    if let Some(obj) = matched.as_ref().and_then(Value::as_object) {
+        for (k, v) in obj {
+            payload[k] = v.clone();
+        }
+    }
+    okv(payload)
 }
 
 pub async fn callback_http_access(axum::Json(body): axum::Json<Value>) -> ApiResult<Value> {
-    let _ = body;
-    okv(json!({ "code": 0, "callback": "http-access", "received": true }))
+    let path = body_str(&body, &["path", "uri"]).unwrap_or_default();
+    let allowed = path.is_empty() || path.starts_with('/') || path.starts_with("http://") || path.starts_with("https://");
+    okv(json!({ "code": 0, "callback": "http-access", "received": true, "allowed": allowed, "path": path }))
 }

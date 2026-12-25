@@ -1935,3 +1935,46 @@ td.actions-cell .btn-link + .btn-link {
   margin-inline-start: auto;
   margin-inline-end: 0;
 }
+
+/* Report dashboard drag-and-drop designer */
+.rd-shell { display: grid; grid-template-columns: 230px minmax(0, 1fr) 290px; gap: 14px; align-items: start; }
+.rd-side, .rd-props { min-width: 0; }
+.rd-list { display: flex; flex-direction: column; gap: 6px; padding: 10px; max-height: 70vh; overflow: auto; }
+.rd-main { min-width: 0; padding: 12px; }
+.rd-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.rd-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rd-meta .input { width: 150px; }
+.rd-meta .rd-code { width: 120px; }
+.rd-add-type { width: auto !important; min-width: 130px; }
+.rd-canvas-wrap { overflow: auto; border: 1px solid var(--border, #e2e8f0); border-radius: 10px; background: var(--surface, #fff); }
+.rd-canvas { position: relative; min-height: 420px; margin: 6px; background-image: linear-gradient(to right, rgba(148,163,184,.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,.12) 1px, transparent 1px); background-size: 48px 48px; direction: ltr; }
+.rd-widget { position: absolute; display: flex; flex-direction: column; background: var(--surface, #fff); border: 1px solid var(--border, #cbd5e1); border-radius: 9px; box-shadow: 0 2px 8px rgba(15, 23, 42, .06); overflow: hidden; user-select: none; touch-action: none; }
+.rd-widget.is-selected { border-color: var(--primary, #2563eb); box-shadow: 0 0 0 2px rgba(37, 99, 235, .22); z-index: 5; }
+.rd-widget-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 9px; background: rgba(148, 163, 184, .14); cursor: grab; font-size: 12px; font-weight: 600; }
+.rd-widget-head:active { cursor: grabbing; }
+.rd-widget-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-widget-type { font-weight: 500; opacity: .65; white-space: nowrap; }
+.rd-widget-body { flex: 1; min-height: 0; padding: 8px; overflow: auto; }
+.rd-widget-placeholder { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted, #64748b); }
+.rd-widget-placeholder strong { font-size: 14px; color: var(--text, #0f172a); text-transform: uppercase; }
+.rd-widget-text { white-space: pre-wrap; font-size: 13px; line-height: 1.45; }
+.rd-widget-resize { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, var(--primary, #2563eb) 50%); opacity: .65; touch-action: none; }
+.rd-canvas-hint { position: absolute; left: 10px; bottom: 6px; font-size: 11px; color: var(--muted, #94a3b8); pointer-events: none; direction: ltr; }
+.rd-props-body { padding: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 72vh; overflow: auto; }
+.rd-field { display: flex; flex-direction: column; gap: 3px; }
+.rd-grid-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rd-grid-inputs .rd-field { min-width: 0; }
+.rd-duplicate { align-self: flex-start; }
+.rd-preview { margin-top: 14px; }
+.rd-preview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 8px; }
+.rd-preview-card { border: 1px solid var(--border, #e2e8f0); border-radius: 10px; padding: 10px; background: var(--surface, #fff); min-width: 0; }
+.rd-preview-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; margin-bottom: 8px; }
+.rd-preview-kpi { display: flex; flex-direction: column; gap: 2px; }
+.rd-preview-kpi strong { font-size: 26px; line-height: 1.1; }
+.rd-preview-text { white-space: pre-wrap; font-size: 13px; }
+.rd-bars { display: flex; align-items: flex-end; gap: 4px; height: 150px; padding-top: 16px; direction: ltr; }
+.rd-bar-col { flex: 1; min-width: 8px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; font-size: 10px; overflow: hidden; }
+.rd-bar { width: 100%; max-width: 34px; background: linear-gradient(180deg, #60a5fa, #2563eb); border-radius: 3px 3px 0 0; }
+.rd-bar-val { color: var(--muted, #64748b); white-space: nowrap; }
+.rd-bar-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted, #64748b); }
+@media (max-width: 1100px) { .rd-shell { grid-template-columns: 1fr; } .rd-list { max-height: 180px; } }

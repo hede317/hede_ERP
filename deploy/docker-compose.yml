@@ -1,0 +1,77 @@
+# hede_ERP Day 188 生产级依赖栈（PostgreSQL + pgvector / Redis / MinIO / Mosquitto）
+# 用法：
+#   1. cp .env.example .env 并修改其中的密码与密钥
+#   2. 生成 Mosquitto 密码文件（见 deploy/README.md）
+#   3. docker compose -f deploy/docker-compose.yml --env-file .env up -d
+# 应用（hede_ERP_server）不在本 compose 内，按 deploy/README.md 使用同一份 .env 启动。
+name: hede-erp
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: hede-erp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hede_ERP}
+      POSTGRES_USER: ${POSTGRES_USER:-hede_ERP}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hede_ERP_dev}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hede_ERP} -d ${POSTGRES_DB:-hede_ERP}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: hede-erp-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-ruoyi123}"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-ruoyi123} ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    container_name: hede-erp-minio
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: hede-erp-mqtt
+    restart: unless-stopped
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/passwd:/mosquitto/config/passwd:ro
+      - mosquittodata:/mosquitto/data
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  mosquittodata:

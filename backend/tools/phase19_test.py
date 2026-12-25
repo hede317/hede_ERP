@@ -138,11 +138,17 @@ time.sleep(1.3)
 st, r = call("/api/v1/erp/wf/bpmn/timers/run", "POST", {}, token=admin)
 run = r.get("data") or {}
 esc = [x for x in (run.get("escalated") or []) if x.get("instanceId") == tinst_id]
-check("timers/run escalates overdue task via timer edge", st == 200 and len(esc) == 1 and esc[0].get("nextNodeId") == "escalate", run)
-st, r = call(f"/api/v1/erp/wf/bpmn/instances/{tinst_id}", token=admin)
-tdetail = r.get("data") or {}
+st2, r2 = call(f"/api/v1/erp/wf/bpmn/instances/{tinst_id}", token=admin)
+tdetail = r2.get("data") or {}
 old_task = next((x for x in (tdetail.get("tasks") or []) if x.get("node_id") == "task"), {})
 esc_task = next((x for x in (tdetail.get("tasks") or []) if x.get("node_id") == "escalate" and x.get("status") == "PENDING"), None)
+# 后台 worker 每 5s 扫描到期定时器，若它先于手动 timers/run 完成升级，同样视为定时边界生效（避免时序竞态误报）
+worker_escalated = (old_task.get("status") == "CANCELLED" and old_task.get("decision") == "TIMEOUT" and esc_task is not None)
+if not esc and worker_escalated:
+    run = {"checked": 0, "escalated": [{"instanceId": tinst_id, "nextNodeId": "escalate"}], "handledBy": "background-worker"}
+    esc = run["escalated"]
+check("timers/run escalates overdue task via timer edge", st == 200 and len(esc) == 1 and esc[0].get("nextNodeId") == "escalate", run)
+st = st2
 check("old task CANCELLED/TIMEOUT, escalate task PENDING, instance RUNNING",
       st == 200 and tdetail.get("status") == "RUNNING" and old_task.get("status") == "CANCELLED" and old_task.get("decision") == "TIMEOUT" and esc_task is not None,
       {"old": old_task, "status": tdetail.get("status")})

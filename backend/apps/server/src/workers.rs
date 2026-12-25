@@ -77,12 +77,23 @@ pub fn spawn_mqtt_worker(pool: PgPool) {
     let broker = std::env::var("MQTT_BROKER_URL")
         .unwrap_or_else(|_| "tcp://127.0.0.1:18883".to_string());
     let topic = std::env::var("MQTT_TOPIC").unwrap_or_else(|_| "hede_ERP/iot/#".to_string());
+    let client_id = std::env::var("MQTT_CLIENT_ID").unwrap_or_else(|_| "hede_ERP-bridge".to_string());
+    let username = std::env::var("MQTT_USERNAME").ok().filter(|v| !v.trim().is_empty());
+    let password = std::env::var("MQTT_PASSWORD").ok().filter(|v| !v.is_empty());
+    let clean_session = std::env::var("MQTT_CLEAN_SESSION")
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
     let (host, port) = parse_broker(&broker);
 
     tokio::spawn(async move {
         loop {
-            let mut options = rumqttc::MqttOptions::new("hede_ERP-bridge", host.clone(), port);
+            let mut options = rumqttc::MqttOptions::new(client_id.clone(), host.clone(), port);
             options.set_keep_alive(Duration::from_secs(30));
+            // 默认 clean_session=false：由 Broker 保存订阅与离线 QoS1 消息，后端重启后自动补收。
+            options.set_clean_session(clean_session);
+            if let Some(user) = &username {
+                options.set_credentials(user.clone(), password.clone().unwrap_or_default());
+            }
             let (client, mut eventloop) = rumqttc::AsyncClient::new(options, 64);
 
             loop {
@@ -116,16 +127,22 @@ pub fn spawn_mqtt_worker(pool: PgPool) {
                             .get("value")
                             .and_then(|value| serde_json::from_value::<Decimal>(value.clone()).ok());
                         let input = integration::IotIngest {
-                            device_code,
+                            device_code: device_code.clone(),
                             metric: Some(metric),
                             value,
-                            payload: Some(json),
+                            payload: Some(json.clone()),
                             tenant_id: None,
                             source: Some("MQTT".to_string()),
                         };
                         match integration::insert_telemetry(&pool, input, "MQTT", hede_ERP_api::locale::resolve(&Default::default(), None)).await {
                             Ok(row) => tracing::info!(id = row.id, device = %row.device_code, "MQTT telemetry stored"),
                             Err(err) => tracing::warn!(%err, "MQTT telemetry insert failed"),
+                        }
+                        // 同时桥接到 hede_ERP IoT 核心遥测表（仅当设备已登记在 iot_device）。
+                        match hede_ERP_api::iot_core::ingest_mqtt_payload(&pool, &device_code, &json).await {
+                            Ok(Some(_)) => tracing::info!(device = %device_code, "MQTT telemetry bridged into IoT core"),
+                            Ok(None) => {}
+                            Err(err) => tracing::warn!(%err, "MQTT IoT core bridge failed"),
                         }
                     }
                     Ok(_) => {}

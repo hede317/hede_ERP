@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""全量 phase 回归执行器：顺序运行 phase2 ~ phase184，汇总 PASS/FAIL。
+"""全量 phase 回归执行器：顺序运行 phase2 ~ phase188，汇总 PASS/FAIL。
 
 用法：python3 backend/tools/run_all_phase_tests.py [--from 2] [--to 93] [--fail-fast]
 每个脚本独立子进程执行，兼容各脚本不同的前置数据与输出格式。
@@ -36,7 +36,7 @@ def parse_counts(text):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--from", dest="start", type=int, default=2)
-    ap.add_argument("--to", dest="end", type=int, default=184)
+    ap.add_argument("--to", dest="end", type=int, default=188)
     ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("--timeout", type=int, default=120)
     args = ap.parse_args()
@@ -63,7 +63,7 @@ def main():
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                timeout=args.timeout,
+                timeout=max(args.timeout, 260) if n == 188 else args.timeout,
                 cwd=ROOT,
                 env={**os.environ, "PATH": "/opt/homebrew/bin:" + os.environ.get("PATH", "")},
             )

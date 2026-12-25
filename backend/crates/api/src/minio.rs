@@ -152,6 +152,17 @@ pub fn authorization_header(
     payload_sha256: &str,
     timestamp: &str,
 ) -> String {
+    authorization_header_path(config, method, &format!("/{}/{}", config.bucket, key), payload_sha256, timestamp)
+}
+
+/// 对任意 canonical URI（桶级 `/bucket` 或对象级 `/bucket/key`）生成 SigV4 Authorization。
+pub fn authorization_header_path(
+    config: &MinioConfig,
+    method: &str,
+    canonical_uri: &str,
+    payload_sha256: &str,
+    timestamp: &str,
+) -> String {
     let host = config
         .endpoint
         .trim_start_matches("http://")
@@ -162,7 +173,6 @@ pub fn authorization_header(
         .to_string();
     let date = &timestamp[..8];
     let scope = format!("{date}/{}/s3/aws4_request", config.region);
-    let canonical_uri = format!("/{}/{}", config.bucket, key);
     let canonical_headers = format!(
         "host:{host}\nx-amz-content-sha256:{payload_sha256}\nx-amz-date:{timestamp}\n"
     );
@@ -187,6 +197,36 @@ pub fn authorization_header(
 
 fn object_url(config: &MinioConfig, key: &str) -> String {
     format!("{}/{}/{}", config.endpoint, config.bucket, key)
+}
+
+fn bucket_url(config: &MinioConfig) -> String {
+    format!("{}/{}", config.endpoint, config.bucket)
+}
+
+/// 桶不存在时自动创建（MinIO/S3 幂等；已存在返回 409 也视为成功）。
+pub async fn ensure_bucket_with_config(config: &MinioConfig) -> Result<(), String> {
+    let timestamp = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+    let payload_hash = hex(&sha256(b""));
+    let canonical_uri = format!("/{}", config.bucket);
+    let auth = authorization_header_path(config, "PUT", &canonical_uri, &payload_hash, &timestamp);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|err| err.to_string())?;
+    let response = client
+        .request(reqwest::Method::PUT, bucket_url(config))
+        .header("x-amz-date", &timestamp)
+        .header("x-amz-content-sha256", &payload_hash)
+        .header("Authorization", auth)
+        .send()
+        .await
+        .map_err(|err| err.to_string())?;
+    let status = response.status();
+    if status.is_success() || status.as_u16() == 409 {
+        Ok(())
+    } else {
+        Err(format!("minio create bucket {} {}", status, response.text().await.unwrap_or_default()))
+    }
 }
 
 async fn request(
@@ -216,6 +256,7 @@ async fn request(
 }
 
 pub async fn put_with_config(config: &MinioConfig, key: &str, bytes: &[u8]) -> Result<(), String> {
+    ensure_bucket_with_config(config).await?;
     let response = request(config, reqwest::Method::PUT, key, bytes.to_vec()).await?;
     if response.status().is_success() {
         Ok(())
@@ -391,7 +432,8 @@ mod tests {
         delete_with_config(&config, "demo.txt").await.unwrap();
         assert!(get_with_config(&config, "demo.txt").await.is_err());
         let seen = auths.lock().await.clone();
-        assert_eq!(seen.len(), 4);
+        // put_with_config 上传前先 PUT 桶自动建桶（幂等，已存在返回 200/409），故共 5 次签名请求
+        assert_eq!(seen.len(), 5);
         assert!(seen.iter().all(|a| a.starts_with("AWS4-HMAC-SHA256 Credential=minioadmin/")));
         server.abort();
     }

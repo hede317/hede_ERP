@@ -1,5 +1,13 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 188 / 生产级深水项（2026-12-25）：pgvector（迁移 089：`embedding_vec`/`embedding_vec_1536`/HNSW 索引，检索返回 `vectorStore=pgvector`）；Redis pubsub 跨实例 IM SSE（8082+8083 实测 17ms 送达）；MinIO/S3 客户端自动建桶与上传下载删除（本机以 S3 兼容 RustFS 容器联调，官方 MinIO 镜像拉取受限；compose 已提供 MinIO 服务）；Modbus TCP 真实采集与模拟器（6 点位）、OPC-UA 真实客户端与模拟器（5 节点，当前仅 None 安全策略）；外部 MQTT（用户名密码+持久会话）桥接 IoT 核心；支付宝电脑网站支付 RSA2 下链/异步通知验签、微信 APIv3 Native 下单签名/回调验签+AES-256-GCM 解密（自签密钥+mock 网关验证，未做真实商户生产交易）；新增 `deploy/docker-compose.yml`、`.env.example`、迁移 092（4 张新表六语言词条，业务表 678→682）、`phase188_test.py` 69/0、`phase184_test.py` 56/0；全量 phase2–188 **182 suites / 6,944 passed / 0 failed（656.7s）**，`cargo test` 24/0、`smoke_test.py` 50/0、`e2e_i18n_meta.py` 23/0、`e2e_tables_ux.py` 14/0、`e2e_report_dashboard.py` 22/0、`e2e_original_routes.py` 8/0、`e2e_all_menu_routes.py` 748/0、`i18n_audit.py` keys=1353 missing=0。Day 186/187 之前记录：`phase187_test.py` 41/0、`e2e_report_dashboard.py` 22/0、全量 181 suites/6,820 passed/0 failed。
+
+> Day 186 / 187 / 六语言补齐、报表拖拽设计器、Embedding 网关与支付 RSA2（2026-12-25）：158 个 `prd.*` 后端词条六语言补齐；`report_designer.js` 报表看板拖拽设计器（拖拽/缩放/保存/发布/预览，六语言+RTL）；OpenAI 兼容 Embedding 网关（批量/排序/Bearer/失败回退 32 维哈希/历史兼容）；支付回调 RSA2（PKCS#1 v1.5 + SHA-256）验签并保留 HMAC；`phase187_test.py` 41/0、`e2e_report_dashboard.py` 22/0、RSA Rust 单测 2/0；全量 phase2–187 **181 suites / 6,820 passed / 0 failed**；`e2e_i18n_meta.py` 23/0、`e2e_tables_ux.py` 14/0、`e2e_all_menu_routes.py` 748/0、`i18n_audit.py` keys=1353 missing=0。
+
+> Day 184 / T3 外围模块真实化与轻量 POC 替代（2026-12-25）：AI 对话接入 OpenAI 兼容真实 LLM 网关并保留本地回退；网页抓取真实 HTTP + SSRF 校验并写入 `ai_document_parse`；OCR 导入真实写 `ai_knowledge_document`/`ai_knowledge_chunk`；向量检索混合评分；支付回调 HMAC 验签；IoT 视频回调落库与真实 MPEG-TS 分片；`phase185_test.py` 40/0。
+
+> Day 185 / IM SSE 跨实例推送兜底（2026-12-25）：`/api/v1/erp/im/chat/stream` 在进程内广播之外每 1.5s 轮询 `ext_chat_message`，共享数据库即可跨实例收到新消息；`phase186_test.py` 7/0。
+
 > Day 183 / 六国语言与元数据驱动表格完善（2026-12-25）：补全 25 模块 + 678 表 + 115 高频列六语言词条，元数据表增加详情/列搜索/类型化表单并完成 AI/工作流/报表/SN/系统页六语言化，`phase184_test.py` 56/0、`e2e_i18n_meta.py` 23/0。
 
 > Day 182 / 生产部署安全加固（2026-12-25）：生产启动 fail-closed 配置校验与演示口令拦截落地，`phase183_test.py` 14/0；三项收尾工作全部完成。

@@ -2,7 +2,7 @@
 //! 覆盖知识发布全流程、质量试运行启停、工程任务/连接器、应用抓取与语音/OCR 占位动作。
 
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
@@ -13,6 +13,7 @@ use hede_ERP_common::{ApiEnvelope, AppError};
 
 use crate::error::{ApiError, ApiResult};
 use crate::erp::util;
+use crate::minio::{hex, sha256};
 use crate::rbac::AuthContext;
 use crate::routes::AppState;
 
@@ -586,32 +587,217 @@ fn attachment_summary(body: &Value) -> Value {
     })
 }
 
+fn html_entity_decode(input: &str) -> String {
+    input
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+}
+
+fn remove_html_block(html: &str, tag: &str) -> String {
+    let lower = html.to_lowercase();
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0usize;
+    while let Some(rel_start) = lower[cursor..].find(&open) {
+        let start = cursor + rel_start;
+        out.push_str(&html[cursor..start]);
+        if let Some(rel_end) = lower[start..].find(&close) {
+            cursor = start + rel_end + close.len();
+        } else {
+            cursor = html.len();
+            break;
+        }
+    }
+    if cursor < html.len() {
+        out.push_str(&html[cursor..]);
+    }
+    out
+}
+
+fn extract_html_title(html: &str) -> String {
+    let lower = html.to_lowercase();
+    if let Some(start) = lower.find("<title") {
+        if let Some(gt) = lower[start..].find('>') {
+            let content_start = start + gt + 1;
+            if let Some(end) = lower[content_start..].find("</title>") {
+                let raw = html[content_start..content_start + end].trim();
+                return collapse_whitespace(&html_entity_decode(raw));
+            }
+        }
+    }
+    String::new()
+}
+
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn html_to_text(html: &str) -> (String, String) {
+    let title = extract_html_title(html);
+    let without_scripts = remove_html_block(html, "script");
+    let without_styles = remove_html_block(&without_scripts, "style");
+    let without_noscript = remove_html_block(&without_styles, "noscript");
+    let mut text = String::with_capacity(without_noscript.len());
+    let mut in_tag = false;
+    for ch in without_noscript.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                text.push(' ');
+            }
+            '>' => {
+                in_tag = false;
+                text.push(' ');
+            }
+            _ if !in_tag => text.push(ch),
+            _ => {}
+        }
+    }
+    (title, collapse_whitespace(&html_entity_decode(&text)))
+}
+
+fn chunk_text(content: &str, chunk_size: usize, overlap: usize) -> Vec<String> {
+    let chars: Vec<char> = content.chars().collect();
+    if chars.is_empty() {
+        return Vec::new();
+    }
+    let step = chunk_size.saturating_sub(overlap).max(1);
+    let mut chunks = Vec::new();
+    let mut start = 0usize;
+    while start < chars.len() {
+        let end = (start + chunk_size).min(chars.len());
+        let piece: String = chars[start..end].iter().collect();
+        let trimmed = piece.trim();
+        if !trimmed.is_empty() {
+            chunks.push(trimmed.to_string());
+        }
+        if end >= chars.len() {
+            break;
+        }
+        start += step;
+    }
+    chunks
+}
+
+async fn fetch_remote_page(url: &str) -> Result<(String, String, u16, bool), String> {
+    if !crate::integration::webhook_url_allowed(url) {
+        return Err("URL 不合法或指向内网/回环地址，已拒绝".to_string());
+    }
+    const MAX_BYTES: usize = 2 * 1024 * 1024;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .build()
+        .map_err(|e| format!("抓取客户端初始化失败：{e}"))?;
+    let resp = client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, "hede-ERP-AI-Fetch/1.0")
+        .send()
+        .await
+        .map_err(|e| format!("抓取失败：{e}"))?;
+    let status = resp.status().as_u16();
+    let final_url = resp.url().to_string();
+    if !crate::integration::webhook_url_allowed(&final_url) {
+        return Err("抓取重定向到内网/回环地址，已拒绝".to_string());
+    }
+    if !resp.status().is_success() {
+        return Err(format!("抓取失败：HTTP {status}"));
+    }
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+    let bytes = resp.bytes().await.map_err(|e| format!("读取网页内容失败：{e}"))?;
+    let truncated = bytes.len() > MAX_BYTES;
+    let slice = if truncated { &bytes[..MAX_BYTES] } else { &bytes[..] };
+    let raw = String::from_utf8_lossy(slice).to_string();
+    let looks_html = content_type.contains("html") || content_type.contains("xml") || raw.to_lowercase().contains("<html");
+    if looks_html {
+        let (title, text) = html_to_text(&raw);
+        let fallback_title = if title.is_empty() { final_url.clone() } else { title };
+        Ok((fallback_title, text, status, truncated))
+    } else {
+        Ok((final_url.clone(), collapse_whitespace(&raw), status, truncated))
+    }
+}
+
 async fn app_fetch(conn: &mut PgConnection, auth: &AuthContext, body: &Value) -> ApiResult<Value> {
     let url = body_str(body, &["url"]).unwrap_or_default();
-    if url.trim().is_empty() {
+    let url = url.trim().to_string();
+    if url.is_empty() {
         return bad("url 不能为空");
     }
-    let content = body_str(body, &["content", "text"]).unwrap_or_else(|| format!("页面正文：{}", url));
-    let doc_id = util::next_id(conn, "ai_document_parse", "id").await.ok();
-    if let Some(did) = doc_id {
-        sqlx::query(
-            "INSERT INTO ai_document_parse (id, tenant_id, file_name, status, created_at) \
-             VALUES (CAST($1 AS bigint), $2, $3, 'PARSED', now()) ON CONFLICT DO NOTHING",
-        )
-        .bind(did.to_string())
-        .bind(&auth.tenant_id)
-        .bind(&url)
-        .execute(&mut *conn)
-        .await
-        .ok();
+    let supplied_content = body_str(body, &["content", "text"]).filter(|t| !t.trim().is_empty());
+    let (title, content, status, truncated, mode) = if let Some(text) = supplied_content {
+        let title = body_str(body, &["title"]).unwrap_or_else(|| url.clone());
+        (title, text, 200u16, false, "provided")
+    } else {
+        let (title, text, status, truncated) = fetch_remote_page(&url)
+            .await
+            .map_err(|e| ApiError::from(AppError::BadRequest(e)))?;
+        (title, text, status, truncated, "http")
+    };
+    let content = content.trim().to_string();
+    if content.is_empty() {
+        return bad("抓取结果为空，未提取到正文");
     }
+    let doc_id = util::next_id(conn, "ai_document_parse", "document_id")
+        .await
+        .map_err(ApiError::from)?;
+    let request_id = body_str(body, &["requestId", "request_id"])
+        .unwrap_or_else(|| format!("fetch-{doc_id}"));
+    let knowledge_id = body_i64(body, &["knowledgeId", "knowledge_id"]).unwrap_or(0);
+    let attachment_id = body_str(body, &["attachmentId", "attachment_id"])
+        .unwrap_or_else(|| format!("fetch-{doc_id}"));
+    let purpose = body_str(body, &["purpose"]).unwrap_or_else(|| "fetch".to_string());
+    let hash = hex(&sha256(content.as_bytes()));
+    let pages = json!([{
+        "index": 0,
+        "title": title,
+        "url": url,
+        "text": content,
+        "chars": content.chars().count()
+    }])
+    .to_string();
+    util::exec(
+        conn,
+        "INSERT INTO ai_document_parse (tenant_id, document_id, user_id, knowledge_id, attachment_id, request_id, \
+         original_locator, original_hash, purpose, parser_version, pages_json, receipt_hash, parse_state, created_at) \
+         VALUES ($1, CAST($2 AS bigint), CAST($3 AS bigint), CAST($4 AS bigint), $5, $6, $7, $8, $9, $10, $11, $12, 'PARSED', now())",
+        &[
+            Some(auth.tenant_id.clone()),
+            Some(doc_id.to_string()),
+            Some(auth.user_id.to_string()),
+            Some(knowledge_id.to_string()),
+            Some(attachment_id),
+            Some(request_id),
+            Some(url.clone()),
+            Some(hash.clone()),
+            Some(purpose),
+            Some("hede-fetch-1.0".to_string()),
+            Some(pages),
+            Some(hash),
+        ],
+    )
+    .await
+    .map_err(ApiError::from)?;
     okv(json!({
         "url": url,
-        "title": body_str(body, &["title"]).unwrap_or_else(|| url.clone()),
+        "title": title,
         "content": content,
         "chars": content.chars().count(),
-        "status": 200,
-        "documentId": doc_id.map(|v| v.to_string())
+        "status": status,
+        "truncated": truncated,
+        "mode": mode,
+        "documentId": doc_id.to_string()
     }))
 }
 
@@ -626,37 +812,127 @@ async fn app_ocr(conn: &mut PgConnection, auth: &AuthContext, id: &str, body: &V
     let Some(att) = att else {
         return not_found("附件不存在");
     };
-    let text = body_str(body, &["text", "content"]).unwrap_or_else(|| {
-        format!("{} 的 OCR 识别文本", att.get("file_name").and_then(|v| v.as_str()).unwrap_or("附件"))
-    });
-    okv(json!({
-        "attachmentId": id,
-        "text": text,
-        "confidence": 0.98,
-        "pages": 1,
-        "engine": "hede-poc-ocr"
-    }))
+    let file_name = att.get("file_name").and_then(|v| v.as_str()).unwrap_or("附件");
+    if let Some(text) = body_str(body, &["text", "content"]) {
+        if !text.trim().is_empty() {
+            return okv(json!({
+                "attachmentId": id,
+                "text": text,
+                "confidence": 1.0,
+                "pages": 1,
+                "engine": "provided"
+            }));
+        }
+    }
+    let ocr_url = std::env::var("HEDE_ERP_AI_OCR_URL").unwrap_or_default();
+    if !ocr_url.trim().is_empty() {
+        let image_url = body_str(body, &["imageUrl", "image_url"]).unwrap_or_default();
+        let image_base64 = body_str(body, &["imageBase64", "image_base64"]).unwrap_or_default();
+        let mut req = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|e| ApiError::from(AppError::BadRequest(format!("OCR 客户端初始化失败：{e}"))))?
+            .post(ocr_url.trim())
+            .json(&json!({
+                "attachmentId": id,
+                "fileName": file_name,
+                "imageUrl": image_url,
+                "imageBase64": image_base64
+            }));
+        if let Ok(key) = std::env::var("HEDE_ERP_AI_OCR_API_KEY") {
+            if !key.trim().is_empty() {
+                req = req.bearer_auth(key.trim());
+            }
+        }
+        let resp = req.send().await.map_err(|e| ApiError::from(AppError::BadRequest(format!("OCR 服务调用失败：{e}"))))?;
+        if !resp.status().is_success() {
+            return bad(format!("OCR 服务返回 HTTP {}", resp.status().as_u16()));
+        }
+        let payload: Value = resp.json().await.map_err(|e| ApiError::from(AppError::BadRequest(format!("OCR 返回解析失败：{e}"))))?;
+        let text = payload
+            .get("text")
+            .and_then(Value::as_str)
+            .or_else(|| payload.pointer("/data/text").and_then(Value::as_str))
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if text.is_empty() {
+            return bad("OCR 服务未返回识别文本");
+        }
+        let confidence = payload.get("confidence").and_then(Value::as_f64).unwrap_or(0.95);
+        let pages = payload.get("pages").and_then(Value::as_i64).unwrap_or(1);
+        return okv(json!({
+            "attachmentId": id,
+            "text": text,
+            "confidence": confidence,
+            "pages": pages,
+            "engine": "provider"
+        }));
+    }
+    bad("未提供识别文本且未配置 HEDE_ERP_AI_OCR_URL，无法执行 OCR")
 }
 
 async fn app_ocr_import(conn: &mut PgConnection, auth: &AuthContext, body: &Value) -> ApiResult<Value> {
     let text = body_str(body, &["text", "content"]).unwrap_or_default();
-    let kid = body_i64(body, &["knowledgeId"]).unwrap_or(0);
-    let did = util::next_id(conn, "ai_knowledge_document", "id").await.unwrap_or(0);
-    sqlx::query(
-        "INSERT INTO ai_knowledge_document (id, tenant_id, knowledge_id, name, status, created_at) \
-         VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, 'COMPLETED', now()) ON CONFLICT DO NOTHING",
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return bad("OCR 导入正文不能为空");
+    }
+    let kid = body_i64(body, &["knowledgeId", "knowledge_id"]).unwrap_or(0);
+    if kid <= 0 {
+        return bad("knowledgeId 不能为空");
+    }
+    let file_name = body_str(body, &["fileName", "file_name"]).unwrap_or_else(|| "ocr-import.md".to_string());
+    let did = util::next_id(conn, "ai_knowledge_document", "id").await?;
+    let chunks = chunk_text(&text, 120, 20);
+    // next_id 基于 MAX(id)+1，历史孤立分块/重复导入可能复用同一 document_id，先清理旧分块避免数量与内容串扰。
+    util::exec(
+        conn,
+        "DELETE FROM ai_knowledge_chunk WHERE tenant_id = $1 AND document_id = CAST($2 AS bigint)",
+        &[Some(auth.tenant_id.clone()), Some(did.to_string())],
     )
-    .bind(did.to_string())
-    .bind(&auth.tenant_id)
-    .bind(kid.to_string())
-    .bind(body_str(body, &["fileName"]).unwrap_or_else(|| "ocr-import.md".to_string()))
-    .execute(&mut *conn)
-    .await
-    .ok();
+    .await?;
+    util::exec(
+        conn,
+        "INSERT INTO ai_knowledge_document (id, tenant_id, knowledge_id, file_name, file_path, file_size, chunk_count, \
+         status, create_time, update_time, del_flag) VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), $4, $5, CAST($6 AS bigint), \
+         CAST($7 AS int), '0', now(), now(), '0')",
+        &[
+            Some(did.to_string()),
+            Some(auth.tenant_id.clone()),
+            Some(kid.to_string()),
+            Some(file_name.clone()),
+            Some(format!("ocr-import/{did}/{file_name}")),
+            Some(text.len().to_string()),
+            Some(chunks.len().to_string()),
+        ],
+    )
+    .await?;
+    let mut next_chunk_id = util::next_id(conn, "ai_knowledge_chunk", "id").await?;
+    for (idx, chunk) in chunks.iter().enumerate() {
+        util::exec(
+            conn,
+            "INSERT INTO ai_knowledge_chunk (id, tenant_id, document_id, knowledge_id, content, chunk_index, token_used, \
+             create_time, update_time, del_flag) VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS bigint), \
+             $5, CAST($6 AS int), CAST($7 AS bigint), now(), now(), '0')",
+            &[
+                Some(next_chunk_id.to_string()),
+                Some(auth.tenant_id.clone()),
+                Some(did.to_string()),
+                Some(kid.to_string()),
+                Some(chunk.clone()),
+                Some(idx.to_string()),
+                Some(chunk.chars().count().to_string()),
+            ],
+        )
+        .await?;
+        next_chunk_id += 1;
+    }
     okv(json!({
         "knowledgeId": kid.to_string(),
         "documentId": did.to_string(),
         "chars": text.chars().count(),
+        "chunkCount": chunks.len(),
         "status": "COMPLETED"
     }))
 }

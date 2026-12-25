@@ -573,6 +573,7 @@ pub async fn maybe(
         "sop" => Some(sop_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "tg" => Some(tg_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "spc" => Some(spc_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "pro" => Some(pro_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         _ => None,
     }
 }
@@ -5757,6 +5758,648 @@ async fn spc_handle(
             return Ok(Json(ApiEnvelope::ok(row)));
         }
         return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let first = segs.first().copied().unwrap_or("");
+    match first {
+        "mbom" => pro_mbom_handle(conn, auth, method, &segs[1..], query, body).await,
+        "andon" => pro_andon_handle(conn, auth, method, &segs[1..], query, body).await,
+        "trace" => pro_trace_handle(conn, auth, method, &segs[1..], query, body).await,
+        "dispatch" => pro_dispatch_handle(conn, auth, method, &segs[1..], query, body).await,
+        "operator-skills" => pro_skills_handle(conn, auth, method, &segs[1..], query, body).await,
+        "parameter-limits" => pro_limits_handle(conn, auth, method, &segs[1..], query, body).await,
+        "step-check-rule" => pro_check_rule_handle(conn, auth, method, &segs[1..], query, body).await,
+        "step-guide" => pro_guide_handle(conn, auth, method, &segs[1..], query, body).await,
+        _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
+    }
+}
+
+async fn pro_mbom_lines(conn: &mut sqlx::PgConnection, tenant: &str, mbom_id: i64, cols: &[Col]) -> Result<Value, ApiError> {
+    let lines = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM mes_mbom_line WHERE tenant_id=$1 AND mbom_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sort_order, mbom_line_id) t", &[util::opt(tenant), util::opt(&mbom_id.to_string())]).await?;
+    let n = lines.len();
+    let _ = cols;
+    Ok(json!({ "lines": lines, "lineCount": n }))
+}
+
+async fn pro_mbom_save_lines(conn: &mut sqlx::PgConnection, auth: &AuthContext, mbom_id: i64, bom_id: i64, line_cols: &[Col], arr: &[Value]) -> Result<(), ApiError> {
+    sqlx::query("DELETE FROM mes_mbom_line WHERE tenant_id=$1 AND mbom_id=$2").bind(&auth.tenant_id).bind(mbom_id).execute(&mut *conn).await.map_err(ApiError::from)?;
+    for (i, l) in arr.iter().enumerate() {
+        let cm = obj_i64(l, &["childMaterialId","child_material_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "line missing childMaterialId"))?;
+        let qp = jf(l.get("quantityPerParent").or_else(|| l.get("quantity_per_parent"))).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "line missing quantityPerParent"))?;
+        if qp <= 0.0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "quantityPerParent must be > 0")); }
+        let mut b = l.as_object().cloned().unwrap_or_default();
+        b.insert("mbomId".into(), json!(mbom_id)); b.insert("bomId".into(), json!(bom_id)); b.insert("sortOrder".into(), json!(obj_i64(l, &["sortOrder","sort_order"]).unwrap_or(i as i64)));
+        insert_row(conn, auth, "mes_mbom_line", "mbom_line_id", line_cols, &Value::Object(b)).await?;
+    }
+    Ok(())
+}
+
+async fn pro_mbom_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let table = "mes_mbom"; let pk = "mbom_id";
+    let cols = load_cols(conn, table).await?;
+    let lcols = load_cols(conn, "mes_mbom_line").await?;
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["mbom_version", "mbom_status", "remark"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "erp-lines" {
+        let bom_id = qp(query, "bomId");
+        let kw = qp(query, "keyword");
+        let mut items = if bom_id.is_empty() {
+            util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM bd_bom_detail WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' ORDER BY sort_order, detail_id LIMIT 1000) t", &[util::opt(&auth.tenant_id)]).await?
+        } else {
+            util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM bd_bom_detail WHERE tenant_id=$1 AND bom_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sort_order, detail_id LIMIT 1000) t", &[util::opt(&auth.tenant_id), util::opt(&bom_id)]).await?
+        };
+        if !kw.is_empty() { items.retain(|x| x.get("child_material_id").is_some() && kw.chars().all(|c| c.is_ascii_digit()) && x.get("child_material_id").and_then(util::value_as_i64) == kw.parse::<i64>().ok()); }
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if method == "GET" && first == "byBom" && is_num(second) {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM mes_mbom WHERE tenant_id=$1 AND bom_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY CASE WHEN mbom_status='ACTIVE' THEN 0 ELSE 1 END, mbom_id DESC) t", &[util::opt(&auth.tenant_id), util::opt(second)]).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "bomId": second.parse::<i64>().unwrap_or(0), "items": items, "total": n }))));
+    }
+    if method == "PUT" && first == "activate" && is_num(second) {
+        let cur = fetch_pk(conn, table, pk, &cols, second, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let bom_id = cur.get("bom_id").and_then(util::value_as_i64).unwrap_or(0);
+        sqlx::query("UPDATE mes_mbom SET mbom_status='DRAFT' WHERE tenant_id=$1 AND bom_id=$2 AND mbom_id<>$3 AND COALESCE(del_flag,'0')='0'").bind(&auth.tenant_id).bind(bom_id).bind(second.parse::<i64>().unwrap_or(0)).execute(&mut *conn).await.map_err(ApiError::from)?;
+        let row = update_row(conn, auth, table, pk, &cols, second, &json!({ "mbomStatus": "ACTIVE" })).await?;
+        let mut out = row.as_object().cloned().unwrap_or_default();
+        if let Value::Object(extra) = pro_mbom_lines(conn, &auth.tenant_id, second.parse().unwrap_or(0), &lcols).await? { for (k, v) in extra { out.insert(k, v); } }
+        return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+    }
+    if method == "GET" && first == "verify" && is_num(second) {
+        let mbom = fetch_pk(conn, table, pk, &cols, second, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let mid: i64 = second.parse().unwrap_or(0);
+        let lines = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM mes_mbom_line WHERE tenant_id=$1 AND mbom_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sort_order, mbom_line_id) t", &[util::opt(&auth.tenant_id), util::opt(second)]).await?;
+        let mut issues: Vec<String> = Vec::new();
+        if lines.is_empty() { issues.push("NO_LINES".into()); }
+        let mut total_qty = 0.0f64;
+        let mut seen = std::collections::HashSet::new();
+        for l in &lines {
+            let q = jf(l.get("quantity_per_parent")).unwrap_or(0.0);
+            if q <= 0.0 { issues.push(format!("INVALID_QTY:{}", l.get("mbom_line_id").and_then(util::value_as_i64).unwrap_or(0))); }
+            total_qty += q;
+            if let Some(cid) = l.get("child_material_id").and_then(util::value_as_i64) {
+                if !seen.insert(cid) { issues.push(format!("DUPLICATE_MATERIAL:{}", cid)); }
+            }
+        }
+        return Ok(Json(ApiEnvelope::ok(json!({ "mbomId": mid, "bomId": mbom.get("bom_id"), "valid": issues.is_empty(), "issues": issues, "lineCount": lines.len(), "totalQuantity": round4(total_qty) }))));
+    }
+    if is_num(first) && segs.len() == 1 {
+        if method == "GET" {
+            let mid: i64 = first.parse().unwrap_or(0);
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let mut out = row.as_object().cloned().unwrap_or_default();
+            if let Value::Object(extra) = pro_mbom_lines(conn, &auth.tenant_id, mid, &lcols).await? { for (k, v) in extra { out.insert(k, v); } }
+            return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+        }
+        if method == "DELETE" {
+            let mid: i64 = first.parse().unwrap_or(0);
+            let _ = sqlx::query("UPDATE mes_mbom_line SET del_flag='1' WHERE tenant_id=$1 AND mbom_id=$2 AND COALESCE(del_flag,'0')='0'").bind(&auth.tenant_id).bind(mid).execute(&mut *conn).await.map_err(ApiError::from)?;
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        let bom_id = obj_i64(body, &["bomId","bom_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing bomId"))?;
+        let lines = body.get("lines").and_then(Value::as_array).cloned().unwrap_or_default();
+        for l in &lines {
+            if obj_i64(l, &["childMaterialId","child_material_id"]).is_none() || jf(l.get("quantityPerParent").or_else(|| l.get("quantity_per_parent"))).unwrap_or(0.0) <= 0.0 {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "invalid mbom line"));
+            }
+        }
+        let mid = obj_i64(body, &["mbomId","mbom_id"]).unwrap_or(util::next_id(&mut *conn, table, pk).await?);
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        b.insert("mbomId".into(), json!(mid)); b.insert("bomId".into(), json!(bom_id));
+        if obj_str(body, &["mbomVersion","mbom_version"]).is_none() { b.insert("mbomVersion".into(), json!("1.0")); }
+        if obj_str(body, &["mbomStatus","mbom_status"]).is_none() { b.insert("mbomStatus".into(), json!("DRAFT")); }
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        pro_mbom_save_lines(conn, auth, mid, bom_id, &lcols, &lines).await?;
+        let mut out = row.as_object().cloned().unwrap_or_default();
+        if let Value::Object(extra) = pro_mbom_lines(conn, &auth.tenant_id, mid, &lcols).await? { for (k, v) in extra { out.insert(k, v); } }
+        return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+    }
+    if method == "PUT" && segs.is_empty() {
+        let id = obj_i64(body, &["mbomId","mbom_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing mbomId"))?;
+        let cur = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let bom_id = obj_i64(body, &["bomId","bom_id"]).or_else(|| cur.get("bom_id").and_then(util::value_as_i64)).unwrap_or(0);
+        let row = update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?;
+        if let Some(arr) = body.get("lines").and_then(Value::as_array) {
+            pro_mbom_save_lines(conn, auth, id, bom_id, &lcols, arr).await?;
+        }
+        let mut out = row.as_object().cloned().unwrap_or_default();
+        if let Value::Object(extra) = pro_mbom_lines(conn, &auth.tenant_id, id, &lcols).await? { for (k, v) in extra { out.insert(k, v); } }
+        return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_andon_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let table = "pro_andon"; let pk = "andon_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["andon_no", "station_code", "call_reason", "wo_no", "caller_name"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "stats" {
+        let by_status = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT COALESCE(andon_status,'UNKNOWN') AS andon_status, COUNT(*)::bigint AS count FROM pro_andon WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' GROUP BY COALESCE(andon_status,'UNKNOWN') ORDER BY andon_status) t", &[util::opt(&auth.tenant_id)]).await?;
+        let by_type = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT COALESCE(call_type,'UNKNOWN') AS call_type, COUNT(*)::bigint AS count FROM pro_andon WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' GROUP BY COALESCE(call_type,'UNKNOWN') ORDER BY call_type) t", &[util::opt(&auth.tenant_id)]).await?;
+        let total: i64 = by_status.iter().filter_map(|r| r.get("count").and_then(util::value_as_i64)).sum();
+        let open = psql_count(conn, "SELECT COUNT(*) FROM pro_andon WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND COALESCE(andon_status,'') IN ('OPEN','RESPONDING')", &[util::opt(&auth.tenant_id)]).await;
+        let resolved = psql_count(conn, "SELECT COUNT(*) FROM pro_andon WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND andon_status='RESOLVED'", &[util::opt(&auth.tenant_id)]).await;
+        let avg = util::rows(conn, "SELECT to_json(COALESCE(ROUND(AVG(duration_minutes)::numeric,2),0))::text FROM pro_andon WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND duration_minutes IS NOT NULL", &[util::opt(&auth.tenant_id)]).await?.first().and_then(|v| jf(Some(v))).unwrap_or(0.0);
+        return Ok(Json(ApiEnvelope::ok(json!({ "total": total, "open": open, "resolved": resolved, "avgDurationMinutes": avg, "byStatus": by_status, "byType": by_type }))));
+    }
+    if method == "POST" && first == "call" {
+        let ctype = obj_str(body, &["callType","call_type"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing callType"))?;
+        let aid = obj_i64(body, &["andonId","andon_id"]).unwrap_or(util::next_id(&mut *conn, table, pk).await?);
+        let no = obj_str(body, &["andonNo","andon_no"]).unwrap_or_else(|| format!("AND-{:06}", aid));
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        b.insert("andonId".into(), json!(aid)); b.insert("andonNo".into(), json!(no)); b.insert("callType".into(), json!(ctype));
+        if obj_str(body, &["andonStatus","andon_status"]).is_none() { b.insert("andonStatus".into(), json!("OPEN")); }
+        if obj_str(body, &["callTime","call_time"]).is_none() { b.insert("callTime".into(), json!("__NOW__")); }
+        if obj_i64(body, &["callerId","caller_id"]).is_none() { b.insert("callerId".into(), json!(auth.user_id)); }
+        if obj_str(body, &["callerName","caller_name"]).is_none() { b.insert("callerName".into(), json!(auth.user_name)); }
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "PUT" && first == "respond" && is_num(segs.get(1).copied().unwrap_or("")) && segs.len() == 2 {
+        let id = segs[1];
+        let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let st = cur.get("andon_status").and_then(Value::as_str).unwrap_or("");
+        if st != "OPEN" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("andon status {} cannot respond", st))); }
+        let row = update_row(conn, auth, table, pk, &cols, id, &json!({ "andonStatus": "RESPONDING", "responderId": obj_i64(body, &["responderId","responder_id"]).unwrap_or(auth.user_id), "responderName": obj_str(body, &["responderName","responder_name"]).or_else(|| Some(auth.user_name.clone())), "respondTime": "__NOW__" })).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "PUT" && first == "resolve" && is_num(segs.get(1).copied().unwrap_or("")) && segs.len() == 2 {
+        let id = segs[1];
+        let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let st = cur.get("andon_status").and_then(Value::as_str).unwrap_or("");
+        if st != "OPEN" && st != "RESPONDING" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("andon status {} cannot resolve", st))); }
+        let dur = util::rows(conn, "SELECT to_json(COALESCE(CAST(EXTRACT(EPOCH FROM (now() - COALESCE(call_time, now()))) / 60 AS integer), 0))::text FROM pro_andon WHERE andon_id=CAST($1 AS bigint)", &[util::opt(id)]).await?.first().and_then(util::value_as_i64).unwrap_or(0);
+        let row = update_row(conn, auth, table, pk, &cols, id, &json!({ "andonStatus": "RESOLVED", "resolveTime": "__NOW__", "durationMinutes": dur, "remark": obj_str(body, &["remark","resolveRemark","resolve_remark"]).or_else(|| cur.get("remark").and_then(Value::as_str).map(String::from)) })).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "PUT" && first == "cancel" && is_num(segs.get(1).copied().unwrap_or("")) && segs.len() == 2 {
+        let id = segs[1];
+        let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let st = cur.get("andon_status").and_then(Value::as_str).unwrap_or("");
+        if st == "RESOLVED" || st == "CANCELLED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "andon already closed")); }
+        let row = update_row(conn, auth, table, pk, &cols, id, &json!({ "andonStatus": "CANCELLED", "resolveTime": "__NOW__", "remark": obj_str(body, &["reason","remark"]).or_else(|| cur.get("remark").and_then(Value::as_str).map(String::from)) })).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "GET" && is_num(first) && segs.len() == 1 {
+        let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_trace_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let _ = body;
+    if method == "GET" && segs.first().copied() == Some("consumptions") {
+        let mut wh = vec!["tenant_id = $1".to_string(), "COALESCE(del_flag,'0')='0'".to_string()];
+        let mut binds: Vec<Option<String>> = vec![util::opt(&auth.tenant_id)];
+        for (qk, col, cast) in [("woId","wo_id","bigint"),("lotId","lot_id","bigint"),("materialId","material_id","bigint"),("stepRecordId","step_record_id","bigint")] {
+            let v = qp(query, qk);
+            if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()) {
+                binds.push(util::opt(&v)); wh.push(format!("{} = CAST(${} AS {})", col, binds.len(), cast));
+            }
+        }
+        let kw = qp(query, "lotCode");
+        if !kw.is_empty() { binds.push(util::opt(&kw)); wh.push(format!("lot_code = ${}", binds.len())); }
+        let sql = format!("SELECT row_to_json(t)::text FROM (SELECT * FROM lt_wo_consumption WHERE {} ORDER BY consumed_time DESC, consumption_id DESC LIMIT 500) t", wh.join(" AND "));
+        let items = util::rows(conn, &sql, &binds).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_dispatch_fetch(conn: &mut sqlx::PgConnection, auth: &AuthContext, cols: &[Col], id: &str) -> Result<Value, ApiError> {
+    fetch_pk(conn, "pro_dispatch", "dispatch_id", cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_dispatch_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let table = "pro_dispatch"; let pk = "dispatch_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    let third = segs.get(2).copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+    let dcols = load_cols(conn, "tg_dispatch_tooling").await?;
+    let tcols = load_cols(conn, "tg_tooling").await?;
+    let rcols = load_cols(conn, "pro_dispatch_report").await?;
+
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["dispatch_no", "wo_no", "process_name", "operator_name", "card_no"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "tooling" && second == "options" {
+        let kw = qp(query, "keyword");
+        let items = if kw.is_empty() {
+            util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_tooling WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND COALESCE(status,'') NOT IN ('SCRAPPED','DISPOSED') ORDER BY tooling_id) t", &[util::opt(&auth.tenant_id)]).await?
+        } else {
+            util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_tooling WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND COALESCE(status,'') NOT IN ('SCRAPPED','DISPOSED') AND (tooling_code ILIKE $2 OR tooling_name ILIKE $2) ORDER BY tooling_id) t", &[util::opt(&auth.tenant_id), util::opt(&format!("%{}%", kw))]).await?
+        };
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if method == "GET" && first == "by-step" && is_num(second) && segs.len() == 2 {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_dispatch WHERE tenant_id=$1 AND step_record_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY dispatch_id DESC) t", &[util::opt(&auth.tenant_id), util::opt(second)]).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "stepRecordId": second.parse::<i64>().unwrap_or(0), "items": items, "total": n }))));
+    }
+    if method == "GET" && first == "by-operator" && is_num(second) && segs.len() == 2 {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_dispatch WHERE tenant_id=$1 AND operator_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY dispatch_id DESC) t", &[util::opt(&auth.tenant_id), util::opt(second)]).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "operatorId": second.parse::<i64>().unwrap_or(0), "items": items, "total": n }))));
+    }
+    if method == "PUT" && (first == "start" || first == "complete" || first == "cancel") && is_num(second) && segs.len() == 2 {
+        let cur = pro_dispatch_fetch(conn, auth, &cols, second).await?;
+        let st = cur.get("dispatch_status").and_then(Value::as_str).unwrap_or("").to_string();
+        if first == "start" {
+            if st != "PENDING" && st != "CREATED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("dispatch status {} cannot start", st))); }
+            let row = update_row(conn, auth, table, pk, &cols, second, &json!({ "dispatchStatus": "IN_PROGRESS", "actualStartTime": "__NOW__" })).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if first == "complete" {
+            if st != "IN_PROGRESS" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("dispatch status {} cannot complete", st))); }
+            let good = jf(body.get("goodQty").or_else(|| body.get("good_qty")));
+            let defect = jf(body.get("defectQty").or_else(|| body.get("defect_qty"))).unwrap_or(0.0);
+            let scrap = jf(body.get("scrapQty").or_else(|| body.get("scrap_qty"))).unwrap_or(0.0);
+            let base_good = jf(cur.get("good_qty")).unwrap_or(0.0);
+            let base_def = jf(cur.get("defect_qty")).unwrap_or(0.0);
+            let base_scrap = jf(cur.get("scrap_qty")).unwrap_or(0.0);
+            let g = good.unwrap_or(base_good + 0.0);
+            let d = if body.get("defectQty").is_some() || body.get("defect_qty").is_some() { base_def + defect } else { base_def };
+            let s = if body.get("scrapQty").is_some() || body.get("scrap_qty").is_some() { base_scrap + scrap } else { base_scrap };
+            let completed = jf(body.get("completedQty").or_else(|| body.get("completed_qty"))).unwrap_or(g + d);
+            let row = update_row(conn, auth, table, pk, &cols, second, &json!({
+                "dispatchStatus": "COMPLETED", "actualEndTime": "__NOW__", "goodQty": g, "defectQty": d, "scrapQty": s, "completedQty": completed, "completionPending": 0
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if st == "COMPLETED" || st == "CANCELLED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("dispatch status {} cannot cancel", st))); }
+        let row = update_row(conn, auth, table, pk, &cols, second, &json!({ "dispatchStatus": "CANCELLED", "completionReason": obj_str(body, &["reason","remark"]) })).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "GET" && is_num(first) && segs.len() == 1 {
+        let row = pro_dispatch_fetch(conn, auth, &cols, first).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "POST" && segs.is_empty() {
+        let wo_id = obj_i64(body, &["mesWoId","mes_wo_id","woId","wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing mesWoId"))?;
+        let process_id = obj_i64(body, &["processId","process_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing processId"))?;
+        let did = obj_i64(body, &["dispatchId","dispatch_id"]).unwrap_or(util::next_id(&mut *conn, table, pk).await?);
+        let no = obj_str(body, &["dispatchNo","dispatch_no"]).unwrap_or_else(|| format!("DSP-{:06}", did));
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        b.insert("dispatchId".into(), json!(did)); b.insert("dispatchNo".into(), json!(no)); b.insert("mesWoId".into(), json!(wo_id)); b.insert("processId".into(), json!(process_id));
+        if obj_str(body, &["dispatchStatus","dispatch_status"]).is_none() { b.insert("dispatchStatus".into(), json!("PENDING")); }
+        if obj_i64(body, &["reportVersion","report_version"]).is_none() { b.insert("reportVersion".into(), json!(0)); }
+        if obj_i64(body, &["completionPending","completion_pending"]).is_none() { b.insert("completionPending".into(), json!(0)); }
+        if obj_str(body, &["operatorName","operator_name"]).is_none() { b.insert("operatorName".into(), json!(auth.user_name)); }
+        if let Some(step_id) = obj_i64(body, &["stepRecordId","step_record_id"]) {
+            if let Some(step) = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card_step WHERE tenant_id=$1 AND step_record_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&step_id.to_string())]).await?.into_iter().next() {
+                for (bk, sk) in [("cardId","card_id"),("cardNo","card_no"),("woNo","wo_no"),("stepRecordId","step_record_id"),("sequenceNum","sequence_num"),("processCode","process_code"),("processName","process_name"),("workcenterId","workcenter_id"),("workcenterCode","workcenter_code")] {
+                    if b.get(bk).map(|v| v.is_null()).unwrap_or(true) { if let Some(v) = step.get(sk) { b.insert(bk.into(), v.clone()); } }
+                }
+            }
+        }
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "GET" && is_num(first) && second == "preconditions" && segs.len() == 2 {
+        let d = pro_dispatch_fetch(conn, auth, &cols, first).await?;
+        let st = d.get("dispatch_status").and_then(Value::as_str).unwrap_or("");
+        let did: i64 = first.parse().unwrap_or(0);
+        let active = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_dispatch_tooling WHERE tenant_id=$1 AND dispatch_id=CAST($2 AS bigint) AND ended_at IS NULL ORDER BY binding_id DESC) t", &[util::opt(&auth.tenant_id), util::opt(first)]).await?;
+        let mut checks = vec![
+            json!({ "code": "DISPATCH_STATUS", "passed": st == "PENDING" || st == "CREATED", "message": format!("status={}", st) }),
+        ];
+        let ok = checks.iter().all(|c| c.get("passed").and_then(Value::as_bool).unwrap_or(false));
+        checks.push(json!({ "code": "TOOLING_MOUNTED", "passed": true, "message": format!("activeToolingBindings={}", active.len()) }));
+        return Ok(Json(ApiEnvelope::ok(json!({ "dispatchId": did, "status": st, "canStart": ok, "canComplete": st == "IN_PROGRESS", "checks": checks, "activeTooling": active }))));
+    }
+    if is_num(first) && second == "tooling" {
+        let did: i64 = first.parse().unwrap_or(0);
+        if segs.len() == 2 && method == "GET" {
+            let d = pro_dispatch_fetch(conn, auth, &cols, first).await?;
+            let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT b.*, tl.tooling_code, tl.tooling_name, tl.tooling_type, tl.status AS tooling_status FROM tg_dispatch_tooling b JOIN tg_tooling tl ON tl.tooling_id=b.tooling_id AND tl.tenant_id=b.tenant_id WHERE b.tenant_id=$1 AND b.dispatch_id=CAST($2 AS bigint) AND b.ended_at IS NULL ORDER BY b.binding_id DESC) t", &[util::opt(&auth.tenant_id), util::opt(first)]).await?;
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "dispatch": d, "items": items, "total": n }))));
+        }
+        if segs.len() == 2 && method == "PUT" {
+            let _ = pro_dispatch_fetch(conn, auth, &cols, first).await?;
+            let tid = obj_i64(body, &["toolingId","tooling_id"]);
+            sqlx::query("UPDATE tg_dispatch_tooling SET ended_at=now(), open_tooling_id=NULL, active_dispatch_tooling_id=NULL WHERE tenant_id=$1 AND dispatch_id=$2 AND ended_at IS NULL").bind(&auth.tenant_id).bind(did).execute(&mut *conn).await.map_err(ApiError::from)?;
+            let Some(tid) = tid else { return Ok(Json(ApiEnvelope::ok(json!({ "dispatchId": did, "binding": Value::Null })))); };
+            let tooling = tg_fetch_tooling(conn, auth, &tcols, &tid.to_string()).await?;
+            let bid = util::next_id(&mut *conn, "tg_dispatch_tooling", "binding_id").await?;
+            let wo_mid = obj_i64(body, &["materialId","material_id"]).or_else(|| { let _ = &tooling; None }).unwrap_or(0);
+            let binding = insert_row(conn, auth, "tg_dispatch_tooling", "binding_id", &dcols, &json!({
+                "bindingId": bid, "dispatchId": did, "toolingId": tid, "equipmentId": obj_i64(body, &["equipmentId","equipment_id"]).unwrap_or(0),
+                "materialId": wo_mid, "processId": obj_i64(body, &["processId","process_id"]).unwrap_or(0), "usageId": obj_i64(body, &["usageId","usage_id"]),
+                "mountedAt": "__NOW__", "openToolingId": tid, "activeDispatchToolingId": bid
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "dispatchId": did, "binding": binding, "tooling": tooling }))));
+        }
+        if segs.len() == 3 && second == "tooling" && third == "mount" && method == "PUT" {
+            let _ = pro_dispatch_fetch(conn, auth, &cols, first).await?;
+            let tid = obj_i64(body, &["toolingId","tooling_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing toolingId"))?;
+            let tooling = tg_fetch_tooling(conn, auth, &tcols, &tid.to_string()).await?;
+            let st = tooling.get("status").and_then(Value::as_str).unwrap_or("");
+            if st != "IN_STOCK" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("tooling status {} cannot mount", st))); }
+            let bid = util::next_id(&mut *conn, "tg_dispatch_tooling", "binding_id").await?;
+            let binding = insert_row(conn, auth, "tg_dispatch_tooling", "binding_id", &dcols, &json!({
+                "bindingId": bid, "dispatchId": did, "toolingId": tid, "equipmentId": obj_i64(body, &["equipmentId","equipment_id"]).unwrap_or(0),
+                "materialId": obj_i64(body, &["materialId","material_id"]).unwrap_or(0), "processId": obj_i64(body, &["processId","process_id"]).unwrap_or(0),
+                "usageId": obj_i64(body, &["usageId","usage_id"]), "mountedAt": "__NOW__", "openToolingId": tid, "activeDispatchToolingId": bid
+            })).await?;
+            let upd = update_row(conn, auth, "tg_tooling", "tooling_id", &tcols, &tid.to_string(), &json!({ "status": "IN_USE" })).await?;
+            let ev = tg_log_event(conn, auth, tid, "MOUNT", Some(st), Some("IN_USE"), obj_str(body, &["remark","reason"]), None, None, None, None, None).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "dispatchId": did, "binding": binding, "tooling": upd, "event": ev }))));
+        }
+        if segs.len() == 3 && second == "tooling" && third == "unmount" && method == "PUT" {
+            let _ = pro_dispatch_fetch(conn, auth, &cols, first).await?;
+            let active: Option<Value> = match obj_i64(body, &["toolingId","tooling_id"]) {
+                Some(tid) => util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_dispatch_tooling WHERE tenant_id=$1 AND dispatch_id=CAST($2 AS bigint) AND tooling_id=CAST($3 AS bigint) AND ended_at IS NULL ORDER BY binding_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(first), util::opt(&tid.to_string())]).await?.into_iter().next(),
+                None => util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_dispatch_tooling WHERE tenant_id=$1 AND dispatch_id=CAST($2 AS bigint) AND ended_at IS NULL ORDER BY binding_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(first)]).await?.into_iter().next(),
+            };
+            let Some(b) = active else { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "no active tooling binding")); };
+            let bid = b.get("binding_id").and_then(util::value_as_i64).unwrap_or(0);
+            let tid = b.get("tooling_id").and_then(util::value_as_i64).unwrap_or(0);
+            let binding = update_row(conn, auth, "tg_dispatch_tooling", "binding_id", &dcols, &bid.to_string(), &json!({ "endedAt": "__NOW__", "openToolingId": Value::Null, "activeDispatchToolingId": Value::Null })).await?;
+            let tooling = tg_fetch_tooling(conn, auth, &tcols, &tid.to_string()).await?;
+            let st = tooling.get("status").and_then(Value::as_str).unwrap_or("");
+            let upd = if st == "IN_USE" { update_row(conn, auth, "tg_tooling", "tooling_id", &tcols, &tid.to_string(), &json!({ "status": "IN_STOCK" })).await? } else { tooling.clone() };
+            let ev = tg_log_event(conn, auth, tid, "UNMOUNT", Some(st), Some("IN_STOCK"), obj_str(body, &["remark","reason"]), None, None, None, None, None).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "dispatchId": did, "binding": binding, "tooling": upd, "event": ev }))));
+        }
+        if segs.len() == 3 && second == "tooling" && third == "cycles" && method == "POST" {
+            let _ = pro_dispatch_fetch(conn, auth, &cols, first).await?;
+            let tid_req = obj_i64(body, &["toolingId","tooling_id"]);
+            let active: Option<Value> = match tid_req {
+                Some(tid) => util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_dispatch_tooling WHERE tenant_id=$1 AND dispatch_id=CAST($2 AS bigint) AND tooling_id=CAST($3 AS bigint) AND ended_at IS NULL ORDER BY binding_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(first), util::opt(&tid.to_string())]).await?.into_iter().next(),
+                None => util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_dispatch_tooling WHERE tenant_id=$1 AND dispatch_id=CAST($2 AS bigint) AND ended_at IS NULL ORDER BY binding_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(first)]).await?.into_iter().next(),
+            };
+            let Some(b) = active else { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "no active tooling binding")); };
+            let tid = b.get("tooling_id").and_then(util::value_as_i64).unwrap_or(0);
+            let delta = obj_i64(body, &["cycles","cycleCount","cycleDelta","cycle_delta"]).unwrap_or(1);
+            if delta <= 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "cycles must be > 0")); }
+            let tooling = tg_fetch_tooling(conn, auth, &tcols, &tid.to_string()).await?;
+            let before = tooling.get("cycle_total").and_then(util::value_as_i64).unwrap_or(0);
+            let after = before + delta;
+            let upd = update_row(conn, auth, "tg_tooling", "tooling_id", &tcols, &tid.to_string(), &json!({ "cycleTotal": after })).await?;
+            let ev = tg_log_event(conn, auth, tid, "CYCLE", tooling.get("status").and_then(Value::as_str), tooling.get("status").and_then(Value::as_str), obj_str(body, &["remark"]), None, None, None, None, Some(delta)).await?;
+            let ecols = load_cols(conn, "tg_tooling_event").await?;
+            let eid_s = ev.get("event_id").and_then(util::value_as_i64).unwrap_or(0).to_string();
+            let _ = update_row(conn, auth, "tg_tooling_event", "event_id", &ecols, &eid_s, &json!({ "cycleBefore": before, "cycleAfter": after })).await;
+            let ev2 = fetch_pk(conn, "tg_tooling_event", "event_id", &ecols, &eid_s, &auth.tenant_id).await?.unwrap_or(ev);
+            return Ok(Json(ApiEnvelope::ok(json!({ "dispatchId": did, "tooling": upd, "event": ev2, "cycleDelta": delta }))));
+        }
+    }
+    if is_num(first) && second == "reports" {
+        let did: i64 = first.parse().unwrap_or(0);
+        let dispatch = pro_dispatch_fetch(conn, auth, &cols, first).await?;
+        if segs.len() == 2 && method == "GET" {
+            let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_dispatch_report WHERE tenant_id=$1 AND dispatch_id=CAST($2 AS bigint) ORDER BY report_id DESC LIMIT 500) t", &[util::opt(&auth.tenant_id), util::opt(first)]).await?;
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "dispatchId": did, "items": items, "total": n }))));
+        }
+        if segs.len() == 2 && method == "POST" {
+            let cur_ver = dispatch.get("report_version").and_then(util::value_as_i64).unwrap_or(0);
+            if let Some(ev) = obj_i64(body, &["expectedVersion","expected_version"]) { if ev != cur_ver { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "report version conflict")); } }
+            let good = jf(body.get("goodQty").or_else(|| body.get("good_qty"))).unwrap_or(0.0);
+            let defect = jf(body.get("defectQty").or_else(|| body.get("defect_qty"))).unwrap_or(0.0);
+            let scrap = jf(body.get("scrapQty").or_else(|| body.get("scrap_qty"))).unwrap_or(0.0);
+            if good < 0.0 || defect < 0.0 || scrap < 0.0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "negative quantity")); }
+            if good + defect + scrap <= 0.0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "report quantity must be positive")); }
+            let eq_id = obj_str(body, &["equipmentId","equipment_id"]);
+            let shift_id = obj_str(body, &["shiftId","shift_id"]);
+            if eq_id.is_some() != shift_id.is_some() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "equipmentId and shiftId must be provided together")); }
+            let rid = util::next_id(&mut *conn, "pro_dispatch_report", "report_id").await?;
+            let new_ver = cur_ver + 1;
+            let cmd = obj_str(body, &["commandId","command_id"]).unwrap_or_else(|| format!("CMD-{}-{}", did, rid));
+            let payload = body.get("payloadHash").or_else(|| body.get("payload_hash")).and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("{}|{:.4}|{:.4}|{:.4}", did, good, defect, scrap));
+            let phash = md5_of(conn, &payload).await;
+            let result_json = body.get("resultJson").or_else(|| body.get("result_json")).and_then(Value::as_str).map(String::from).unwrap_or_else(|| "{}".into());
+            let report = insert_row(conn, auth, "pro_dispatch_report", "report_id", &rcols, &json!({
+                "reportId": rid, "dispatchId": did, "mesWoId": dispatch.get("mes_wo_id"), "cardId": dispatch.get("card_id").and_then(util::value_as_i64).unwrap_or(0),
+                "stepRecordId": dispatch.get("step_record_id").and_then(util::value_as_i64).unwrap_or(0), "commandId": cmd, "eventType": "REPORT",
+                "protocolVersion": "2", "expectedVersion": cur_ver, "reportVersion": new_ver,
+                "operatorId": obj_i64(body, &["operatorId","operator_id"]).unwrap_or(auth.user_id), "equipmentId": eq_id, "shiftId": shift_id,
+                "batchCode": obj_str(body, &["batchCode","batch_code"]), "containerCode": obj_str(body, &["containerCode","container_code"]),
+                "goodQty": good, "defectQty": defect, "scrapQty": scrap, "occurredAt": obj_str(body, &["occurredAt","occurred_at"]).unwrap_or_else(|| "__NOW__".into()),
+                "reportedAt": "__NOW__", "payloadHash": phash, "resultJson": result_json, "remark": obj_str(body, &["remark"])
+            })).await?;
+            let bg = jf(dispatch.get("good_qty")).unwrap_or(0.0);
+            let bd = jf(dispatch.get("defect_qty")).unwrap_or(0.0);
+            let bs = jf(dispatch.get("scrap_qty")).unwrap_or(0.0);
+            let bc = jf(dispatch.get("completed_qty")).unwrap_or(0.0);
+            let upd = update_row(conn, auth, table, pk, &cols, first, &json!({
+                "reportVersion": new_ver, "completedQty": round4(bc + good + defect), "goodQty": round4(bg + good), "defectQty": round4(bd + defect), "scrapQty": round4(bs + scrap)
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "report": report, "dispatch": upd }))));
+        }
+        if segs.len() == 4 && second == "reports" && third.chars().all(|c| c.is_ascii_digit()) && segs[3] == "reverse" && method == "POST" {
+            let rid: i64 = third.parse().unwrap_or(0);
+            let report = fetch_pk(conn, "pro_dispatch_report", "report_id", &rcols, &rid.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if report.get("dispatch_id").and_then(util::value_as_i64) != Some(did) { return Err(util::not_found(Locale::Zh, "bill.not_found")); }
+            let already = psql_count(conn, "SELECT COUNT(*) FROM pro_dispatch_report WHERE tenant_id=$1 AND source_report_id=CAST($2 AS bigint) AND event_type='REVERSE'", &[util::opt(&auth.tenant_id), util::opt(&rid.to_string())]).await;
+            if already > 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "report already reversed")); }
+            let good = -jf(report.get("good_qty")).unwrap_or(0.0);
+            let defect = -jf(report.get("defect_qty")).unwrap_or(0.0);
+            let scrap = -jf(report.get("scrap_qty")).unwrap_or(0.0);
+            let cur_ver = dispatch.get("report_version").and_then(util::value_as_i64).unwrap_or(0);
+            let new_ver = cur_ver + 1;
+            let nrid = util::next_id(&mut *conn, "pro_dispatch_report", "report_id").await?;
+            let cmd = format!("REV-{}-{}", did, nrid);
+            let phash = md5_of(conn, &format!("REVERSE|{}|{}", rid, rid)).await;
+            let rev = insert_row(conn, auth, "pro_dispatch_report", "report_id", &rcols, &json!({
+                "reportId": nrid, "dispatchId": did, "mesWoId": dispatch.get("mes_wo_id"), "cardId": dispatch.get("card_id").and_then(util::value_as_i64).unwrap_or(0),
+                "stepRecordId": dispatch.get("step_record_id").and_then(util::value_as_i64).unwrap_or(0), "commandId": cmd, "eventType": "REVERSE",
+                "sourceReportId": rid, "protocolVersion": "2", "expectedVersion": cur_ver, "reportVersion": new_ver, "operatorId": auth.user_id,
+                "goodQty": good, "defectQty": defect, "scrapQty": scrap, "occurredAt": "__NOW__", "reportedAt": "__NOW__", "payloadHash": phash,
+                "resultJson": format!(r#"{{"reversedReportId":{}}}"#, rid), "remark": obj_str(body, &["reason","remark"])
+            })).await?;
+            let bg = jf(dispatch.get("good_qty")).unwrap_or(0.0);
+            let bd = jf(dispatch.get("defect_qty")).unwrap_or(0.0);
+            let bs = jf(dispatch.get("scrap_qty")).unwrap_or(0.0);
+            let bc = jf(dispatch.get("completed_qty")).unwrap_or(0.0);
+            let upd = update_row(conn, auth, table, pk, &cols, first, &json!({
+                "reportVersion": new_ver, "completedQty": round4(bc + good + defect), "goodQty": round4(bg + good), "defectQty": round4(bd + defect), "scrapQty": round4(bs + scrap)
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "report": rev, "dispatch": upd }))));
+        }
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_skills_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let table = "sch_worker_skill"; let pk = "skill_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    if method == "GET" && first == "processes" {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT process_id, process_code, process_name, process_category, is_key_process, quality_required FROM bd_process WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' ORDER BY process_id) t", &[util::opt(&auth.tenant_id)]).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if segs.is_empty() && method == "GET" {
+        let data = list_rows(conn, table, pk, &cols, query, &["worker_name", "process_code", "process_name", "skill_level"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if segs.is_empty() && method == "POST" {
+        let wid = obj_i64(body, &["workerId","worker_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing workerId"))?;
+        let pid = obj_i64(body, &["processId","process_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing processId"))?;
+        let dup = psql_count(conn, "SELECT COUNT(*) FROM sch_worker_skill WHERE tenant_id=$1 AND worker_id=CAST($2 AS bigint) AND process_id=CAST($3 AS bigint) AND COALESCE(del_flag,'0')='0'", &[util::opt(&auth.tenant_id), util::opt(&wid.to_string()), util::opt(&pid.to_string())]).await;
+        if dup > 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "worker skill already exists")); }
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        if obj_str(body, &["skillLevel","skill_level"]).is_none() { b.insert("skillLevel".into(), json!("JUNIOR")); }
+        if obj_i64(body, &["skillScore","skill_score"]).is_none() { b.insert("skillScore".into(), json!(0)); }
+        if obj_i64(body, &["certified"]).is_none() { b.insert("certified".into(), json!(0)); }
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_limits_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let table = "pro_parameter_limit"; let pk = "limit_id";
+    let cols = load_cols(conn, table).await?;
+    if method == "GET" && segs.is_empty() {
+        let data = list_rows(conn, table, pk, &cols, query, &[], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && segs.is_empty() {
+        let pid = obj_i64(body, &["processId","process_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing processId"))?;
+        let point = obj_i64(body, &["pointId","point_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing pointId"))?;
+        let lo = jf(body.get("lowerLimit").or_else(|| body.get("lower_limit")));
+        let hi = jf(body.get("upperLimit").or_else(|| body.get("upper_limit")));
+        if let (Some(l), Some(h)) = (lo, hi) { if l > h { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "lowerLimit > upperLimit")); } }
+        let existing = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_parameter_limit WHERE tenant_id=$1 AND process_id=CAST($2 AS bigint) AND point_id=CAST($3 AS bigint) ORDER BY limit_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&pid.to_string()), util::opt(&point.to_string())]).await?.into_iter().next();
+        if let Some(cur) = existing {
+            let lid = cur.get("limit_id").and_then(util::value_as_i64).unwrap_or(0);
+            let mut patch = json!({ "processId": pid, "pointId": point });
+            if let Some(v) = body.get("lowerLimit").or_else(|| body.get("lower_limit")) { patch["lowerLimit"] = v.clone(); }
+            if let Some(v) = body.get("upperLimit").or_else(|| body.get("upper_limit")) { patch["upperLimit"] = v.clone(); }
+            if let Some(v) = body.get("maxAgeSeconds").or_else(|| body.get("max_age_seconds")) { patch["maxAgeSeconds"] = v.clone(); }
+            if let Some(v) = body.get("enabled") { patch["enabled"] = v.clone(); }
+            let row = update_row(conn, auth, table, pk, &cols, &lid.to_string(), &patch).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        if obj_i64(body, &["maxAgeSeconds","max_age_seconds"]).is_none() { b.insert("maxAgeSeconds".into(), json!(3600)); }
+        if obj_i64(body, &["enabled"]).is_none() { b.insert("enabled".into(), json!(1)); }
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_check_rule_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let table = "pro_step_check_rule"; let pk = "rule_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["check_type", "check_stage", "error_msg"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && first == "export" {
+        let mut filters: Vec<(&str, String)> = vec![("__tenant__", auth.tenant_id.clone())];
+        for (qk, col) in [("processId","process_id"),("checkType","check_type"),("checkStage","check_stage"),("enabled","enabled")] {
+            let v = qp(query, qk);
+            if v.is_empty() { if let Some(s) = obj_str(body, &[qk]) { filters.push((col, s)); } }
+            else { filters.push((col, v)); }
+        }
+        let data = list_rows(conn, table, pk, &cols, "page=1&pageSize=1000", &[], &filters).await?;
+        let mut out = data.as_object().cloned().unwrap_or_default();
+        out.insert("exported".into(), json!(true));
+        return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+    }
+    if is_num(first) && segs.len() == 1 {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        for (k, ks) in [("processId", vec!["processId","process_id"]), ("checkType", vec!["checkType","check_type"]), ("checkStage", vec!["checkStage","check_stage"])] {
+            if obj_i64(body, &ks).is_none() && obj_str(body, &ks).filter(|s| !s.is_empty()).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("missing {}", k))); }
+        }
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        if obj_str(body, &["enabled"]).is_none() { b.insert("enabled".into(), json!("1")); }
+        if obj_i64(body, &["sortOrder","sort_order"]).is_none() { b.insert("sortOrder".into(), json!(0)); }
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "PUT" && segs.is_empty() {
+        let id = obj_i64(body, &["ruleId","rule_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing ruleId"))?;
+        let _ = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_guide_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let table = "pro_step_guide"; let pk = "guide_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["guide_title", "guide_content", "guide_type"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && first == "export" {
+        let mut filters: Vec<(&str, String)> = vec![("__tenant__", auth.tenant_id.clone())];
+        for (qk, col) in [("processId","process_id"),("guideType","guide_type"),("enabled","enabled")] {
+            let v = qp(query, qk);
+            if v.is_empty() { if let Some(s) = obj_str(body, &[qk]) { filters.push((col, s)); } }
+            else { filters.push((col, v)); }
+        }
+        let data = list_rows(conn, table, pk, &cols, "page=1&pageSize=1000", &[], &filters).await?;
+        let mut out = data.as_object().cloned().unwrap_or_default();
+        out.insert("exported".into(), json!(true));
+        return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+    }
+    if is_num(first) && segs.len() == 1 {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        let pid = obj_i64(body, &["processId","process_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing processId"))?;
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        b.insert("processId".into(), json!(pid));
+        if obj_str(body, &["guideType","guide_type"]).is_none() { b.insert("guideType".into(), json!("TEXT")); }
+        if obj_str(body, &["guideTitle","guide_title"]).is_none() { b.insert("guideTitle".into(), json!("作业指引")); }
+        if obj_str(body, &["enabled"]).is_none() { b.insert("enabled".into(), json!("1")); }
+        if obj_i64(body, &["sortOrder","sort_order"]).is_none() { b.insert("sortOrder".into(), json!(0)); }
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "PUT" && segs.is_empty() {
+        let id = obj_i64(body, &["guideId","guide_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing guideId"))?;
+        let _ = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

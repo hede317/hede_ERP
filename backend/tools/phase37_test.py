@@ -5,6 +5,8 @@
 用法：python3 backend/tools/phase37_test.py
 """
 import json
+import os
+import shutil
 import subprocess
 import time
 import urllib.error
@@ -60,7 +62,8 @@ def login():
 
 
 def psql(sql):
-    proc = subprocess.run(["psql", DB, "-At", "-F", "|", "-c", sql],
+    psql_bin = "/opt/homebrew/bin/psql" if os.path.exists("/opt/homebrew/bin/psql") else (shutil.which("psql") or "psql")
+    proc = subprocess.run([psql_bin, DB, "-At", "-F", "|", "-c", sql],
                           capture_output=True, text=True, timeout=30)
     if proc.returncode != 0:
         print("  PSQL_ERR", proc.stderr.strip()[:300])
@@ -205,9 +208,16 @@ def main():
     check("采购退货详情", ok(call(f"/api/v1/erp/pu/return/{return_id}", token=token)), "")
     r = call("/api/v1/erp/pu/return/export", "POST", {}, token, raw=True)
     check("采购退货导出", r[0] == 200 and r[1][:2] == b"PK", r)
-    check("退货来源订单", ok(call("/api/v1/erp/pu/return/sources", token=token)), "")
-    check("退货来源明细", ok(call("/api/v1/erp/pu/return/sources/1", token=token)), "")
-    check("退货单收货记录", ok(call("/api/v1/erp/pu/return/1/receipts", token=token)), "")
+    r = call("/api/v1/erp/pu/return/sources", token=token)
+    check("退货来源订单", ok(r), "")
+    raw_sources = r[1].get("data") if ok(r) else []
+    if isinstance(raw_sources, dict):
+        sources = raw_sources.get("items") or raw_sources.get("rows") or []
+    else:
+        sources = raw_sources if isinstance(raw_sources, list) else []
+    source_id = (sources[0].get("order_id") if sources else None)
+    check("退货来源明细", bool(source_id) and ok(call(f"/api/v1/erp/pu/return/sources/{source_id}", token=token)), source_id)
+    check("退货单收货记录", ok(call(f"/api/v1/erp/pu/return/{return_id}/receipts", token=token)), "")
     r = call(f"/api/v1/erp/pu/return/{return_id}/submit", "POST", {}, token)
     check("采购退货提交", ok(r), r)
     r = call(f"/api/v1/erp/pu/return/confirm/{return_id}", "PUT", {}, token)

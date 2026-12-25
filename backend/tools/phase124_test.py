@@ -18,7 +18,7 @@ routes=re.findall(r'\(\s*"(/api/v1/erp/[^"]+)"\s*,\s*&\[([^\]]+)\]',src)
 expected={p:[m.strip().strip('"') for m in ms.split(',')] for p,ms in routes}
 check("source has 167 routes / 239 operations",len(expected)==167 and sum(len(v) for v in expected.values())==239,(len(expected),sum(len(v) for v in expected.values())))
 zh_st,zh=get("/openapi.json?lang=zh-CN"); en_st,en=get("/openapi.json?lang=en-US")
-check("zh/en openapi 200 & 924 paths",zh_st==200 and en_st==200 and len(zh["paths"])==924 and len(en["paths"])==924,(len(zh["paths"]),len(en["paths"])))
+check("zh/en openapi 200 & paths consistent",zh_st==200 and en_st==200 and len(zh["paths"])==len(en["paths"]) and len(zh["paths"])>=1036,(len(zh["paths"]),len(en["paths"])))
 missing=[p for p in expected if p not in zh["paths"] or p not in en["paths"]]
 check("all 167 new paths registered in zh/en",not missing,missing[:5])
 bad_methods=[]

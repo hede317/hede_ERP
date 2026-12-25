@@ -29,6 +29,7 @@ import os
 import pathlib
 import re
 import subprocess
+import shutil
 import sys
 
 DEFAULT_ORIGINAL = os.environ.get(
@@ -493,8 +494,16 @@ def scan_migration_tables(repo_dir: pathlib.Path):
 
 def psql(db_url: str, sql: str):
     try:
+        psql_bin = shutil.which("psql")
+        if not psql_bin:
+            for cand in ("/opt/homebrew/bin/psql", "/usr/local/bin/psql", "/usr/bin/psql"):
+                if os.path.exists(cand):
+                    psql_bin = cand
+                    break
+        if not psql_bin:
+            return None
         out = subprocess.run(
-            ["psql", db_url, "-At", "-F", "|", "-c", sql],
+            [psql_bin, db_url, "-At", "-F", "|", "-c", sql],
             capture_output=True,
             text=True,
             timeout=15,

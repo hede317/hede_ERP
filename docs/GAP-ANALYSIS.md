@@ -1,5 +1,11 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 182 / 生产部署安全加固（2026-12-25）：生产启动 fail-closed 配置校验与演示口令拦截落地，`phase183_test.py` 14/0；三项收尾工作全部完成。
+
+> Day 181 / 全业务表数据作用域扩展（2026-12-25）：generic 与 table_core 通用表统一接入行级作用域并强制归属，`phase182_test.py` 49/0；覆盖矩阵与测试校准完成。
+
+> Day 180 / IoT T3 业务深化（2026-12-25）：UNKNOWN OTA 人工核验与工业 OTA 回执受控重排落地，`phase181_test.py` 26/0。
+
 > Day 179 / 运行时只读观测（2026-12-25）：runtime attestation 真实化并完成 Day 164–179 收尾，`phase180_test.py` 21/0。
 
 > Day 178 / 社交绑定（2026-12-25）：社交绑定列表与取消授权真实化，`phase179_test.py` 19/0。

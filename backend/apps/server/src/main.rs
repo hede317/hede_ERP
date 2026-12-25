@@ -20,6 +20,17 @@ async fn main() -> anyhow::Result<()> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
+    if let Err(issues) = hede_ERP_api::security::validate_production_config() {
+        for issue in &issues {
+            tracing::error!(target: "security", "{issue}");
+            eprintln!("[security] {issue}");
+        }
+        anyhow::bail!("production security configuration invalid: {}", issues.join("; "));
+    }
+    if hede_ERP_api::security::is_production() {
+        tracing::info!(target: "security", "production security configuration validated");
+    }
+
     let database_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
         "postgres://hede_ERP:hede_ERP_dev@127.0.0.1:5432/hede_ERP".to_string()
     });

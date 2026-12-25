@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-24 12:39:58",
+  "generated_at": "2026-12-25 12:17:45",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,8 +7,8 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 3059,
-    "current_tables": 671,
+    "current_routes": 3101,
+    "current_tables": 678,
     "current_menu_pages": 748,
     "exact_matched_endpoints": 2516,
     "controller_matched_endpoints": 1225,
@@ -178,7 +178,7 @@
       "exact_matched": 40,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 1683,
+      "cur_family_endpoints": 1716,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -873,7 +873,7 @@
       "exact_matched": 81,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 122,
+      "cur_family_endpoints": 125,
       "status": "路径全部匹配",
       "tier": "T1",
       "disposition": "must",
@@ -1085,7 +1085,7 @@
       "exact_matched": 315,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 363,
+      "cur_family_endpoints": 365,
       "status": "路径全部匹配",
       "tier": "T1",
       "disposition": "must",
@@ -1121,7 +1121,7 @@
       "exact_matched": 22,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 37,
+      "cur_family_endpoints": 38,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -1155,7 +1155,7 @@
       "exact_matched": 143,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 18,
+      "cur_family_endpoints": 19,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -1391,7 +1391,7 @@
       "exact_matched": 506,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 52,
+      "cur_family_endpoints": 55,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -1615,7 +1615,7 @@
       "exact_matched": 176,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 223,
+      "cur_family_endpoints": 224,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -2723,6 +2723,11 @@
     {
       "method": "PUT",
       "path": "/api/v1/system/user/transfer",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/user/{userIds}",
       "file": "routes.rs"
     },
     {
@@ -11866,6 +11871,11 @@
       "file": "erp/mod.rs"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/erp/qc/iqcs/{id}/judge",
+      "file": "erp/mod.rs"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/erp/qc/iqcs/{id}",
       "file": "erp/mod.rs"
@@ -12156,6 +12166,11 @@
       "file": "erp/mod.rs"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/erp/wf/bpmn/timers",
+      "file": "erp/mod.rs"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/erp/wf/bpmn/timers/run",
       "file": "erp/mod.rs"
@@ -12168,6 +12183,11 @@
     {
       "method": "POST",
       "path": "/api/v1/erp/qc/ipqc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/qc/ipqc/{id}/judge",
       "file": "erp/mod.rs"
     },
     {
@@ -12228,6 +12248,11 @@
     {
       "method": "POST",
       "path": "/api/v1/erp/qc/oqc",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/qc/oqc/{id}/judge",
       "file": "erp/mod.rs"
     },
     {
@@ -12651,6 +12676,61 @@
       "file": "erp/mod.rs"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/erp/events/handlers",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/events/handlers",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/events/handlers/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/events/subscriptions",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/events/subscriptions",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/events/subscriptions/{id}/toggle",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/events/subscriptions/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/events/deliveries",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/erp/events/deliveries/stats",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/events/deliveries/retry-failed",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/events/deliveries/{id}/replay",
+      "file": "erp/mod.rs"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/erp/events/publish",
       "file": "erp/mod.rs"
@@ -12678,6 +12758,11 @@
     {
       "method": "POST",
       "path": "/api/v1/erp/events/{id}/replay",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/events/{id}/compensate",
       "file": "erp/mod.rs"
     },
     {
@@ -12812,6 +12897,21 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/erp/fin/cost-account-rules",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/fin/cost-account-rules",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/erp/fin/cost-account-rules/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/erp/fin/settlements",
       "file": "erp/mod.rs"
     },
@@ -12841,6 +12941,11 @@
       "file": "erp/mod.rs"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/reservations/expire",
+      "file": "erp/mod.rs"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/erp/wm/reservations/{id}",
       "file": "erp/mod.rs"
@@ -12848,6 +12953,11 @@
     {
       "method": "DELETE",
       "path": "/api/v1/erp/wm/reservations/{id}",
+      "file": "erp/mod.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/erp/wm/reservations/{id}/reassign",
       "file": "erp/mod.rs"
     },
     {
@@ -15182,6 +15292,31 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/report/assets/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/assets/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/report/assets/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/assets/{id}/versions",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/report/assets/versions/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/report/assets/versions/{id}/file",
       "file": "report.rs"
     },
@@ -15212,7 +15347,32 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/report/batches/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/batches/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/report/batches/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/report/batches/{id}/items",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/batches/{id}/items",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/batches/{id}/versions",
       "file": "report.rs"
     },
     {
@@ -15247,6 +15407,21 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/report/catalogs/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/catalogs/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/report/catalogs/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/report/dashboards",
       "file": "report.rs"
     },
@@ -15272,6 +15447,11 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/report/dashboards/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/report/dashboards/{id}",
       "file": "report.rs"
     },
@@ -15302,6 +15482,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/report/dashboards/{id}/versions",
+      "file": "report.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/report/datasets",
       "file": "report.rs"
     },
@@ -15326,6 +15511,21 @@
       "file": "report.rs"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/report/datasets/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/report/datasets/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/report/datasets/{id}",
+      "file": "report.rs"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/report/datasets/{id}/sample",
       "file": "report.rs"
@@ -15333,6 +15533,11 @@
     {
       "method": "PUT",
       "path": "/api/v1/report/datasets/{id}/state",
+      "file": "report.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/report/datasets/{id}/versions",
       "file": "report.rs"
     },
     {
@@ -15362,6 +15567,11 @@
     },
     {
       "method": "PUT",
+      "path": "/api/v1/report/definitions/{id}",
+      "file": "report.rs"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/report/definitions/{id}",
       "file": "report.rs"
     },
@@ -16955,7 +17165,7 @@
     "system|i18n": 6,
     "generator|meta": 2,
     "generator|gen": 5,
-    "system|user": 27,
+    "system|user": 28,
     "admin|getinfo": 1,
     "admin|getrouter": 1,
     "system|autocode": 14,
@@ -17054,17 +17264,17 @@
     "workflow|task": 4,
     "erp/fin|summary": 1,
     "erp/prd|scheduleplan": 9,
-    "mes|iqc": 6,
+    "mes|iqc": 7,
     "mes|equipment": 6,
     "iot|device": 6,
     "ai|knowledgedoc": 8,
     "im|message": 6,
     "pay|order": 9,
     "report|definition": 8,
-    "workflow|bpmn": 10,
-    "mes|ipqc": 6,
+    "workflow|bpmn": 11,
+    "mes|ipqc": 7,
     "mes|samplingplan": 6,
-    "mes|oqc": 6,
+    "mes|oqc": 7,
     "mes|inspection": 7,
     "mes|andon": 6,
     "mes|analysi": 3,
@@ -17086,10 +17296,13 @@
     "report|designer": 1,
     "station|campu": 3,
     "station|station": 3,
+    "admin|handler": 3,
+    "admin|subscription": 4,
+    "admin|delivery": 4,
     "admin|publish": 1,
     "admin|consume": 1,
     "admin|dead": 1,
-    "admin|": 3,
+    "admin|": 4,
     "admin|stat": 1,
     "mes|dispatch": 6,
     "erp/fin|currencyrate": 5,
@@ -17099,8 +17312,9 @@
     "erp/fin|cashflow": 1,
     "erp/fin|depreciation": 3,
     "erp/fin|costcarryover": 1,
+    "erp/fin|costaccountrule": 3,
     "erp/fin|settlement": 3,
-    "erp/wm|reservation": 11,
+    "erp/wm|reservation": 13,
     "erp/wm|snrule": 5,
     "erp/wm|sns": 7,
     "erp/prd|plan": 18,
@@ -17154,7 +17368,7 @@
     "erp/wm|receiptamountcorrection": 2,
     "erp/wm|scissue": 6,
     "erp/wm|screceive": 13,
-    "admin|report": 92,
+    "admin|report": 112,
     "admin|integration": 13,
     "erp/prd|workorderresource": 9,
     "erp/prd|capacitycalendar": 8,
@@ -21609,7 +21823,7 @@
   ],
   "tables": {
     "original": 639,
-    "current": 671,
+    "current": 678,
     "matched": 639,
     "missing": [],
     "extra": [
@@ -21621,7 +21835,10 @@
       "ext_chat_member",
       "ext_chat_message",
       "ext_eq_inspection",
+      "ext_event_delivery",
+      "ext_event_handler_plugin",
       "ext_event_message",
+      "ext_event_subscription",
       "ext_iot_alert_record",
       "ext_iot_alert_rule",
       "ext_iot_firmware",
@@ -21632,17 +21849,21 @@
       "ext_qc_sampling_plan",
       "ext_rpt_template",
       "ext_station",
+      "fin_cost_account_rule",
       "int_iot_telemetry",
       "int_knowledge_document",
       "int_mcp_tool",
       "int_webhook_delivery",
       "int_webhook_subscription",
+      "rpt_export_file",
+      "rpt_run_result",
       "sys_data_scope",
       "sys_field_perm",
       "sys_i18n_entry",
       "wf_bpmn_definition",
       "wf_bpmn_instance",
       "wf_bpmn_task",
+      "wf_bpmn_timer",
       "wf_bpmn_token",
       "wm_stock_reservation"
     ]

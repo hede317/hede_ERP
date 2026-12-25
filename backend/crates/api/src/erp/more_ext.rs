@@ -3228,14 +3228,14 @@ pub async fn security_posture(
 ) -> ApiResult<Value> {
     let loc = locale::resolve(&headers, query.lang.as_deref());
     let env_mode = std::env::var("HEDE_ERP_ENV").unwrap_or_else(|_| "development".to_string());
-    let production = env_mode.eq_ignore_ascii_case("production");
-    let captcha_debug = std::env::var("HEDE_ERP_CAPTCHA_DEBUG").map(|v| v == "true" || v == "1").unwrap_or(false);
+    let production = crate::security::is_production();
+    let captcha_debug = crate::security::env_flag("HEDE_ERP_CAPTCHA_DEBUG");
     let jwt_secret = std::env::var("HEDE_ERP_JWT_SECRET").unwrap_or_default();
-    let jwt_custom = !jwt_secret.is_empty() && !jwt_secret.contains("dev-secret") && jwt_secret.len() >= 24;
+    let jwt_custom = !jwt_secret.is_empty() && !jwt_secret.contains("dev-secret") && jwt_secret.len() >= 32;
     let cors_set = std::env::var("HEDE_ERP_CORS_ORIGINS").map(|v| !v.trim().is_empty()).unwrap_or(false);
-    let webhook_private = std::env::var("HEDE_ERP_WEBHOOK_ALLOW_PRIVATE").map(|v| v == "true").unwrap_or(false);
+    let webhook_private = crate::security::env_flag("HEDE_ERP_WEBHOOK_ALLOW_PRIVATE");
     let redis_ok = state.cache.backend_name() == "redis";
-    let demo_disabled = std::env::var("HEDE_ERP_DISABLE_DEMO_ACCOUNTS").map(|v| v == "true" || v == "1").unwrap_or(false);
+    let demo_disabled = crate::security::env_flag("HEDE_ERP_DISABLE_DEMO_ACCOUNTS");
     let checks = json!([
         {"key": "captchaDebug", "ok": !captcha_debug, "title": t(loc, "security.check.captchaDebug")},
         {"key": "jwtSecret", "ok": jwt_custom, "title": t(loc, "security.check.jwtSecret")},

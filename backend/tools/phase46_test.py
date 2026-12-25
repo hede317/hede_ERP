@@ -343,7 +343,7 @@ def main():
     r = call(f"/api/v1/iot/industrial/actions/{TASKID}/retry", "POST", {}, token=token)
     check("工业动作重试", ok(r) and data(r).get("retried") is True, r)
     r = call("/api/v1/iot/industrial/otaEvents/evt46/retry", "POST", {}, token=token)
-    check("工业OTA事件重试", ok(r) and data(r).get("retried") is True, r)
+    check("工业OTA事件重试拒绝不存在任务", not ok(r), r)
     r = call("/api/v1/iot/industrial/storage/health", token=token)
     check("工业存储健康", ok(r) and data(r).get("samples", 0) >= 1 and data(r).get("latest", 0) >= 1, r)
     r = call("/api/v1/iot/industrial/storage/history", "POST", {"deviceId": DID, "propertyCode": "temperature"}, token=token)

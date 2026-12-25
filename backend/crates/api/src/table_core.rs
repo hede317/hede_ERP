@@ -807,13 +807,14 @@ pub async fn handle(
         Ok(p) => p,
         Err(_) => return None,
     };
+    let table_scope = crate::rbac::table_scope(&state.pool, auth, hit.table, &cols).await;
     let res: Result<Option<Value>, ApiError> = match op {
-        Op::List => list(&mut conn, auth, &hit, &cols, &types, &pk, query).await.map(Some),
-        Op::Detail(id) => detail(&mut conn, auth, &hit, &cols, &pk, &id).await.map(Some),
+        Op::List => list(&mut conn, auth, &hit, &cols, &types, &pk, query, &table_scope).await.map(Some),
+        Op::Detail(id) => detail(&mut conn, auth, &hit, &cols, &pk, &id, &table_scope).await.map(Some),
         Op::Insert => insert(&mut conn, auth, hit.table, &cols, &types, &pk, body).await,
-        Op::UpdateRoot => update(&mut conn, auth, &hit, &cols, &types, &pk, None, body).await,
-        Op::Update(id) => update(&mut conn, auth, &hit, &cols, &types, &pk, Some(id), body).await,
-        Op::Delete(id) => delete(&mut conn, auth, &hit, &cols, &types, &pk, &id).await.map(Some),
+        Op::UpdateRoot => update(&mut conn, auth, &hit, &cols, &types, &pk, None, body, &table_scope).await,
+        Op::Update(id) => update(&mut conn, auth, &hit, &cols, &types, &pk, Some(id), body, &table_scope).await,
+        Op::Delete(id) => delete(&mut conn, auth, &hit, &cols, &types, &pk, &id, &table_scope).await.map(Some),
     };
     match res {
         Ok(Some(v)) => Some(Ok(Json(ApiEnvelope::ok(v)))),
@@ -969,6 +970,12 @@ fn has_col(cols: &[String], name: &str) -> bool {
     cols.iter().any(|c| c == name)
 }
 
+fn row_allowed(scope: &crate::rbac::TableScope, row: &Value) -> bool {
+    let owner = scope.owner_col.and_then(|c| crate::rbac::json_id(row, c));
+    let dept = scope.dept_col.and_then(|c| crate::rbac::json_id(row, c));
+    scope.allows(owner, dept)
+}
+
 async fn list(
     conn: &mut PgConnection,
     auth: &AuthContext,
@@ -977,6 +984,7 @@ async fn list(
     types: &HashMap<String, String>,
     pk: &str,
     query: &str,
+    scope: &crate::rbac::TableScope,
 ) -> Result<Value, ApiError> {
     let qp = parse_query(query);
     let kw = qp
@@ -1075,6 +1083,9 @@ async fn list(
             ));
         }
     }
+    if let Some(scope_cond) = scope.bind_condition(&mut binds) {
+        wheres.push(scope_cond);
+    }
     let base_where = if wheres.is_empty() {
         String::new()
     } else {
@@ -1108,6 +1119,7 @@ async fn detail(
     cols: &[String],
     pk: &str,
     id: &str,
+    scope: &crate::rbac::TableScope,
 ) -> Result<Value, ApiError> {
     let mut binds = vec![Some(id.to_string())];
     let mut extra = String::new();
@@ -1124,7 +1136,11 @@ async fn detail(
         hit.table, pk, extra
     );
     let row = util::one(conn, &sql, &binds).await?;
-    Ok(row.unwrap_or(Value::Null))
+    match row {
+        Some(value) if row_allowed(scope, &value) => Ok(value),
+        Some(_) => Err(ApiError::from(AppError::Forbidden("forbidden".into()))),
+        None => Ok(Value::Null),
+    }
 }
 
 async fn insert(
@@ -1168,8 +1184,22 @@ async fn insert(
             entries.push((tcol.to_string(), Some(now.clone())));
         }
     }
+    if !auth.is_admin {
+        entries.retain(|(k, _)| k != "create_by" && k != "create_dept");
+    }
     if has_col(cols, "create_by") && !has_entry(&entries, "create_by") && auth.user_id > 0 {
         entries.push(("create_by".to_string(), Some(auth.user_id.to_string())));
+    }
+    if has_col(cols, "create_dept") && !has_entry(&entries, "create_dept") && auth.user_id > 0 {
+        let dept: Option<String> = util::scalar(
+            conn,
+            "SELECT COALESCE(dept_id, 0)::text FROM sys_user WHERE user_id = CAST($1 AS bigint) AND tenant_id = $2 LIMIT 1",
+            &[Some(auth.user_id.to_string()), Some(auth.tenant_id.clone())],
+        )
+        .await?;
+        if let Some(d) = dept.and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0) {
+            entries.push(("create_dept".to_string(), Some(d.to_string())));
+        }
     }
     // 主键：未提供时按类型自动生成
     if !has_entry(&entries, pk) && cols.iter().any(|c| c == pk) {
@@ -1241,6 +1271,7 @@ async fn update(
     pk: &str,
     id_opt: Option<String>,
     body: &Value,
+    scope: &crate::rbac::TableScope,
 ) -> Result<Option<Value>, ApiError> {
     let obj = match body.as_object() {
         Some(o) => o,
@@ -1251,9 +1282,16 @@ async fn update(
         None if pk == "user_id" && auth.user_id > 0 => auth.user_id.to_string(),
         None => return Ok(None),
     };
+    let existing = detail(conn, auth, hit, cols, pk, &id, scope).await?;
+    if existing.is_null() {
+        return Err(ApiError::from(AppError::NotFound("record not found".into())));
+    }
     let mut sets: Vec<(String, Option<String>)> = Vec::new();
     for (k, v) in obj {
         if k == pk || !cols.iter().any(|c| c == k) {
+            continue;
+        }
+        if !auth.is_admin && (k == "create_by" || k == "create_dept") {
             continue;
         }
         sets.push((k.clone(), bind_value(v)));
@@ -1304,7 +1342,12 @@ async fn delete(
     types: &HashMap<String, String>,
     pk: &str,
     id: &str,
+    scope: &crate::rbac::TableScope,
 ) -> Result<Value, ApiError> {
+    let existing = detail(conn, auth, hit, cols, pk, id, scope).await?;
+    if existing.is_null() {
+        return Err(ApiError::from(AppError::NotFound("record not found".into())));
+    }
     let mut binds: Vec<Option<String>> = vec![Some(id.to_string())];
     let mut where_sql = format!("\"{pk}\"::text = $1");
     if has_col(cols, "tenant_id") && !auth.tenant_id.is_empty() {

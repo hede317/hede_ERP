@@ -1,6 +1,6 @@
 # hede_ERP 原版复刻覆盖矩阵（机器生成）
 
-> 生成时间：2026-12-24 12:39:58　生成命令：`python3 backend/tools/coverage_matrix.py`
+> 生成时间：2026-12-25 12:17:45　生成命令：`python3 backend/tools/coverage_matrix.py`
 > 原版仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/nexus-erp`　当前仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/hede_ERP`
 > 本文件由脚本扫描源码与数据库生成，可随时复跑核对；机器可读明细见 [coverage-matrix.json](coverage-matrix.json)。
 
@@ -9,10 +9,10 @@
 | 维度 | 原版 NexusERP | hede_ERP 现状 | 覆盖率 / 说明 |
 | --- | --- | --- | --- |
 | Controller | **404 个**（`*Controller.java`） | Rust 按领域模块组织（`backend/crates/api/src/erp/*` 等） | 控制器级对应 **166 / 403**（41.2%，启发式：同 scope 资源名匹配） |
-| 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **3059 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **2516** 个（94.1%）；控制器级覆盖接口 **1225** 个（45.8%） |
-| 前端 Vue 文件 | **679 个**（`plus-ui/src/**/*.vue`，其中 `views/` 477 个） | 静态六语言前端 + 动态菜单 **748 个页面**（另有 6 目录 + 2730 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |
-| 数据表 | **639 张**（`script/sql/**/*.sql` 去重） | **671 张**（db，不含 `_sqlx_migrations`） | 原版表已建 **639 / 639**（100.0%）；扩展表 **32** 张（国际化/对接/工作流/扩展模块） |
-| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **13614 条**；迁移至 **V74**；3 租户 / 65 角色 / 79 用户 | 六语言差异化能力 |
+| 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **3101 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **2516** 个（94.1%）；控制器级覆盖接口 **1225** 个（45.8%） |
+| 前端 Vue 文件 | **679 个**（`plus-ui/src/**/*.vue`，其中 `views/` 477 个） | 静态六语言前端 + 动态菜单 **748 个页面**（另有 6 目录 + 2939 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |
+| 数据表 | **639 张**（`script/sql/**/*.sql` 去重） | **678 张**（db，不含 `_sqlx_migrations`） | 原版表已建 **639 / 639**（100.0%）；扩展表 **39** 张（国际化/对接/工作流/扩展模块） |
+| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **13614 条**；迁移至 **V87**；2 租户 / 99 角色 / 139 用户 | 六语言差异化能力 |
 
 > 口径说明：原版接口数按源码注解逐个解析（去注释；一个方法注解若声明多个 HTTP method 分别计数）；当前接口数按 `.route(...)` 注册的 HTTP 方法解析。两边的数字都可以用本脚本复跑核对。
 
@@ -50,26 +50,26 @@
 
 | 优先级 | 层级 | 模块族 | 原版接口 | 精确匹配 | 功能等价 | 控制器对应 | 当前同模块接口 | 状态 | 缺口积分 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | T2 | `mes` | 506 | 506 | 0 | 11/75 | 52 | 路径全部匹配 | 0.0 |
-| 2 | T1 | `erp/wm` | 315 | 315 | 0 | 48/58 | 363 | 路径全部匹配 | 0.0 |
+| 1 | T2 | `mes` | 506 | 506 | 0 | 11/75 | 55 | 路径全部匹配 | 0.0 |
+| 2 | T1 | `erp/wm` | 315 | 315 | 0 | 48/58 | 365 | 路径全部匹配 | 0.0 |
 | 3 | T3 | `ai` | 246 | 246 | 0 | 0/36 | 19 | 保持轻量（不计入 1:1 缺口） | 0.0 |
 | 4 | T3 | `iot` | 180 | 180 | 0 | 5/29 | 32 | 保持轻量（不计入 1:1 缺口） | 0.0 |
-| 5 | T2 | `system` | 176 | 176 | 0 | 18/27 | 223 | 路径全部匹配 | 0.0 |
+| 5 | T2 | `system` | 176 | 176 | 0 | 18/27 | 224 | 路径全部匹配 | 0.0 |
 | 6 | T1 | `erp/bd` | 143 | 143 | 0 | 16/18 | 341 | 路径全部匹配 | 0.0 |
-| 7 | T2 | `workflow` | 143 | 143 | 0 | 1/17 | 18 | 路径全部匹配 | 0.0 |
+| 7 | T2 | `workflow` | 143 | 143 | 0 | 1/17 | 19 | 路径全部匹配 | 0.0 |
 | 8 | T1 | `erp/prd` | 140 | 140 | 0 | 12/16 | 341 | 路径全部匹配 | 0.0 |
 | 9 | T1 | `erp/pu` | 114 | 114 | 0 | 8/15 | 154 | 路径全部匹配 | 0.0 |
 | 10 | T2 | `erp/sch` | 109 | 109 | 0 | 12/13 | 88 | 路径全部匹配 | 0.0 |
 | 11 | T2 | `report` | 92 | 92 | 0 | 1/11 | 15 | 路径全部匹配 | 0.0 |
-| 12 | T1 | `erp/fin` | 81 | 81 | 0 | 12/17 | 122 | 路径全部匹配 | 0.0 |
+| 12 | T1 | `erp/fin` | 81 | 81 | 0 | 12/17 | 125 | 路径全部匹配 | 0.0 |
 | 13 | T3 | `demo` | 75 | 0 | 0 | 0/19 | 0 | 排除不复刻（示例 / 压测控制器） | 0.0 |
 | 14 | T1 | `erp/so` | 72 | 72 | 0 | 9/9 | 124 | 路径全部匹配 | 0.0 |
 | 15 | T3 | `im` | 68 | 68 | 0 | 1/4 | 13 | 保持轻量（不计入 1:1 缺口） | 0.0 |
 | 16 | T2 | `station` | 41 | 41 | 0 | 3/11 | 6 | 路径全部匹配 | 0.0 |
-| 17 | T2 | `admin` | 40 | 40 | 0 | 5/10 | 1683 | 路径全部匹配 | 0.0 |
+| 17 | T2 | `admin` | 40 | 40 | 0 | 5/10 | 1716 | 路径全部匹配 | 0.0 |
 | 18 | T3 | `generator` | 32 | 0 | 29 | 1/1 | 7 | 排除不复刻（Java 代码生成器，Rust 无对应场景） | 0.0 |
 | 19 | T3 | `common` | 25 | 0 | 0 | 0/5 | 1 | 排除不复刻（电子签章等通用组件，保持轻量） | 0.0 |
-| 20 | T2 | `flow` | 22 | 22 | 0 | 1/2 | 37 | 路径全部匹配 | 0.0 |
+| 20 | T2 | `flow` | 22 | 22 | 0 | 1/2 | 38 | 路径全部匹配 | 0.0 |
 | 21 | T3 | `pay` | 17 | 17 | 0 | 1/3 | 13 | 保持轻量（不计入 1:1 缺口） | 0.0 |
 | 22 | T3 | `erp/cv` | 14 | 0 | 0 | 0/2 | 0 | 排除不复刻（人脸 / 视觉演示） | 0.0 |
 | 23 | T3 | `online` | 7 | 0 | 0 | 0/1 | 0 | 排除不复刻（在线建表演示） | 0.0 |
@@ -87,8 +87,8 @@
 
 ## 5. 数据表覆盖
 
-- 原版表：**639**；当前表：**671**；原版表已建：**639**；缺失：**0**；扩展表：**32**。
-- 扩展表清单：`core_module`、`ext_ai_agent`、`ext_ai_chunk`、`ext_campus`、`ext_chat_group`、`ext_chat_member`、`ext_chat_message`、`ext_eq_inspection`、`ext_event_message`、`ext_iot_alert_record`、`ext_iot_alert_rule`、`ext_iot_firmware`、`ext_iot_product_model`、`ext_iot_video_channel`、`ext_mes_andon`、`ext_pay_refund`、`ext_qc_sampling_plan`、`ext_rpt_template`、`ext_station`、`int_iot_telemetry`、`int_knowledge_document`、`int_mcp_tool`、`int_webhook_delivery`、`int_webhook_subscription`、`sys_data_scope`、`sys_field_perm`、`sys_i18n_entry`、`wf_bpmn_definition`、`wf_bpmn_instance`、`wf_bpmn_task`、`wf_bpmn_token`、`wm_stock_reservation`
+- 原版表：**639**；当前表：**678**；原版表已建：**639**；缺失：**0**；扩展表：**39**。
+- 扩展表清单：`core_module`、`ext_ai_agent`、`ext_ai_chunk`、`ext_campus`、`ext_chat_group`、`ext_chat_member`、`ext_chat_message`、`ext_eq_inspection`、`ext_event_delivery`、`ext_event_handler_plugin`、`ext_event_message`、`ext_event_subscription`、`ext_iot_alert_record`、`ext_iot_alert_rule`、`ext_iot_firmware`、`ext_iot_product_model`、`ext_iot_video_channel`、`ext_mes_andon`、`ext_pay_refund`、`ext_qc_sampling_plan`、`ext_rpt_template`、`ext_station`、`fin_cost_account_rule`、`int_iot_telemetry`、`int_knowledge_document`、`int_mcp_tool`、`int_webhook_delivery`、`int_webhook_subscription`、`rpt_export_file`、`rpt_run_result`、`sys_data_scope`、`sys_field_perm`、`sys_i18n_entry`、`wf_bpmn_definition`、`wf_bpmn_instance`、`wf_bpmn_task`、`wf_bpmn_timer`、`wf_bpmn_token`、`wm_stock_reservation`
 - 说明：原版 639 张业务表结构已全部覆盖（641 中含 2 个非表噪音已剔除）；所有表均可通过 `/api/v1/generic/{table}` 访问，其中有专用业务逻辑的为部分表。
 
 ## 6. 前端页面覆盖（启发式）
@@ -132,20 +132,4 @@
 | Batch B（ERP 主链 1:1） | `erp/wm`（缺 0）、`erp/bd`（缺 0）、`erp/prd`（缺 0）、`erp/pu`（缺 0）、`erp/sch`（缺 0）、`erp/fin`（缺 0） | 缺口积分最高的 ERP 核心域 |
 | Batch C（外围模块） | `mes`（缺 0）、`ai`（缺 0）、`iot`（缺 0）、`system`（缺 0）、`workflow`（缺 0）、`report`（缺 0） | 非 ERP 模块缺口排序 |
 | Batch D（前端方案 B） | 按第 6 节页面清单，逐模块补齐当前 113 页之外的页面 | 页面覆盖矩阵 |
-
-## 8. 原版菜单页面覆盖对照（Day 90 校验）
-
-> 数据来源：`docs/frontend-coverage.json`、`docs/FRONTEND-COVERAGE.md`，由 `python3 backend/tools/frontend_matrix.py` 从原版 `sys_menu` 与当前复刻菜单生成。
-
-| 指标 | 数量 | 说明 |
-| --- | --- | --- |
-| 原版 C 菜单页面 | 256 | 原版 `ry-vue.sys_menu` 中 menu_type='C' 的页面 |
-| 已映射到复刻页面 | 250 | 通过名称/权限标识/路径尾段/手工映射对齐 |
-| 明确不复刻 | 6 | demo / cv 演示页 |
-| 未对齐 | 0 | 不存在无落点的原版页面 |
-| 覆盖率 | 100.0% | (250 + 6) / 256 |
-| 原版完整路径别名 | 250 | `poc/login-app/original-routes.js`，原版链接兼容 |
-
-- 当前复刻侧页面：**748 个 C 路由**（47 组），`poc/e2e_all_menu_routes.py` 已对全部 748 页做打开冒烟（0 占位页 / 0 JS 报错）。
-- 原版 679 个 `.vue` 文件包含组件、弹窗与复用子组件，不等同于 256 个菜单页面；页面级对照以 256 个 C 菜单为准，组件级仍按方案 B 由静态页面 + 通用表引擎替代。
 

@@ -1853,6 +1853,110 @@ pub async fn scoped_owners(
     }
 }
 
+/// 通用业务表的行级数据作用域上下文（覆盖 generic 与 table_core 全部表）。
+#[derive(Clone, Debug)]
+pub struct TableScope {
+    pub owner_col: Option<&'static str>,
+    pub dept_col: Option<&'static str>,
+    pub owners: Option<Vec<i64>>,
+    pub depts: Option<Vec<i64>>,
+}
+
+impl TableScope {
+    pub fn is_all(&self) -> bool {
+        self.owners.is_none() && self.depts.is_none()
+    }
+
+    pub fn allows(&self, owner: Option<i64>, dept: Option<i64>) -> bool {
+        if self.is_all() {
+            return true;
+        }
+        let owner_ok = self
+            .owner_col
+            .and_then(|_| owner)
+            .zip(self.owners.as_ref())
+            .map(|(v, list)| list.contains(&v))
+            .unwrap_or(false);
+        let dept_ok = self
+            .dept_col
+            .and_then(|_| dept)
+            .zip(self.depts.as_ref())
+            .map(|(v, list)| list.contains(&v))
+            .unwrap_or(false);
+        owner_ok || dept_ok
+    }
+
+    /// 向外部 SQL 参数列表追加两个 bigint[] 数组参数并返回过滤条件；无限制时返回 None。
+    pub fn bind_condition(&self, binds: &mut Vec<Option<String>>) -> Option<String> {
+        if self.is_all() {
+            return None;
+        }
+        let mut ors: Vec<String> = Vec::new();
+        if let (Some(col), Some(_)) = (self.owner_col, self.owners.as_ref()) {
+            binds.push(ids_literal(self.owners.clone()));
+            let idx = binds.len();
+            ors.push(format!("\"{col}\" = ANY(CAST(${idx} AS bigint[]))"));
+        }
+        if let (Some(col), Some(_)) = (self.dept_col, self.depts.as_ref()) {
+            binds.push(ids_literal(self.depts.clone()));
+            let idx = binds.len();
+            ors.push(format!("\"{col}\" = ANY(CAST(${idx} AS bigint[]))"));
+        }
+        if ors.is_empty() {
+            Some("FALSE".to_string())
+        } else {
+            Some(format!("({})", ors.join(" OR ")))
+        }
+    }
+}
+
+/// 解析某张业务表的行级数据作用域；规则以表名为 resource 配置在 sys_data_scope。
+/// 未配置规则、admin 角色或表没有归属列时返回全量；受限但表无可用归属列时按拒绝处理。
+pub async fn table_scope(pool: &PgPool, auth: &AuthContext, table: &str, cols: &[String]) -> TableScope {
+    let has = |name: &str| cols.iter().any(|c| c == name);
+    let (owner_col, dept_col): (Option<&'static str>, Option<&'static str>) = if table == "sys_user" {
+        (
+            has("user_id").then_some("user_id"),
+            has("dept_id").then_some("dept_id"),
+        )
+    } else {
+        (
+            has("create_by").then_some("create_by"),
+            has("create_dept").then_some("create_dept"),
+        )
+    };
+    if owner_col.is_none() && dept_col.is_none() {
+        return TableScope { owner_col, dept_col, owners: None, depts: None };
+    }
+    let (owners, depts) = scoped_owners(pool, auth, table).await;
+    if owners.is_none() && depts.is_none() {
+        return TableScope { owner_col, dept_col, owners: None, depts: None };
+    }
+    TableScope { owner_col, dept_col, owners, depts }
+}
+
+/// 从 JSON 行中读取归属 ID（兼容数字与字符串）。
+pub fn json_id(row: &serde_json::Value, col: &str) -> Option<i64> {
+    row.get(col).and_then(|v| {
+        v.as_i64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+    })
+}
+
+/// 查询用户所属部门 ID（写入通用表 create_dept 用）。
+pub async fn user_dept_id(pool: &PgPool, user_id: i64, tenant_id: &str) -> Option<i64> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(dept_id, 0)::bigint FROM sys_user WHERE user_id = CAST($1 AS bigint) AND tenant_id = $2 LIMIT 1",
+    )
+    .bind(user_id.to_string())
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .filter(|dept| *dept > 0)
+}
+
 /// Day 103：把 ID 列表转成 PostgreSQL 数组字面量文本（`{1,2}`），用于 `CAST($n AS bigint[])` 绑定。
 pub fn ids_literal(ids: Option<Vec<i64>>) -> Option<String> {
     ids.map(|list| format!("{{{}}}", list.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(",")))

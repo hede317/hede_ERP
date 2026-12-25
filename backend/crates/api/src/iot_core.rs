@@ -11,6 +11,7 @@ use sqlx::PgConnection;
 use hede_ERP_common::{ApiEnvelope, AppError};
 
 use crate::error::{ApiError, ApiResult};
+use crate::iot_ota_ext;
 use crate::erp::util;
 use crate::rbac::AuthContext;
 use crate::routes::AppState;
@@ -1003,6 +1004,7 @@ async fn ota_task_get(conn: &mut PgConnection, auth: &AuthContext, id: i64) -> A
 }
 
 async fn ota_task_retry(conn: &mut PgConnection, auth: &AuthContext, id: i64) -> ApiResult<Value> {
+    iot_ota_ext::retry_guard(conn, auth, id).await?;
     let n = util::exec(
         conn,
         "UPDATE iot_ota_task SET status = 'PENDING', retry_count = retry_count + 1, fail_reason = NULL, finish_time = NULL, update_time = NOW() \
@@ -2084,6 +2086,7 @@ async fn ingress_http(conn: &mut PgConnection, auth: &AuthContext, body: &Value)
 // ---------------- 路由分发 ----------------
 
 async fn dispatch(
+    state: &AppState,
     conn: &mut PgConnection,
     auth: &AuthContext,
     method: &str,
@@ -2207,10 +2210,11 @@ async fn dispatch(
         ("GET", ["ota", "execution", tid, "manifest"]) if tid.parse::<i64>().is_ok() => ota_execution_get(conn, auth, tid.parse::<i64>().unwrap_or(0), "manifest").await,
         ("GET", ["ota", "execution", tid, "artifact"]) if tid.parse::<i64>().is_ok() => ota_execution_get(conn, auth, tid.parse::<i64>().unwrap_or(0), "artifact").await,
         ("GET", ["ota", tid, "evidence"]) if tid.parse::<i64>().is_ok() => ota_evidence(conn, auth, tid.parse::<i64>().unwrap_or(0)).await,
-        ("GET", ["ota", tid, "unknown-verification"]) | ("POST", ["ota", tid, "unknown-verification"]) if tid.parse::<i64>().is_ok() => {
-            let id = tid.parse::<i64>().unwrap_or(0);
-            let task = ota_task_get(conn, auth, id).await?;
-            okv(json!({ "taskId": id, "verified": false, "task": task.0.data.unwrap_or(Value::Null), "evidence": [] }))
+        ("GET", ["ota", tid, "unknown-verification"]) if tid.parse::<i64>().is_ok() => {
+            iot_ota_ext::unknown_verification_get(conn, auth, tid.parse::<i64>().unwrap_or(0)).await
+        }
+        ("POST", ["ota", tid, "unknown-verification"]) if tid.parse::<i64>().is_ok() => {
+            iot_ota_ext::unknown_verification_confirm(state, auth, tid.parse::<i64>().unwrap_or(0), body).await
         }
         ("GET", ["ota", tid, "execution"]) if tid.parse::<i64>().is_ok() => ota_execution_get(conn, auth, tid.parse::<i64>().unwrap_or(0), "execute").await,
         ("GET", ["ota", tid, "execution", "evidence"]) if tid.parse::<i64>().is_ok() => ota_execution_get(conn, auth, tid.parse::<i64>().unwrap_or(0), "evidence").await,
@@ -2246,7 +2250,9 @@ async fn dispatch(
         }
         ("POST", ["industrial", "deadLetters", id, "replay"]) => industrial_dead_replay(conn, auth, id).await,
         ("POST", ["industrial", "actions", id, "retry"]) => industrial_action_retry(conn, auth, id).await,
-        ("POST", ["industrial", "otaEvents", id, "retry"]) => okv(json!({ "id": url_decode(id), "retried": true, "status": "PENDING" })),
+        ("POST", ["industrial", "otaEvents", id, "retry"]) => {
+            iot_ota_ext::industrial_ota_event_retry(state, auth, &url_decode(id)).await
+        }
         ("GET", ["industrial", "events", "list"]) => {
             let rows = util::rows(
                 conn,
@@ -2373,5 +2379,5 @@ pub async fn maybe(
         Ok(c) => c,
         Err(e) => return Some(Err(ApiError::from(e))),
     };
-    Some(dispatch(&mut *conn, auth, method, rel, &q, body).await)
+    Some(dispatch(state, &mut *conn, auth, method, rel, &q, body).await)
 }

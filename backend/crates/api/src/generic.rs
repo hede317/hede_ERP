@@ -513,6 +513,11 @@ pub async fn list(
         }
     }
 
+    let colnames: Vec<String> = meta.columns.iter().map(|column| column.name.clone()).collect();
+    let table_scope = crate::rbac::table_scope(&state.pool, &auth, &meta.name, &colnames).await;
+    if let Some(scope_cond) = table_scope.bind_condition(&mut binds) {
+        conditions.push(scope_cond);
+    }
     let where_sql = if conditions.is_empty() {
         String::new()
     } else {
@@ -618,6 +623,13 @@ pub async fn get_one(
             if tenant_scoped(&meta) && row.get("tenant_id").and_then(Value::as_str) != Some(auth.tenant_id.as_str()) {
                 return Err(ApiError::from(AppError::NotFound(t(locale, "gen.record_not_found").to_string())));
             }
+            let colnames: Vec<String> = meta.columns.iter().map(|column| column.name.clone()).collect();
+            let table_scope = crate::rbac::table_scope(&state.pool, &auth, &meta.name, &colnames).await;
+            let owner = table_scope.owner_col.and_then(|c| crate::rbac::json_id(&row, c));
+            let dept = table_scope.dept_col.and_then(|c| crate::rbac::json_id(&row, c));
+            if !table_scope.allows(owner, dept) {
+                return Err(ApiError::from(AppError::Forbidden(t(locale, "auth.forbidden").to_string())));
+            }
             strip_response_fields(&mut row, &perms);
             Ok(Json(ApiEnvelope::ok(row)))
         }
@@ -649,7 +661,10 @@ pub async fn create(
 
     let mut supplied: HashMap<&str, &Value> = HashMap::new();
     for (key, value) in &payload {
-        if perms.contains_key(key) || (scoped && key == "tenant_id") {
+        if perms.contains_key(key)
+            || (scoped && key == "tenant_id")
+            || (!auth.is_admin && (key == "create_by" || key == "create_dept"))
+        {
             continue;
         }
         if let Some(column) = meta.column(key) {
@@ -679,28 +694,21 @@ pub async fn create(
     let mut binds: Vec<Option<String>> = Vec::new();
     let mut pk_value: Option<String> = None;
 
-    let mut push_column = |column: &ColumnMeta, value: Option<String>| {
+    fn push_column(
+        cols: &mut Vec<String>,
+        exprs: &mut Vec<String>,
+        binds: &mut Vec<Option<String>>,
+        column: &ColumnMeta,
+        value: Option<String>,
+    ) {
         cols.push(quote_ident(&column.name));
-        match value {
-            Some(text) => {
-                binds.push(Some(text));
-                exprs.push(format!(
-                    "CAST(${} AS {})",
-                    binds.len(),
-                    column.cast_type().unwrap_or("text")
-                ));
-            }
-            None => {
-                // 显式传 null 时绑定 NULL 文本
-                binds.push(None);
-                exprs.push(format!(
-                    "CAST(${} AS {})",
-                    binds.len(),
-                    column.cast_type().unwrap_or("text")
-                ));
-            }
-        }
-    };
+        binds.push(value);
+        exprs.push(format!(
+            "CAST(${} AS {})",
+            binds.len(),
+            column.cast_type().unwrap_or("text")
+        ));
+    }
 
     for (key, value) in &supplied {
         let Some(column) = meta.column(key) else { continue };
@@ -716,19 +724,19 @@ pub async fn create(
         if bind.is_none() && !is_text && !matches!(value, Value::Null) {
             continue;
         }
-        push_column(column, bind);
+        push_column(&mut cols, &mut exprs, &mut binds, column, bind);
     }
 
     if let (Some(pk_column), Some(id)) = (single_pk, auto_pk.clone()) {
         if !supplied.contains_key(pk_column.name.as_str()) {
             pk_value = Some(id.clone());
-            push_column(pk_column, Some(id));
+            push_column(&mut cols, &mut exprs, &mut binds, pk_column, Some(id));
         }
     }
 
     if scoped {
         if let Some(column) = meta.column("tenant_id") {
-            push_column(column, Some(auth.tenant_id.clone()));
+            push_column(&mut cols, &mut exprs, &mut binds, column, Some(auth.tenant_id.clone()));
         }
     }
 
@@ -742,6 +750,18 @@ pub async fn create(
         }
     }
 
+    if let Some(column) = meta.column("create_by") {
+        if column.writable() && !supplied.contains_key("create_by") && auth.user_id > 0 {
+            push_column(&mut cols, &mut exprs, &mut binds, column, Some(auth.user_id.to_string()));
+        }
+    }
+    if let Some(column) = meta.column("create_dept") {
+        if column.writable() && !supplied.contains_key("create_dept") {
+            if let Some(dept_id) = crate::rbac::user_dept_id(&state.pool, auth.user_id, &auth.tenant_id).await {
+                push_column(&mut cols, &mut exprs, &mut binds, column, Some(dept_id.to_string()));
+            }
+        }
+    }
     if cols.is_empty() {
         return Err(ApiError::from(AppError::BadRequest(
             t(locale, "gen.write_empty").to_string(),
@@ -825,7 +845,23 @@ pub async fn update(
             )));
         }
     }
+    let Some(existing) = fetch_row_by_pk(&state.pool, &meta, pk_column, &id).await? else {
+        return Err(ApiError::from(AppError::NotFound(t(locale, "gen.record_not_found").to_string())));
+    };
+    if scoped && existing.get("tenant_id").and_then(Value::as_str) != Some(auth.tenant_id.as_str()) {
+        return Err(ApiError::from(AppError::NotFound(t(locale, "gen.record_not_found").to_string())));
+    }
+    let colnames: Vec<String> = meta.columns.iter().map(|column| column.name.clone()).collect();
+    let table_scope = crate::rbac::table_scope(&state.pool, &auth, &meta.name, &colnames).await;
+    let owner = table_scope.owner_col.and_then(|c| crate::rbac::json_id(&existing, c));
+    let dept = table_scope.dept_col.and_then(|c| crate::rbac::json_id(&existing, c));
+    if !table_scope.allows(owner, dept) {
+        return Err(ApiError::from(AppError::Forbidden(t(locale, "auth.forbidden").to_string())));
+    }
     for (key, value) in &provided {
+        if !auth.is_admin && (*key == "create_by" || *key == "create_dept") {
+            continue;
+        }
         let Some(column) = meta.column(key) else { continue };
         let Some(bind) = value_to_bind(value, column) else {
             continue;
@@ -904,6 +940,19 @@ pub async fn remove(
         return Err(ApiError::from(AppError::BadRequest(t(locale, "gen.no_primary_key").to_string())));
     };
     let cast = pk_column.cast_type().unwrap_or("text");
+    let Some(existing) = fetch_row_by_pk(&state.pool, &meta, pk_column, &id).await? else {
+        return Err(ApiError::from(AppError::NotFound(t(locale, "gen.record_not_found").to_string())));
+    };
+    if scoped && existing.get("tenant_id").and_then(Value::as_str) != Some(auth.tenant_id.as_str()) {
+        return Err(ApiError::from(AppError::NotFound(t(locale, "gen.record_not_found").to_string())));
+    }
+    let colnames: Vec<String> = meta.columns.iter().map(|column| column.name.clone()).collect();
+    let table_scope = crate::rbac::table_scope(&state.pool, &auth, &meta.name, &colnames).await;
+    let owner = table_scope.owner_col.and_then(|c| crate::rbac::json_id(&existing, c));
+    let dept = table_scope.dept_col.and_then(|c| crate::rbac::json_id(&existing, c));
+    if !table_scope.allows(owner, dept) {
+        return Err(ApiError::from(AppError::Forbidden(t(locale, "auth.forbidden").to_string())));
+    }
     let tenant_sql = if scoped {
         " AND CAST(\"tenant_id\" AS text) = $2".to_string()
     } else {

@@ -142,7 +142,7 @@ async fn captcha_code(
         .cache
         .set(&format!("{CAPTCHA_PREFIX}{uuid}"), &code, 300);
     let mut data = json!({"captchaEnabled": true, "uuid": uuid, "img": img, "locale": locale.code()});
-    if std::env::var("HEDE_ERP_CAPTCHA_DEBUG").map(|v| v == "true").unwrap_or(false) && std::env::var("HEDE_ERP_ENV").map(|v| !v.eq_ignore_ascii_case("production")).unwrap_or(true) {
+    if crate::security::env_flag("HEDE_ERP_CAPTCHA_DEBUG") && !crate::security::is_production() {
         data["debugCode"] = json!(code);
     }
     Json(json!({"code": 200, "msg": t(locale, "ok"), "data": data}))
@@ -220,6 +220,15 @@ async fn login(
     }
     if password.is_empty() {
         let m = t(locale, "auth.password_required");
+        record_login(&state, &tenant_id, &username, false, m).await;
+        return fail_l(locale, m);
+    }
+    if crate::security::env_flag("HEDE_ERP_DISABLE_DEMO_ACCOUNTS") && password == "admin123" {
+        let m = if locale.code().starts_with("en") {
+            "Demo account passwords are disabled in this environment"
+        } else {
+            "当前环境已禁用演示账号默认密码"
+        };
         record_login(&state, &tenant_id, &username, false, m).await;
         return fail_l(locale, m);
     }

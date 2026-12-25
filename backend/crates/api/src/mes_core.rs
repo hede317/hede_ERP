@@ -564,6 +564,7 @@ pub async fn maybe(
         "eq" => eq_handle(&mut conn, auth, method, &segs[1..], query, body).await,
         "dhr" => Some(dhr_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "dc" => Some(dc_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "flash" => Some(flash_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         _ => None,
     }
 }
@@ -3340,4 +3341,181 @@ async fn dc_handle(
         return Err(util::not_found(Locale::Zh, "bill.not_found"));
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+async fn flash_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let res = segs.first().copied().unwrap_or("");
+    let rest = if segs.len() > 1 { &segs[1..] } else { &[][..] };
+    if res == "firmware" {
+        return flash_asset_handle(conn, auth, method, rest, query, body, true).await;
+    }
+    if res == "content" {
+        return flash_asset_handle(conn, auth, method, rest, query, body, false).await;
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn flash_asset_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+    firmware: bool,
+) -> ApiResult<Value> {
+    let (table, pk, code_col, code_prefix) = if firmware {
+        ("mes_firmware", "firmware_id", "firmware_code", "FW")
+    } else {
+        ("mes_content_file", "content_file_id", "content_code", "CF")
+    };
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    if method == "GET" && first == "list" && segs.len() == 1 {
+        let keywords: &[&str] = if firmware { &["firmware_code", "firmware_name", "material_code", "material_name", "version"] } else { &["content_code", "content_name", "content_type", "material_code", "version"] };
+        let data = list_rows(conn, table, pk, &cols, query, keywords, &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "flows" && segs.len() == 1 && firmware {
+        let items = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT select_flow_id AS flow_id, COUNT(*)::bigint AS firmware_count FROM mes_firmware WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND select_flow_id IS NOT NULL GROUP BY select_flow_id ORDER BY select_flow_id) t",
+            &[util::opt(&auth.tenant_id)],
+        ).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if method == "POST" && (first == "upload" || (first.is_empty() && segs.is_empty())) && firmware {
+        return flash_asset_create(conn, auth, table, pk, &cols, body, true).await;
+    }
+    if method == "POST" && segs.is_empty() {
+        return flash_asset_create(conn, auth, table, pk, &cols, body, firmware).await;
+    }
+    if method == "PUT" && segs.is_empty() {
+        let id = if firmware { obj_i64(body, &["firmwareId", "firmware_id", "id"]) } else { obj_i64(body, &["contentFileId", "content_file_id", "id"]) }
+            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing id"))?;
+        let row = update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if segs.len() == 1 && first.chars().all(|c| c.is_ascii_digit()) && !first.is_empty() {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            let d = delete_row(conn, auth, table, pk, &cols, first).await?;
+            return Ok(Json(ApiEnvelope::ok(d)));
+        }
+    }
+    if segs.len() == 2 && first.chars().all(|c| c.is_ascii_digit()) && !first.is_empty() && method == "GET" && second == "proc" && firmware {
+        let id = first;
+        let row = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let flow = row.get("select_flow_id").cloned().unwrap_or(Value::Null);
+        let siblings: i64 = util::scalar(conn, "SELECT COUNT(*)::text FROM mes_firmware WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND select_flow_id IS NOT NULL AND select_flow_id = (SELECT select_flow_id FROM mes_firmware WHERE firmware_id=CAST($2 AS bigint))", &[util::opt(&auth.tenant_id), util::opt(id)]).await?.and_then(|s| s.parse().ok()).unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({ "firmware": row, "flowId": flow, "flowFirmwareCount": siblings, "processes": [] }))));
+    }
+    if segs.len() == 2 {
+        let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+        let (id, action) = if is_num(first) && !is_num(second) {
+            (first, second)
+        } else if is_num(second) && !is_num(first) {
+            (second, first)
+        } else {
+            ("", "")
+        };
+        let valid = !id.is_empty() && if firmware {
+            (action == "submit" && method == "POST") || (matches!(action, "approve" | "reject" | "archive" | "default") && method == "PUT")
+        } else {
+            action == "release" && method == "PUT"
+        };
+        if valid {
+            let r = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let status = r.get("status").and_then(Value::as_str).unwrap_or("DRAFT");
+            if action == "default" {
+                if status != "APPROVED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only APPROVED firmware can be default")); }
+                let mid = r.get("material_id").and_then(util::value_as_i64).unwrap_or(0);
+                util::exec(conn, "UPDATE mes_firmware SET is_default='f', update_time=now() WHERE tenant_id=$1 AND material_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND firmware_id<>CAST($3 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(mid), util::opt(id)]).await?;
+                let row = update_row(conn, auth, table, pk, &cols, id, &json!({ "isDefault": "t" })).await?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            let patch = match action {
+                "submit" => {
+                    if status == "SUBMITTED" { return Ok(Json(ApiEnvelope::ok(r))); }
+                    if status != "DRAFT" && status != "REJECTED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "cannot submit in current status")); }
+                    json!({ "status": "SUBMITTED" })
+                }
+                "approve" => {
+                    if status == "APPROVED" { return Ok(Json(ApiEnvelope::ok(r))); }
+                    if status != "SUBMITTED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only SUBMITTED can approve")); }
+                    json!({ "status": "APPROVED", "publishedBy": auth.user_id, "publishTime": "__NOW__" })
+                }
+                "reject" => {
+                    if status != "SUBMITTED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only SUBMITTED can reject")); }
+                    json!({ "status": "REJECTED", "remark": obj_str(body, &["reason", "remark"]).unwrap_or_else(|| "REJECTED".into()) })
+                }
+                "archive" => {
+                    if status == "ARCHIVED" { return Ok(Json(ApiEnvelope::ok(r))); }
+                    if status != "APPROVED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only APPROVED can archive")); }
+                    json!({ "status": "ARCHIVED", "isDefault": "f" })
+                }
+                _ => {
+                    if status == "RELEASED" { return Ok(Json(ApiEnvelope::ok(r))); }
+                    if status == "ARCHIVED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "archived content cannot release")); }
+                    json!({ "status": "RELEASED", "publishedBy": auth.user_id, "publishTime": "__NOW__" })
+                }
+            };
+            let row = update_row(conn, auth, table, pk, &cols, id, &patch).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn flash_asset_create(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    table: &str,
+    pk: &str,
+    cols: &[Col],
+    body: &Value,
+    firmware: bool,
+) -> ApiResult<Value> {
+    let (code_col, code_keys, name_col, name_keys, prefix) = if firmware {
+        ("firmware_code", vec!["firmwareCode", "firmware_code"], "firmware_name", vec!["firmwareName", "firmware_name"], "FW")
+    } else {
+        ("content_code", vec!["contentCode", "content_code"], "content_name", vec!["contentName", "content_name"], "CF")
+    };
+    if obj_str(body, &name_keys).filter(|s| !s.is_empty()).is_none() {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("missing {}", name_col)));
+    }
+    if obj_i64(body, &["materialId", "material_id"]).is_none() {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing materialId"));
+    }
+    if obj_str(body, &["version"]).filter(|s| !s.is_empty()).is_none() {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing version"));
+    }
+    if !firmware && obj_str(body, &["contentType", "content_type"]).filter(|s| !s.is_empty()).is_none() {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing contentType"));
+    }
+    let mut b = body.as_object().cloned().unwrap_or_default();
+    if obj_str(body, &code_keys).filter(|s| !s.is_empty()).is_none() {
+        let nid = util::next_id(&mut *conn, table, pk).await?;
+        b.insert(code_col.into(), json!(format!("{}-{:05}", prefix, nid)));
+    }
+    b.insert("status".into(), json!("DRAFT"));
+    b.insert("isDefault".into(), json!("f"));
+    let row = insert_row(conn, auth, table, pk, cols, &Value::Object(b)).await?;
+    Ok(Json(ApiEnvelope::ok(row)))
 }

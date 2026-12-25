@@ -584,6 +584,7 @@ async fn eq_handle(
         "repair-spare" => Some(repair_spare_handle(conn, auth, method, segs, query, body).await),
         "spare-part" => Some(spare_part_handle(conn, auth, method, segs, query, body).await),
         "spare-return" => Some(spare_return_handle(conn, auth, method, segs, query, body).await),
+        "oee" => Some(oee_handle(conn, auth, method, segs, query, body).await),
         _ => None,
     }
 }
@@ -2458,6 +2459,328 @@ async fn spare_return_handle(
             .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing returnId"))?;
         let row = update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?;
         return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+fn fv(v: Option<&Value>) -> f64 {
+    v.and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+fn round4(v: f64) -> f64 {
+    (v * 10000.0).round() / 10000.0
+}
+
+async fn oee_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "eq_oee_record";
+    let pk = "record_id";
+    let cols = load_cols(conn, table).await?;
+    let action = segs.get(1).copied().unwrap_or("");
+    async fn filtered_items(
+        conn: &mut sqlx::PgConnection,
+        auth: &AuthContext,
+        cols: &[Col],
+        query: &str,
+    ) -> Result<Vec<Value>, ApiError> {
+        let mut q = query.to_string();
+        if !q.contains("pageSize") {
+            if !q.is_empty() { q.push('&'); }
+            q.push_str("pageSize=500");
+        }
+        let data = list_rows(
+            conn,
+            "eq_oee_record",
+            "record_id",
+            cols,
+            &q,
+            &["equipment_code", "equipment_name", "equipment_type"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        let mut items = data.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+        let df = qp(query, "dateFrom");
+        let dto = qp(query, "dateTo");
+        if !df.is_empty() || !dto.is_empty() {
+            items.retain(|x| {
+                let d = x.get("stat_date").and_then(Value::as_str).unwrap_or("").chars().take(10).collect::<String>();
+                (df.is_empty() || d.as_str() >= df.as_str()) && (dto.is_empty() || d.as_str() <= dto.as_str())
+            });
+        }
+        Ok(items)
+    }
+    if method == "GET" && segs.len() == 2 && action == "list" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            query,
+            &["equipment_code", "equipment_name", "equipment_type"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && segs.len() == 2 && action == "overview" {
+        let items = filtered_items(conn, auth, &cols, query).await?;
+        let n = items.len() as f64;
+        let sum = |k: &str| items.iter().map(|x| fv(x.get(k))).sum::<f64>();
+        let avg = |k: &str| if n > 0.0 { round4(sum(k) / n) } else { 0.0 };
+        let data = json!({
+            "totalRecords": items.len(),
+            "totalPlannedMinutes": round4(sum("planned_minutes")),
+            "totalDowntimeMinutes": round4(sum("downtime_minutes")),
+            "totalMaintenanceMinutes": round4(sum("maintenance_minutes")),
+            "totalRunMinutes": round4(sum("run_minutes")),
+            "totalFaultCount": items.iter().map(|x| x.get("fault_count").and_then(util::value_as_i64).unwrap_or(0)).sum::<i64>(),
+            "avgAvailability": avg("availability"),
+            "avgPerformanceRate": avg("performance_rate"),
+            "avgQualityRate": avg("quality_rate"),
+            "avgOee": avg("oee")
+        });
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && segs.len() == 2 && action == "trend" {
+        let items = filtered_items(conn, auth, &cols, query).await?;
+        let mut map: std::collections::BTreeMap<String, (f64, f64, f64, f64, i64)> = std::collections::BTreeMap::new();
+        for x in &items {
+            let d = x.get("stat_date").and_then(Value::as_str).unwrap_or("").chars().take(10).collect::<String>();
+            let e = map.entry(d).or_insert((0.0, 0.0, 0.0, 0.0, 0));
+            e.0 += fv(x.get("oee")); e.1 += fv(x.get("availability")); e.2 += fv(x.get("performance_rate")); e.3 += fv(x.get("quality_rate")); e.4 += 1;
+        }
+        let points: Vec<Value> = map.into_iter().map(|(d, (o, a, p, q, c))| {
+            let c = c as f64;
+            json!({ "date": d, "oee": round4(o / c), "availability": round4(a / c), "performanceRate": round4(p / c), "qualityRate": round4(q / c), "count": c as i64 })
+        }).collect();
+        let n = points.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "points": points, "total": n }))));
+    }
+    if method == "GET" && segs.len() == 2 && action == "distribution" {
+        let items = filtered_items(conn, auth, &cols, query).await?;
+        let mut b = [0i64; 4];
+        for x in &items {
+            let o = fv(x.get("oee"));
+            if o >= 0.85 { b[0] += 1; } else if o >= 0.70 { b[1] += 1; } else if o >= 0.60 { b[2] += 1; } else { b[3] += 1; }
+        }
+        let total = items.len() as f64;
+        let pct = |c: i64| if total > 0.0 { round4(c as f64 * 100.0 / total) } else { 0.0 };
+        let data = json!({
+            "total": items.len(),
+            "buckets": [
+                { "level": "EXCELLENT", "label": "优秀(>=85%)", "count": b[0], "percent": pct(b[0]) },
+                { "level": "GOOD", "label": "良好(70%-85%)", "count": b[1], "percent": pct(b[1]) },
+                { "level": "FAIR", "label": "一般(60%-70%)", "count": b[2], "percent": pct(b[2]) },
+                { "level": "POOR", "label": "较差(<60%)", "count": b[3], "percent": pct(b[3]) }
+            ]
+        });
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && segs.len() == 2 && action == "topDowntime" {
+        let mut items = filtered_items(conn, auth, &cols, query).await?;
+        items.sort_by(|a, b| fv(b.get("downtime_minutes")).partial_cmp(&fv(a.get("downtime_minutes"))).unwrap_or(std::cmp::Ordering::Equal));
+        let limit: usize = qp(query, "limit").parse().unwrap_or(5).clamp(1, 50);
+        let out: Vec<Value> = items.into_iter().take(limit).map(|x| json!({
+            "recordId": x.get("record_id"),
+            "equipmentId": x.get("equipment_id"),
+            "equipmentCode": x.get("equipment_code"),
+            "equipmentName": x.get("equipment_name"),
+            "statDate": x.get("stat_date"),
+            "downtimeMinutes": x.get("downtime_minutes"),
+            "faultCount": x.get("fault_count"),
+            "oee": x.get("oee")
+        })).collect();
+        let n = out.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": out, "total": n }))));
+    }
+    if method == "POST" && segs.len() == 2 && action == "export" {
+        let items = filtered_items(conn, auth, &cols, query).await?;
+        let total = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "fileName": "oee.csv", "total": total, "items": items }))));
+    }
+    if method == "POST" && segs.len() == 2 && action == "aggregate" {
+        let eid = obj_i64(body, &["equipmentId", "equipment_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentId"))?;
+        let stat_date = obj_str(body, &["statDate", "stat_date"]).unwrap_or_else(|| {
+            String::new()
+        });
+        let stat_date = if stat_date.is_empty() {
+            util::scalar(&mut *conn, "SELECT CURRENT_DATE::text", &[]).await?.unwrap_or_default()
+        } else { stat_date.chars().take(10).collect() };
+        let planned = body.get("plannedMinutes").or_else(|| body.get("planned_minutes")).and_then(Value::as_f64).unwrap_or(480.0);
+        if planned <= 0.0 {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "plannedMinutes must be > 0"));
+        }
+        let downtime = body.get("downtimeMinutes").or_else(|| body.get("downtime_minutes")).and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+        let maint = body.get("maintenanceMinutes").or_else(|| body.get("maintenance_minutes")).and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+        let run = body.get("runMinutes").or_else(|| body.get("run_minutes")).and_then(Value::as_f64).unwrap_or((planned - downtime - maint).max(0.0));
+        let availability = body.get("availability").and_then(Value::as_f64).unwrap_or_else(|| ((planned - downtime).max(0.0) / planned).clamp(0.0, 1.0));
+        let performance = body.get("performanceRate").or_else(|| body.get("performance_rate")).and_then(Value::as_f64).unwrap_or_else(|| (run / planned).clamp(0.0, 1.0));
+        let quality = body.get("qualityRate").or_else(|| body.get("quality_rate")).and_then(Value::as_f64).unwrap_or(1.0);
+        let oee = body.get("oee").and_then(Value::as_f64).unwrap_or_else(|| availability * performance * quality);
+        let fault_count = obj_i64(body, &["faultCount", "fault_count"]).unwrap_or(0);
+        let existing = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_oee_record WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND stat_date=CAST($3 AS date) AND COALESCE(del_flag,'0')='0' ORDER BY record_id LIMIT 1) t",
+            &[util::opt(&auth.tenant_id), util::opt(eid), util::opt(&stat_date)],
+        ).await?;
+        let patch = json!({
+            "equipmentCode": obj_str(body, &["equipmentCode", "equipment_code"]),
+            "equipmentName": obj_str(body, &["equipmentName", "equipment_name"]),
+            "equipmentType": obj_str(body, &["equipmentType", "equipment_type"]),
+            "workcenterId": obj_i64(body, &["workcenterId", "workcenter_id"]),
+            "statDate": stat_date,
+            "plannedMinutes": round4(planned),
+            "downtimeMinutes": round4(downtime),
+            "maintenanceMinutes": round4(maint),
+            "runMinutes": round4(run),
+            "faultCount": fault_count,
+            "availability": round4(availability),
+            "performanceRate": round4(performance),
+            "qualityRate": round4(quality),
+            "oee": round4(oee),
+            "remark": obj_str(body, &["remark"])
+        });
+        let row = if let Some(ex) = existing.first() {
+            let rid = ex.get("record_id").and_then(util::value_as_i64).unwrap_or(0).to_string();
+            update_row(conn, auth, table, pk, &cols, &rid, &patch).await?
+        } else {
+            let mut ins = patch.as_object().cloned().unwrap_or_default();
+            ins.insert("equipmentId".into(), json!(eid));
+            ins.insert("formulaVersion".into(), json!("V1"));
+            ins.insert("sourceScope".into(), json!("AGGREGATE"));
+            insert_row(conn, auth, table, pk, &cols, &Value::Object(ins)).await?
+        };
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if action == "v2" {
+        let sub = segs.get(2).copied().unwrap_or("");
+        if sub == "shifts" && segs.len() == 3 && method == "POST" {
+            let body_obj = body.as_object().cloned().unwrap_or_default();
+            let eid = obj_i64(body, &["equipmentId", "equipment_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentId"))?;
+            let shift_code = obj_str(body, &["shiftCode", "shift_code"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing shiftCode"))?;
+            let scols = load_cols(conn, "eq_oee_shift_fact").await?;
+            let sid = obj_i64(body, &["shiftId", "shift_id"]).unwrap_or(util::next_id(&mut *conn, "eq_oee_shift_fact", "shift_id").await?);
+            let mut ins = serde_json::Map::new();
+            ins.insert("shiftId".into(), json!(sid));
+            ins.insert("commandId".into(), json!(obj_str(body, &["commandId", "command_id"]).unwrap_or_else(|| format!("CMD-{}", sid))));
+            ins.insert("commandPayload".into(), json!(obj_str(body, &["commandPayload", "command_payload"]).unwrap_or_else(|| Value::Object(body_obj).to_string())));
+            ins.insert("equipmentId".into(), json!(eid));
+            ins.insert("shiftCode".into(), json!(shift_code));
+            ins.insert("startAt".into(), json!(obj_str(body, &["startAt", "start_at"]).unwrap_or_else(|| "__NOW__".into())));
+            ins.insert("endAt".into(), json!(obj_str(body, &["endAt", "end_at"]).unwrap_or_else(|| "__NOW__".into())));
+            ins.insert("sourceRef".into(), json!(obj_str(body, &["sourceRef", "source_ref"]).unwrap_or_else(|| "API".into())));
+            ins.insert("createdBy".into(), json!(auth.user_id));
+            ins.insert("createdAt".into(), json!("__NOW__"));
+            let row = if let Some(ex) = fetch_pk(conn, "eq_oee_shift_fact", "shift_id", &scols, &sid.to_string(), &auth.tenant_id).await? {
+                let _ = ex;
+                update_row(conn, auth, "eq_oee_shift_fact", "shift_id", &scols, &sid.to_string(), &Value::Object(ins)).await?
+            } else {
+                insert_row(conn, auth, "eq_oee_shift_fact", "shift_id", &scols, &Value::Object(ins)).await?
+            };
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if sub == "shifts" && segs.len() == 3 && method == "GET" {
+            let scols = load_cols(conn, "eq_oee_shift_fact").await?;
+            let data = list_rows(
+                conn,
+                "eq_oee_shift_fact",
+                "shift_id",
+                &scols,
+                query,
+                &["shift_code", "command_id", "source_ref"],
+                &[("__tenant__", auth.tenant_id.clone())],
+            )
+            .await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if sub == "shifts" && segs.len() == 4 && method == "GET" {
+            let scols = load_cols(conn, "eq_oee_shift_fact").await?;
+            let sid = segs[3];
+            let shift = fetch_pk(conn, "eq_oee_shift_fact", "shift_id", &scols, sid, &auth.tenant_id)
+                .await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let facts = util::rows(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_oee_runtime_fact WHERE tenant_id=$1 AND shift_id=CAST($2 AS bigint) ORDER BY event_id) t",
+                &[util::opt(&auth.tenant_id), util::opt(sid)],
+            ).await?;
+            let mut by_state: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+            for f in &facts {
+                let st = f.get("state").and_then(Value::as_str).unwrap_or("UNKNOWN").to_string();
+                *by_state.entry(st).or_insert(0) += 1;
+            }
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "shift": shift,
+                "runtimeFacts": facts,
+                "factCount": facts.len(),
+                "stateCounts": by_state
+            }))));
+        }
+        if sub == "runtime" && segs.len() == 3 && method == "POST" {
+            let scols = load_cols(conn, "eq_oee_shift_fact").await?;
+            let sid = obj_i64(body, &["shiftId", "shift_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing shiftId"))?;
+            let _ = fetch_pk(conn, "eq_oee_shift_fact", "shift_id", &scols, &sid.to_string(), &auth.tenant_id)
+                .await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let state = obj_str(body, &["state"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing state"))?;
+            let rcols = load_cols(conn, "eq_oee_runtime_fact").await?;
+            let eid = util::next_id(&mut *conn, "eq_oee_runtime_fact", "event_id").await?;
+            let row = insert_row(
+                conn, auth, "eq_oee_runtime_fact", "event_id", &rcols,
+                &json!({
+                    "eventId": eid,
+                    "commandId": obj_str(body, &["commandId", "command_id"]).unwrap_or_else(|| format!("EVT-{}", eid)),
+                    "commandPayload": obj_str(body, &["commandPayload", "command_payload"]).unwrap_or_else(|| body.to_string()),
+                    "shiftId": sid,
+                    "state": state,
+                    "startAt": obj_str(body, &["startAt", "start_at"]).unwrap_or_else(|| "__NOW__".into()),
+                    "endAt": obj_str(body, &["endAt", "end_at"]).unwrap_or_else(|| "__NOW__".into()),
+                    "reasonCode": obj_str(body, &["reasonCode", "reason_code"]),
+                    "sourceRef": obj_str(body, &["sourceRef", "source_ref"]).unwrap_or_else(|| "API".into()),
+                    "createdBy": auth.user_id,
+                    "createdAt": "__NOW__"
+                }),
+            ).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if sub == "cycles" && segs.len() == 3 && method == "POST" {
+            let scols = load_cols(conn, "eq_oee_shift_fact").await?;
+            let sid = obj_i64(body, &["shiftId", "shift_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing shiftId"))?;
+            let _ = fetch_pk(conn, "eq_oee_shift_fact", "shift_id", &scols, &sid.to_string(), &auth.tenant_id)
+                .await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let cycles = obj_i64(body, &["cycleCount", "cycle_count"]).unwrap_or(1).max(1);
+            let good = obj_i64(body, &["goodCount", "good_count"]).unwrap_or(cycles).clamp(0, cycles);
+            let rcols = load_cols(conn, "eq_oee_runtime_fact").await?;
+            let eid = util::next_id(&mut *conn, "eq_oee_runtime_fact", "event_id").await?;
+            let row = insert_row(
+                conn, auth, "eq_oee_runtime_fact", "event_id", &rcols,
+                &json!({
+                    "eventId": eid,
+                    "commandId": format!("CYC-{}", eid),
+                    "commandPayload": json!({ "cycleCount": cycles, "goodCount": good }).to_string(),
+                    "shiftId": sid,
+                    "state": "CYCLE",
+                    "startAt": obj_str(body, &["startAt", "start_at"]).unwrap_or_else(|| "__NOW__".into()),
+                    "endAt": obj_str(body, &["endAt", "end_at"]).unwrap_or_else(|| "__NOW__".into()),
+                    "reasonCode": "CYCLE",
+                    "sourceRef": obj_str(body, &["sourceRef", "source_ref"]).unwrap_or_else(|| "API".into()),
+                    "createdBy": auth.user_id,
+                    "createdAt": "__NOW__"
+                }),
+            ).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "eventId": eid, "shiftId": sid, "cycleCount": cycles, "goodCount": good,
+                "qualityRate": round4(good as f64 / cycles as f64), "fact": row
+            }))));
+        }
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

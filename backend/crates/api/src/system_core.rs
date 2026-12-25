@@ -220,6 +220,11 @@ pub async fn maybe(
         ("PUT", ["role", "authUser", "cancelAll"]) => role_auth_cancel(&mut conn, auth, body, true).await,
         ("PUT", ["role", "authUser", "selectAll"]) => role_auth_select_all(&mut conn, auth, body).await,
         ("GET", ["role", rid]) => role_get(&mut conn, auth, rid).await,
+        ("GET", ["menu", "treeselect"]) => menu_treeselect(&mut conn, auth).await,
+        ("GET", ["menu", "roleMenuTreeselect", rid]) => menu_role_tree(&mut conn, auth, rid).await,
+        ("GET", ["menu", "tenantPackageMenuTreeselect", pid]) => menu_package_tree(&mut conn, auth, pid).await,
+        ("GET", ["menu", "getRouters"]) => menu_routers(&mut conn, auth).await,
+        ("GET", ["menu", "list"]) => menu_list(&mut conn, auth, query).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -932,4 +937,182 @@ async fn role_auth_select_all(conn: &mut sqlx::PgConnection, auth: &AuthContext,
         inserted += res.rows_affected();
     }
     Ok(json!({"roleId": rid, "inserted": inserted, "userIds": ids}))
+}
+
+
+async fn menu_get_row(conn: &mut sqlx::PgConnection, mid: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, remark FROM sys_menu WHERE menu_id=CAST($1 AS bigint) LIMIT 1) t", &[util::opt(mid.to_string())]).await?;
+    Ok(r.map(|x| json!({
+        "menuId": x.get("menu_id"), "menuName": x.get("menu_name"), "parentId": x.get("parent_id"),
+        "orderNum": x.get("order_num"), "path": x.get("path"), "component": x.get("component"),
+        "query": x.get("query_param"), "isFrame": x.get("is_frame"), "isCache": x.get("is_cache"),
+        "menuType": x.get("menu_type"), "visible": x.get("visible"), "status": x.get("status"),
+        "perms": x.get("perms"), "icon": x.get("icon"), "remark": x.get("remark")
+    })))
+}
+
+async fn menu_treeselect(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let menus = menu_tree(all_menus(conn, auth).await?);
+    Ok(json!({"menus": menus, "checkedKeys": []}))
+}
+
+async fn menu_role_tree(conn: &mut sqlx::PgConnection, auth: &AuthContext, rid: &str) -> Result<Value, ApiError> {
+    let id: i64 = rid.parse().map_err(|_| not_found())?;
+    if role_row(conn, &auth.tenant_id, id).await?.is_null() { return Err(not_found()); }
+    let menus = menu_tree(all_menus(conn, auth).await?);
+    let checked: Vec<Value> = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT menu_id FROM sys_role_menu WHERE role_id=CAST($1 AS bigint) ORDER BY menu_id) t", &[util::opt(id.to_string())]).await?.iter().map(|x| json!(x.get("menu_id").and_then(as_i64).unwrap_or(0))).collect();
+    Ok(json!({"menus": menus, "checkedKeys": checked}))
+}
+
+fn parse_lenient_ids(s: &str) -> Vec<i64> {
+    let mut out = Vec::new(); let mut cur = String::new();
+    for ch in s.chars() {
+        if ch.is_ascii_digit() { cur.push(ch); }
+        else if !cur.is_empty() { if let Ok(v) = cur.parse::<i64>() { out.push(v); } cur.clear(); }
+    }
+    if !cur.is_empty() { if let Ok(v) = cur.parse::<i64>() { out.push(v); } }
+    out.sort_unstable(); out.dedup(); out
+}
+
+async fn menu_package_tree(conn: &mut sqlx::PgConnection, auth: &AuthContext, pid: &str) -> Result<Value, ApiError> {
+    let id: i64 = pid.parse().map_err(|_| not_found())?;
+    let p = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT package_id, menu_ids FROM sys_tenant_package WHERE package_id=CAST($1 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(id.to_string())]).await?;
+    let Some(p) = p else { return Err(not_found()); };
+    let ids_s = p.get("menu_ids").and_then(Value::as_str).unwrap_or("");
+    let checked: Vec<Value> = parse_lenient_ids(ids_s).into_iter().map(|x| json!(x)).collect();
+    let menus = menu_tree(all_menus(conn, auth).await?);
+    Ok(json!({"menus": menus, "checkedKeys": checked, "packageId": id}))
+}
+
+async fn menu_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kw = qp(query, "menuName"); let status = qp(query, "status");
+    let mut w = "WHERE 1=1".to_string();
+    if !kw.is_empty() { w.push_str(&format!(" AND menu_name ILIKE '%{}%'", kw.replace('\'', "''"))); }
+    if !status.is_empty() { w.push_str(&format!(" AND status='{}'", status.replace('\'', "''"))); }
+    let _ = auth;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, remark FROM sys_menu {} ORDER BY parent_id NULLS LAST, order_num NULLS LAST, menu_id) t", w), &[]).await?;
+    let out: Vec<Value> = list.into_iter().map(|x| json!({
+        "menuId": x.get("menu_id"), "menuName": x.get("menu_name"), "parentId": x.get("parent_id"),
+        "orderNum": x.get("order_num"), "path": x.get("path"), "component": x.get("component"),
+        "query": x.get("query_param"), "isFrame": x.get("is_frame"), "isCache": x.get("is_cache"),
+        "menuType": x.get("menu_type"), "visible": x.get("visible"), "status": x.get("status"),
+        "perms": x.get("perms"), "icon": x.get("icon"), "remark": x.get("remark")
+    })).collect();
+    Ok(Value::Array(out))
+}
+
+fn route_name(path: &str, menu_id: i64) -> String {
+    let seg = path.trim_matches('/').rsplit('/').next().unwrap_or("").trim_matches(':');
+    let cleaned: String = seg.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    if cleaned.is_empty() { format!("Menu{}", menu_id) }
+    else {
+        let mut chars = cleaned.chars();
+        let first = chars.next().unwrap().to_ascii_uppercase().to_string();
+        format!("{}{}", first, chars.as_str())
+    }
+}
+
+fn router_node(m: &Value, top: bool) -> Value {
+    let menu_id = m.get("menuId").and_then(as_i64).unwrap_or(0);
+    let mtype = m.get("menuType").and_then(Value::as_str).unwrap_or("C");
+    let parent = m.get("parentId").and_then(as_i64).unwrap_or(0);
+    let path = m.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+    let component_raw = m.get("component").and_then(Value::as_str).unwrap_or("");
+    let component = if mtype == "M" {
+        if parent == 0 { "Layout".to_string() } else { "ParentView".to_string() }
+    } else if component_raw.is_empty() {
+        if parent == 0 { "Layout".to_string() } else { "ParentView".to_string() }
+    } else { component_raw.to_string() };
+    let hidden = m.get("visible").and_then(Value::as_str).unwrap_or("0") == "1";
+    let no_cache = m.get("isCache").and_then(as_i64).unwrap_or(0) == 1;
+    let mut node = json!({
+        "name": route_name(&path, menu_id),
+        "path": if top && path.is_empty() { "/".to_string() } else { path.clone() },
+        "hidden": hidden,
+        "component": component,
+        "meta": {
+            "title": m.get("menuName").cloned().unwrap_or(json!("")),
+            "icon": m.get("icon").cloned().unwrap_or(json!("")),
+            "noCache": no_cache,
+            "link": if m.get("isFrame").and_then(as_i64).unwrap_or(1) == 0 { m.get("path").cloned().unwrap_or(json!(null)) } else { json!(null) }
+        },
+        "children": []
+    });
+    if let Some(q) = m.get("query").and_then(Value::as_str) {
+        if !q.is_empty() { node["query"] = json!(q); }
+    }
+    if mtype == "M" { node["alwaysShow"] = json!(true); node["redirect"] = json!("noRedirect"); }
+    node
+}
+
+async fn menu_routers(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let menus_all = all_menus(conn, auth).await?;
+    let mut allowed: Vec<(i64, i64)> = Vec::new();
+    if !auth.is_admin {
+        let allowed_rows = rows(conn,
+            "SELECT row_to_json(t)::text FROM (SELECT DISTINCT rm.menu_id FROM sys_role_menu rm JOIN sys_user_role ur ON ur.role_id=rm.role_id JOIN sys_role r ON r.role_id=rm.role_id WHERE ur.user_id=CAST($1 AS bigint) AND r.tenant_id=$2 AND COALESCE(r.del_flag,'0')='0' AND r.status='0') t",
+            &[util::opt(auth.user_id.to_string()), util::opt(&auth.tenant_id)]).await?;
+        for r in allowed_rows { if let Some(mid) = r.get("menu_id").and_then(as_i64) { allowed.push((mid, 0)); } }
+    }
+    let allowed_ids: HashSet<i64> = allowed.iter().map(|(id, _)| *id).collect();
+    let mut items: Vec<Value> = Vec::new();
+    for m in menus_all {
+        let mid = m.get("menuId").and_then(as_i64).unwrap_or(0);
+        let mtype = m.get("menuType").and_then(Value::as_str).unwrap_or("");
+        if mtype != "M" && mtype != "C" { continue; }
+        if m.get("status").and_then(Value::as_str).unwrap_or("0") != "0" { continue; }
+        if !auth.is_admin && !allowed_ids.contains(&mid) { continue; }
+        if m.get("visible").and_then(Value::as_str).unwrap_or("0") == "1" { continue; }
+        items.push(m);
+    }
+    // 去掉父节点不可见/无权限的孤儿节点：重复裁剪直到稳定
+    loop {
+        let ids: HashSet<i64> = items.iter().filter_map(|m| m.get("menuId").and_then(as_i64)).collect();
+        let before = items.len();
+        let top_dirs: HashSet<i64> = items.iter().filter(|m| m.get("parentId").and_then(as_i64).unwrap_or(0) == 0).filter_map(|m| m.get("menuId").and_then(as_i64)).collect();
+        items.retain(|m| {
+            let pid = m.get("parentId").and_then(as_i64).unwrap_or(0);
+            pid == 0 || (ids.contains(&pid) && (top_dirs.contains(&pid) || top_dirs.is_empty() || true))
+        });
+        if items.len() == before { break; }
+    }
+    // 只保留从根节点可达的节点
+    let mut reachable: HashSet<i64> = top_dirs_of(&items);
+    loop {
+        let mut changed = false;
+        for m in &items {
+            let mid = m.get("menuId").and_then(as_i64).unwrap_or(0);
+            let pid = m.get("parentId").and_then(as_i64).unwrap_or(0);
+            if reachable.contains(&pid) && !reachable.contains(&mid) { reachable.insert(mid); changed = true; }
+        }
+        if !changed { break; }
+    }
+    items.retain(|m| {
+        let mid = m.get("menuId").and_then(as_i64).unwrap_or(0);
+        let pid = m.get("parentId").and_then(as_i64).unwrap_or(0);
+        reachable.contains(&mid) || (pid == 0 && reachable.contains(&mid))
+    });
+    let mut by_parent: HashMap<i64, Vec<Value>> = HashMap::new();
+    for m in &items {
+        let pid = m.get("parentId").and_then(as_i64).unwrap_or(0);
+        by_parent.entry(pid).or_default().push(m.clone());
+    }
+    fn build_router(pid: i64, by_parent: &HashMap<i64, Vec<Value>>) -> Vec<Value> {
+        let mut out = Vec::new();
+        if let Some(list) = by_parent.get(&pid) {
+            for m in list {
+                let mid = m.get("menuId").and_then(as_i64).unwrap_or(0);
+                let mut node = router_node(m, pid == 0);
+                let kids = build_router(mid, by_parent);
+                node["children"] = json!(kids);
+                out.push(node);
+            }
+        }
+        out
+    }
+    Ok(Value::Array(build_router(0, &by_parent)))
+}
+
+fn top_dirs_of(items: &[Value]) -> HashSet<i64> {
+    items.iter().filter(|m| m.get("parentId").and_then(as_i64).unwrap_or(0) == 0).filter_map(|m| m.get("menuId").and_then(as_i64)).collect()
 }

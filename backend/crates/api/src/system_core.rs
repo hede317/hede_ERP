@@ -257,6 +257,21 @@ pub async fn maybe(
         ("PUT", ["area"]) => area_update(&mut conn, auth, body).await,
         ("DELETE", ["area", ids]) => area_delete(&mut conn, auth, ids).await,
         ("GET", ["area", pid]) => area_get(&mut conn, auth, pid).await,
+        ("GET", ["dict", "data", "list"]) => dict_data_list(&mut conn, auth, query).await,
+        ("POST", ["dict", "data", "export"]) => dict_data_export(&mut conn, auth, query).await,
+        ("GET", ["dict", "data", "type", dt]) => dict_data_by_type(&mut conn, auth, dt).await,
+        ("POST", ["dict", "data"]) => dict_data_create(&mut conn, auth, body).await,
+        ("PUT", ["dict", "data"]) => dict_data_update(&mut conn, auth, body).await,
+        ("DELETE", ["dict", "data", ids]) => dict_data_delete(&mut conn, auth, ids).await,
+        ("GET", ["dict", "data", code]) => dict_data_get(&mut conn, auth, code).await,
+        ("GET", ["dict", "type", "list"]) => dict_type_list(&mut conn, auth, query).await,
+        ("POST", ["dict", "type", "export"]) => dict_type_export(&mut conn, auth, query).await,
+        ("GET", ["dict", "type", "optionselect"]) => dict_type_optionselect(&mut conn, auth).await,
+        ("DELETE", ["dict", "type", "refreshCache"]) => dict_type_refresh(&mut conn, auth).await,
+        ("POST", ["dict", "type"]) => dict_type_create(&mut conn, auth, body).await,
+        ("PUT", ["dict", "type"]) => dict_type_update(&mut conn, auth, body).await,
+        ("DELETE", ["dict", "type", ids]) => dict_type_delete(&mut conn, auth, ids).await,
+        ("GET", ["dict", "type", id]) => dict_type_get(&mut conn, auth, id).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -1740,6 +1755,224 @@ async fn area_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &st
     for pk in &list {
         let n = sqlx::query("UPDATE sys_dic_area SET del_flag='2', update_by=$1, update_time=now() WHERE tenant_id=$2 AND pkid=$3 AND COALESCE(del_flag,'0')='0'")
             .bind(auth.user_id).bind(&auth.tenant_id).bind(*pk).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+
+fn dict_type_json(x: &Value) -> Value {
+    json!({
+        "dictId": x.get("dict_id"), "tenantId": x.get("tenant_id"), "dictName": x.get("dict_name"),
+        "dictType": x.get("dict_type"), "createTime": x.get("create_time"), "remark": x.get("remark")
+    })
+}
+
+fn dict_data_json(x: &Value) -> Value {
+    json!({
+        "dictCode": x.get("dict_code"), "tenantId": x.get("tenant_id"), "dictSort": x.get("dict_sort"),
+        "dictLabel": x.get("dict_label"), "dictValue": x.get("dict_value"), "dictType": x.get("dict_type"),
+        "cssClass": x.get("css_class"), "listClass": x.get("list_class"), "isDefault": x.get("is_default"),
+        "createTime": x.get("create_time"), "remark": x.get("remark")
+    })
+}
+
+async fn dict_type_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT dict_id, tenant_id, dict_name, dict_type, create_time, remark FROM sys_dict_type WHERE tenant_id=$1 AND dict_id=CAST($2 AS bigint) LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(id.to_string())]).await?;
+    Ok(r.map(|x| dict_type_json(&x)))
+}
+
+async fn dict_type_exists(conn: &mut sqlx::PgConnection, auth: &AuthContext, dt: &str) -> Result<bool, ApiError> {
+    let r = util::one(conn, "SELECT to_json(COUNT(*))::text FROM sys_dict_type WHERE tenant_id=$1 AND dict_type=$2", &[util::opt(&auth.tenant_id), util::opt(dt)]).await?;
+    Ok(r.and_then(|v| as_i64(&v)).unwrap_or(0) > 0)
+}
+
+async fn dict_data_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, code: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT dict_code, tenant_id, dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, create_time, remark FROM sys_dict_data WHERE tenant_id=$1 AND dict_code=CAST($2 AS bigint) LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(code.to_string())]).await?;
+    Ok(r.map(|x| dict_data_json(&x)))
+}
+
+async fn dict_type_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: &str) -> Result<Value, ApiError> {
+    let id: i64 = id.parse().map_err(|_| not_found())?;
+    match dict_type_row(conn, auth, id).await? { Some(v) => Ok(v), None => Err(not_found()) }
+}
+
+async fn dict_type_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let mut w = format!("WHERE tenant_id='{}'", auth.tenant_id.replace('\'', "''"));
+    let name = qp(query, "dictName"); if !name.is_empty() { w.push_str(&format!(" AND dict_name ILIKE '%{}%'", name.replace('\'', "''"))); }
+    let dt = qp(query, "dictType"); if !dt.is_empty() { w.push_str(&format!(" AND dict_type ILIKE '%{}%'", dt.replace('\'', "''"))); }
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_dict_type {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT dict_id, tenant_id, dict_name, dict_type, create_time, remark FROM sys_dict_type {} ORDER BY dict_id LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    let items: Vec<Value> = list.iter().map(dict_type_json).collect();
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn dict_type_export(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let v = dict_type_list(conn, auth, &format!("{}&pageSize=1000&pageNum=1", kept.join("&"))).await?;
+    let items = v.get("items").cloned().unwrap_or(json!([])); let total = items.as_array().map(|a| a.len()).unwrap_or(0);
+    Ok(json!({"fileName": "dict_type_export.json", "contentType": "application/json", "total": total, "rows": items, "columns": ["dictId","dictName","dictType","remark","createTime"]}))
+}
+
+async fn dict_type_optionselect(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT dict_id, dict_name, dict_type FROM sys_dict_type WHERE tenant_id=$1 ORDER BY dict_id) t", &[util::opt(&auth.tenant_id)]).await?;
+    let items: Vec<Value> = list.iter().map(|x| json!({"dictId": x.get("dict_id"), "dictName": x.get("dict_name"), "dictType": x.get("dict_type")})).collect();
+    Ok(Value::Array(items))
+}
+
+async fn dict_type_refresh(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let _ = count(conn, "SELECT COUNT(*) FROM sys_dict_type WHERE tenant_id=$1", &[util::opt(&auth.tenant_id)]).await;
+    Ok(json!({"refreshed": true}))
+}
+
+fn valid_dict_type(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+async fn dict_type_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let name = b_str(body, &["dictName", "dict_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let dt = b_str(body, &["dictType", "dict_type"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if name.is_empty() { return Err(bad("dictName 不能为空")); }
+    if !valid_dict_type(&dt) { return Err(bad("dictType 不能为空且仅允许字母、数字、下划线、横线（≤100）")); }
+    if dict_type_exists(conn, auth, &dt).await? { return Err(bad("字典类型已存在")); }
+    let remark = b_str(body, &["remark"]).unwrap_or_default();
+    let id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(dict_id),0)+1 FROM sys_dict_type").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_dict_type(dict_id, tenant_id, dict_name, dict_type, create_by, create_time, update_by, update_time, remark) VALUES ($1,$2,$3,$4,$5,now(),$5,now(),$6)")
+        .bind(id).bind(&auth.tenant_id).bind(&name).bind(&dt).bind(auth.user_id).bind(&remark)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"dictId": id}))
+}
+
+async fn dict_type_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["dictId", "dict_id"]).ok_or_else(|| bad("dictId 不能为空"))?;
+    let Some(cur) = dict_type_row(conn, auth, id).await? else { return Err(not_found()); };
+    let old_dt = cur.get("dictType").and_then(Value::as_str).unwrap_or("").to_string();
+    let name = b_str(body, &["dictName", "dict_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let new_dt = b_str(body, &["dictType", "dict_type"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(nd) = &new_dt {
+        if !valid_dict_type(nd) { return Err(bad("dictType 格式不正确")); }
+        if nd != &old_dt && dict_type_exists(conn, auth, nd).await? { return Err(bad("字典类型已存在")); }
+    }
+    let remark = b_str(body, &["remark"]);
+    sqlx::query("UPDATE sys_dict_type SET dict_name=COALESCE($1,dict_name), dict_type=COALESCE($2,dict_type), remark=COALESCE($3,remark), update_by=$4, update_time=now() WHERE tenant_id=$5 AND dict_id=$6")
+        .bind(&name).bind(&new_dt).bind(&remark).bind(auth.user_id).bind(&auth.tenant_id).bind(id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    if let Some(nd) = &new_dt {
+        if nd != &old_dt {
+            sqlx::query("UPDATE sys_dict_data SET dict_type=$1, update_by=$2, update_time=now() WHERE tenant_id=$3 AND dict_type=$4")
+                .bind(nd).bind(auth.user_id).bind(&auth.tenant_id).bind(&old_dt).execute(&mut *conn).await.map_err(ApiError::from)?;
+        }
+    }
+    Ok(Value::Null)
+}
+
+async fn dict_type_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("字典ID无效")); }
+    for id in &list {
+        let Some(t) = dict_type_row(conn, auth, *id).await? else { continue; };
+        let dt = t.get("dictType").and_then(Value::as_str).unwrap_or("").replace('\'', "''");
+        let n = count(conn, &format!("SELECT COUNT(*) FROM sys_dict_data WHERE tenant_id='{}' AND dict_type='{dt}'", auth.tenant_id.replace('\'', "''")), &[]).await;
+        if n > 0 { return Err(bad(&format!("字典类型已分配字典数据不允许删除: {dt}"))); }
+    }
+    let mut deleted = 0i64;
+    for id in &list {
+        let n = sqlx::query("DELETE FROM sys_dict_type WHERE tenant_id=$1 AND dict_id=$2").bind(&auth.tenant_id).bind(*id).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+fn dict_data_where(auth: &AuthContext, query: &str) -> String {
+    let mut w = format!("WHERE tenant_id='{}'", auth.tenant_id.replace('\'', "''"));
+    for (k, col) in [("dictType", "dict_type"), ("dictLabel", "dict_label"), ("dictValue", "dict_value")] {
+        let v = qp(query, k);
+        if !v.is_empty() {
+            if k == "dictType" { w.push_str(&format!(" AND {col}='{}'", v.replace('\'', "''"))); }
+            else { w.push_str(&format!(" AND {col} ILIKE '%{}%'", v.replace('\'', "''"))); }
+        }
+    }
+    w
+}
+
+async fn dict_data_list_rows(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<(Vec<Value>, i64, i64, i64), ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let w = dict_data_where(auth, query);
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_dict_data {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT dict_code, tenant_id, dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, create_time, remark FROM sys_dict_data {} ORDER BY dict_sort NULLS LAST, dict_code LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    Ok((list.iter().map(dict_data_json).collect(), total, p, s))
+}
+
+async fn dict_data_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (items, total, p, s) = dict_data_list_rows(conn, auth, query).await?;
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn dict_data_export(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let (items, _t, _, _) = dict_data_list_rows(conn, auth, &format!("{}&pageSize=1000&pageNum=1", kept.join("&"))).await?;
+    Ok(json!({"fileName": "dict_data_export.json", "contentType": "application/json", "total": items.len(), "rows": items, "columns": ["dictCode","dictType","dictLabel","dictValue","dictSort","isDefault","remark"]}))
+}
+
+async fn dict_data_by_type(conn: &mut sqlx::PgConnection, auth: &AuthContext, dt: &str) -> Result<Value, ApiError> {
+    let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT dict_code, tenant_id, dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, create_time, remark FROM sys_dict_data WHERE tenant_id=$1 AND dict_type=$2 ORDER BY dict_sort NULLS LAST, dict_code) t", &[util::opt(&auth.tenant_id), util::opt(dt)]).await?;
+    Ok(Value::Array(list.iter().map(dict_data_json).collect()))
+}
+
+async fn dict_data_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, code: &str) -> Result<Value, ApiError> {
+    let code: i64 = code.parse().map_err(|_| not_found())?;
+    match dict_data_row(conn, auth, code).await? { Some(v) => Ok(v), None => Err(not_found()) }
+}
+
+async fn dict_data_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let label = b_str(body, &["dictLabel", "dict_label"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let val = b_str(body, &["dictValue", "dict_value"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let dt = b_str(body, &["dictType", "dict_type"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if label.is_empty() { return Err(bad("dictLabel 不能为空")); }
+    if val.is_empty() { return Err(bad("dictValue 不能为空")); }
+    if dt.is_empty() { return Err(bad("dictType 不能为空")); }
+    if !dict_type_exists(conn, auth, &dt).await? { return Err(bad("字典类型不存在")); }
+    if count(conn, "SELECT COUNT(*) FROM sys_dict_data WHERE tenant_id=$1 AND dict_type=$2 AND dict_value=$3", &[util::opt(&auth.tenant_id), util::opt(&dt), util::opt(&val)]).await > 0 { return Err(bad("同一字典类型下 dictValue 已存在")); }
+    let sort = b_i64(body, &["dictSort", "dict_sort"]).unwrap_or(0) as i32;
+    let is_default = b_flag(body, &["isDefault", "is_default"], "N").to_uppercase();
+    if is_default != "Y" && is_default != "N" { return Err(bad("isDefault 仅支持 Y / N")); }
+    let css = b_str(body, &["cssClass", "css_class"]); let list_class = b_str(body, &["listClass", "list_class"]);
+    let remark = b_str(body, &["remark"]).unwrap_or_default();
+    let code: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(dict_code),0)+1 FROM sys_dict_data").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_dict_data(dict_code, tenant_id, dict_sort, dict_label, dict_value, dict_type, css_class, list_class, is_default, create_by, create_time, update_by, update_time, remark) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),$10,now(),$11)")
+        .bind(code).bind(&auth.tenant_id).bind(sort).bind(&label).bind(&val).bind(&dt).bind(&css).bind(&list_class).bind(&is_default).bind(auth.user_id).bind(&remark)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"dictCode": code}))
+}
+
+async fn dict_data_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let code = b_i64(body, &["dictCode", "dict_code"]).ok_or_else(|| bad("dictCode 不能为空"))?;
+    let Some(cur) = dict_data_row(conn, auth, code).await? else { return Err(not_found()); };
+    let label = b_str(body, &["dictLabel", "dict_label"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let val = b_str(body, &["dictValue", "dict_value"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let dt = b_str(body, &["dictType", "dict_type"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let new_val = val.clone().unwrap_or_else(|| cur.get("dictValue").and_then(Value::as_str).unwrap_or("").to_string());
+    let new_dt = dt.clone().unwrap_or_else(|| cur.get("dictType").and_then(Value::as_str).unwrap_or("").to_string());
+    if let Some(d) = &dt { if !dict_type_exists(conn, auth, d).await? { return Err(bad("字典类型不存在")); } }
+    if count(conn, "SELECT COUNT(*) FROM sys_dict_data WHERE tenant_id=$1 AND dict_type=$2 AND dict_value=$3 AND dict_code<>CAST($4 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(&new_dt), util::opt(&new_val), util::opt(code.to_string())]).await > 0 {
+        return Err(bad("同一字典类型下 dictValue 已存在"));
+    }
+    let sort = b_i64(body, &["dictSort", "dict_sort"]).map(|x| x as i32);
+    let is_default = if body.get("isDefault").is_some() || body.get("is_default").is_some() { let v = b_flag(body, &["isDefault", "is_default"], "N").to_uppercase(); if v != "Y" && v != "N" { return Err(bad("isDefault 仅支持 Y / N")); } Some(v) } else { None };
+    let css = b_str(body, &["cssClass", "css_class"]); let list_class = b_str(body, &["listClass", "list_class"]); let remark = b_str(body, &["remark"]);
+    sqlx::query("UPDATE sys_dict_data SET dict_sort=COALESCE($1,dict_sort), dict_label=COALESCE($2,dict_label), dict_value=COALESCE($3,dict_value), dict_type=COALESCE($4,dict_type), css_class=COALESCE($5,css_class), list_class=COALESCE($6,list_class), is_default=COALESCE($7,is_default), remark=COALESCE($8,remark), update_by=$9, update_time=now() WHERE tenant_id=$10 AND dict_code=$11")
+        .bind(sort).bind(&label).bind(&val).bind(&dt).bind(&css).bind(&list_class).bind(&is_default).bind(&remark).bind(auth.user_id).bind(&auth.tenant_id).bind(code)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn dict_data_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("字典数据ID无效")); }
+    let mut deleted = 0i64;
+    for code in &list {
+        let n = sqlx::query("DELETE FROM sys_dict_data WHERE tenant_id=$1 AND dict_code=$2").bind(&auth.tenant_id).bind(*code).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
         deleted += n as i64;
     }
     Ok(json!({"deleted": deleted}))

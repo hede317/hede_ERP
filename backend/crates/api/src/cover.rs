@@ -89,7 +89,7 @@ pub async fn dispatch(
             return result;
         }
     }
-    if path.starts_with("/api/v1/mes/") {
+    if path.starts_with("/api/v1/mes/") || path.starts_with("/api/v1/app/pda/mes/qc/") {
         if let Some(result) =
             crate::mes_core::maybe(&state, &auth, method.as_str(), &path, &query, &body).await
         {

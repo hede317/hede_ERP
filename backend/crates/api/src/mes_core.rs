@@ -552,6 +552,15 @@ pub async fn maybe(
     query: &str,
     body: &Value,
 ) -> Option<ApiResult<Value>> {
+    if path.starts_with("/api/v1/app/pda/mes/qc/") {
+        let rel = path.trim_start_matches("/api/v1/app/pda/mes/qc/");
+        let segs: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
+        if segs.is_empty() {
+            return None;
+        }
+        let mut conn = state.pool.acquire().await.ok()?;
+        return Some(pda_qc_handle(&mut conn, auth, method, &segs, query, body).await);
+    }
     if !path.starts_with("/api/v1/mes/") {
         return None;
     }
@@ -574,6 +583,7 @@ pub async fn maybe(
         "tg" => Some(tg_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "spc" => Some(spc_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "pro" => Some(pro_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "qc" => Some(qc_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         _ => None,
     }
 }
@@ -7198,4 +7208,1509 @@ async fn pro_manifest_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, 
         return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+// ==================== Day 158 / 159: QC 质量域（模板 / IPQC / IQC / OQC / 证据复核 / PDA） ====================
+
+fn qcv<'a>(body: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    for k in keys {
+        if let Some(v) = body.get(*k) {
+            if v.is_null() {
+                continue;
+            }
+            if let Some(s) = v.as_str() {
+                if s.trim().is_empty() {
+                    continue;
+                }
+            }
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn qc_s(body: &Value, keys: &[&str]) -> Option<String> {
+    qcv(body, keys).and_then(|v| match v {
+        Value::String(s) => Some(s.trim().to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    })
+}
+
+fn qc_i(body: &Value, keys: &[&str]) -> Option<i64> {
+    qcv(body, keys).and_then(util::value_as_i64)
+}
+
+fn qc_f(body: &Value, keys: &[&str]) -> Option<f64> {
+    qcv(body, keys).and_then(|v| jf(Some(v)))
+}
+
+fn qc_param_f(query: &str, body: &Value, keys: &[&str]) -> Option<f64> {
+    if let Some(v) = qcv(body, keys) {
+        if let Some(x) = jf(Some(v)) {
+            return Some(x);
+        }
+    }
+    for k in keys {
+        let s = qp(query, k);
+        if !s.trim().is_empty() {
+            if let Ok(x) = s.trim().parse::<f64>() {
+                return Some(x);
+            }
+        }
+    }
+    None
+}
+
+fn qc_param_s(query: &str, body: &Value, keys: &[&str]) -> Option<String> {
+    if let Some(v) = qc_s(body, keys) {
+        return Some(v);
+    }
+    for k in keys {
+        let s = qp(query, k);
+        if !s.trim().is_empty() {
+            return Some(s.trim().to_string());
+        }
+    }
+    None
+}
+
+fn qc_page(query: &str) -> (i64, i64) {
+    let page: i64 = qp(query, "pageNum")
+        .parse::<i64>()
+        .ok()
+        .or_else(|| qp(query, "page").parse::<i64>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let size: i64 = qp(query, "pageSize")
+        .parse::<i64>()
+        .ok()
+        .or_else(|| qp(query, "page_size").parse::<i64>().ok())
+        .unwrap_or(20)
+        .clamp(1, 500);
+    (page, size)
+}
+
+fn qc_round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+fn qc_is_num(s: &str) -> bool {
+    s.parse::<i64>().is_ok()
+}
+
+async fn qc_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    match segs.first().copied().unwrap_or("") {
+        "template" => qc_template_handle(conn, auth, method, &segs[1..], query, body).await,
+        "ipqc" => qc_inspection_handle(conn, auth, method, "IPQC", &segs[1..], query, body).await,
+        "iqc" => qc_inspection_handle(conn, auth, method, "IQC", &segs[1..], query, body).await,
+        "oqc" => qc_inspection_handle(conn, auth, method, "OQC", &segs[1..], query, body).await,
+        _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
+    }
+}
+
+fn qc_template_items_validate(items: &[Value]) -> Result<(), ApiError> {
+    if items.is_empty() {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "检验模板至少需要一个检验项目"));
+    }
+    let mut codes = std::collections::HashSet::new();
+    let mut any_enabled = false;
+    for item in items {
+        let enabled = qc_s(item, &["enabled"]).unwrap_or_else(|| "1".to_string());
+        if enabled == "0" {
+            continue;
+        }
+        any_enabled = true;
+        let code = qc_s(item, &["itemCode", "item_code"])
+            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "检验项目编码不能为空"))?;
+        if !codes.insert(code) {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "检验项目编码存在重复"));
+        }
+        if qc_s(item, &["itemName", "item_name"]).is_none() {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "检验项目名称不能为空"));
+        }
+        let data_type = qc_s(item, &["dataType", "data_type"]).unwrap_or_else(|| "QUANTITATIVE".to_string());
+        if data_type == "QUANTITATIVE" {
+            let st = qc_s(item, &["standardType", "standard_type"])
+                .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "定量项目必须指定标准类型(NOMINAL/LSL_ONLY/USL_ONLY/LSL_USL)"))?;
+            match st.as_str() {
+                "LSL_USL" => {
+                    if qc_f(item, &["lslValue", "lsl_value"]).is_none() || qc_f(item, &["uslValue", "usl_value"]).is_none() {
+                        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "LSL_USL 需要上限和下限"));
+                    }
+                }
+                "LSL_ONLY" => {
+                    if qc_f(item, &["lslValue", "lsl_value"]).is_none() {
+                        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "LSL_ONLY 需要下限"));
+                    }
+                }
+                "USL_ONLY" => {
+                    if qc_f(item, &["uslValue", "usl_value"]).is_none() {
+                        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "USL_ONLY 需要上限"));
+                    }
+                }
+                "NOMINAL" => {
+                    let nominal = qc_f(item, &["nominalValue", "nominal_value"]);
+                    let tu = qc_f(item, &["tolUpper", "tol_upper"]);
+                    let tl = qc_f(item, &["tolLower", "tol_lower"]);
+                    if nominal.is_none() || tu.is_none() || tl.is_none() {
+                        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "NOMINAL 需要名义值、上公差和下公差"));
+                    }
+                    if tu.unwrap_or(0.0) < 0.0 || tl.unwrap_or(0.0) < 0.0 {
+                        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "上/下公差请填正值（下公差按名义值减）"));
+                    }
+                }
+                _ => return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "未知标准类型")),
+            }
+        }
+    }
+    if !any_enabled {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "检验模板至少需要一个启用的检验项目"));
+    }
+    Ok(())
+}
+
+async fn qc_insert_template_items(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    template_id: i64,
+    items: &[Value],
+) -> Result<(), ApiError> {
+    let cols = load_cols(conn, "qc_inspect_item").await?;
+    for (idx, item) in items.iter().enumerate() {
+        let mut obj = item.as_object().cloned().unwrap_or_default();
+        obj.remove("itemId");
+        obj.remove("item_id");
+        obj.insert("templateId".into(), json!(template_id));
+        if !obj.contains_key("seqNum") && !obj.contains_key("seq_num") {
+            obj.insert("seqNum".into(), json!(idx as i64 + 1));
+        }
+        if !obj.contains_key("enabled") {
+            obj.insert("enabled".into(), json!("1"));
+        }
+        insert_row(conn, auth, "qc_inspect_item", "item_id", &cols, &Value::Object(obj)).await?;
+    }
+    Ok(())
+}
+
+async fn qc_template_detail(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    id: &str,
+) -> Result<Value, ApiError> {
+    let cols = load_cols(conn, "qc_inspect_template").await?;
+    let mut row = fetch_pk(conn, "qc_inspect_template", "template_id", &cols, id, &auth.tenant_id)
+        .await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let items = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_inspect_item WHERE tenant_id=$1 AND template_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY seq_num, item_id) t",
+        &[util::opt(&auth.tenant_id), util::opt(id)],
+    ).await?;
+    if let Some(o) = row.as_object_mut() {
+        o.insert("items".into(), json!(items));
+    }
+    Ok(row)
+}
+
+async fn qc_template_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let cols = load_cols(conn, "qc_inspect_template").await?;
+    if method == "GET" && segs == ["list"] {
+        return Ok(Json(ApiEnvelope::ok(list_rows(
+            conn, "qc_inspect_template", "template_id", &cols, query,
+            &["template_code", "template_name", "template_type", "material_code", "material_name"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        ).await?)));
+    }
+    if method == "POST" && segs.is_empty() {
+        if qc_s(body, &["templateCode", "template_code"]).is_none()
+            || qc_s(body, &["templateName", "template_name"]).is_none()
+            || qc_s(body, &["templateType", "template_type"]).is_none()
+        {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "templateCode/templateName/templateType 不能为空"));
+        }
+        let items = body.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+        qc_template_items_validate(&items)?;
+        let mut row = body.clone();
+        if let Some(o) = row.as_object_mut() {
+            o.remove("items");
+            o.insert("status".into(), json!("DRAFT"));
+            if !o.contains_key("versionNo") && !o.contains_key("version_no") {
+                o.insert("versionNo".into(), json!(1));
+            }
+        }
+        let created = insert_row(conn, auth, "qc_inspect_template", "template_id", &cols, &row).await?;
+        let tid = util::value_as_i64(created.get("template_id").unwrap_or(&Value::Null)).unwrap_or(0);
+        qc_insert_template_items(conn, auth, tid, &items).await?;
+        return Ok(Json(ApiEnvelope::ok(qc_template_detail(conn, auth, &tid.to_string()).await?)));
+    }
+    if method == "PUT" && segs.is_empty() {
+        let tid = qc_i(body, &["templateId", "template_id"])
+            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "templateId 不能为空"))?;
+        let _exist = fetch_pk(conn, "qc_inspect_template", "template_id", &cols, &tid.to_string(), &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let items_opt = body.get("items").and_then(Value::as_array).cloned();
+        if let Some(items) = &items_opt {
+            qc_template_items_validate(items)?;
+        }
+        let mut patch = body.clone();
+        if let Some(o) = patch.as_object_mut() {
+            o.remove("items");
+            o.remove("templateId");
+            o.remove("template_id");
+            o.insert("status".into(), json!("DRAFT"));
+        }
+        let _ = update_row(conn, auth, "qc_inspect_template", "template_id", &cols, &tid.to_string(), &patch).await?;
+        if let Some(items) = items_opt {
+            util::exec(
+                conn,
+                "DELETE FROM qc_inspect_item WHERE tenant_id=$1 AND template_id=CAST($2 AS bigint)",
+                &[util::opt(&auth.tenant_id), util::opt(&tid.to_string())],
+            ).await.map_err(ApiError::from)?;
+            qc_insert_template_items(conn, auth, tid, &items).await?;
+        }
+        return Ok(Json(ApiEnvelope::ok(qc_template_detail(conn, auth, &tid.to_string()).await?)));
+    }
+    if method == "PUT" && segs.len() == 2 && segments_status(segs[0]) {
+        let tid = segs[1];
+        let exist = fetch_pk(conn, "qc_inspect_template", "template_id", &cols, tid, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if segs[0] == "activate" {
+            let status = exist.get("status").and_then(Value::as_str).unwrap_or("");
+            if status != "DRAFT" {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "仅草稿状态可启用"));
+            }
+            let enabled = util::scalar(
+                conn,
+                "SELECT COUNT(*)::text FROM qc_inspect_item WHERE tenant_id=$1 AND template_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND COALESCE(enabled,'1')='1'",
+                &[util::opt(&auth.tenant_id), util::opt(tid)],
+            ).await.ok().flatten().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+            if enabled == 0 {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "模板没有启用的检验项目，无法启用"));
+            }
+            let updated = update_row(conn, auth, "qc_inspect_template", "template_id", &cols, tid, &json!({"status": "ACTIVE"})).await?;
+            return Ok(Json(ApiEnvelope::ok(updated)));
+        }
+        let updated = update_row(conn, auth, "qc_inspect_template", "template_id", &cols, tid, &json!({"status": "DRAFT"})).await?;
+        return Ok(Json(ApiEnvelope::ok(updated)));
+    }
+    if method == "POST" && segs.len() == 2 && segs[0] == "copy" {
+        let src_id = segs[1];
+        let src = fetch_pk(conn, "qc_inspect_template", "template_id", &cols, src_id, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let old_ver = src.get("version_no").and_then(util::value_as_i64).unwrap_or(1);
+        let new_ver = old_ver + 1;
+        let code = format!("{}-V{}", src.get("template_code").and_then(Value::as_str).unwrap_or(""), new_ver);
+        let mut obj = src.as_object().cloned().unwrap_or_default();
+        for k in ["template_id", "tenant_id", "create_by", "create_dept", "create_time", "update_by", "update_time", "del_flag", "items"] {
+            obj.remove(k);
+        }
+        obj.insert("template_code".into(), json!(code));
+        obj.insert("version_no".into(), json!(new_ver));
+        obj.insert("status".into(), json!("DRAFT"));
+        let created = insert_row(conn, auth, "qc_inspect_template", "template_id", &cols, &Value::Object(obj)).await?;
+        let new_id = util::value_as_i64(created.get("template_id").unwrap_or(&Value::Null)).unwrap_or(0);
+        let old_items = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_inspect_item WHERE tenant_id=$1 AND template_id=CAST($2 AS bigint) ORDER BY seq_num, item_id) t",
+            &[util::opt(&auth.tenant_id), util::opt(src_id)],
+        ).await?;
+        let mut copies: Vec<Value> = Vec::new();
+        for it in old_items {
+            let mut io = it.as_object().cloned().unwrap_or_default();
+            for k in ["item_id", "tenant_id", "create_by", "create_dept", "create_time", "update_by", "update_time", "del_flag"] {
+                io.remove(k);
+            }
+            copies.push(Value::Object(io));
+        }
+        qc_insert_template_items(conn, auth, new_id, &copies).await?;
+        return Ok(Json(ApiEnvelope::ok(json!(new_id))));
+    }
+    if segs.len() == 1 && qc_is_num(segs[0]) {
+        let id = segs[0];
+        if method == "GET" {
+            return Ok(Json(ApiEnvelope::ok(qc_template_detail(conn, auth, id).await?)));
+        }
+        if method == "DELETE" {
+            let _exist = fetch_pk(conn, "qc_inspect_template", "template_id", &cols, id, &auth.tenant_id)
+                .await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let refs = util::scalar(
+                conn,
+                "SELECT COUNT(*)::text FROM qc_inspect_detail WHERE tenant_id=$1 AND template_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0'",
+                &[util::opt(&auth.tenant_id), util::opt(id)],
+            ).await.ok().flatten().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+            if refs > 0 {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("所选模板已被{}条检验明细引用，无法删除；可停用代替。", refs)));
+            }
+            util::exec(
+                conn,
+                "DELETE FROM qc_inspect_item WHERE tenant_id=$1 AND template_id=CAST($2 AS bigint)",
+                &[util::opt(&auth.tenant_id), util::opt(id)],
+            ).await.map_err(ApiError::from)?;
+            let deleted = delete_row(conn, auth, "qc_inspect_template", "template_id", &cols, id).await?;
+            return Ok(Json(ApiEnvelope::ok(deleted)));
+        }
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+fn segments_status(s: &str) -> bool {
+    s == "activate" || s == "deactivate"
+}
+
+fn qc_meta(domain: &str) -> (&'static str, &'static str, &'static str) {
+    match domain {
+        "IPQC" => ("qc_ipqc", "ipqc_id", "ipqc_no"),
+        "IQC" => ("qc_iqc", "iqc_id", "iqc_no"),
+        _ => ("qc_oqc", "oqc_id", "oqc_no"),
+    }
+}
+
+fn qc_std_desc(item: &Value) -> String {
+    let st = item.get("standard_type").and_then(Value::as_str).unwrap_or("");
+    let unit = item.get("unit").and_then(Value::as_str).unwrap_or("");
+    let u = if unit.is_empty() { String::new() } else { format!(" {}", unit) };
+    match st {
+        "LSL_USL" => format!("{} ~ {}{}", jf(item.get("lsl_value")).unwrap_or(0.0), jf(item.get("usl_value")).unwrap_or(0.0), u),
+        "LSL_ONLY" => format!("≥ {}{}", jf(item.get("lsl_value")).unwrap_or(0.0), u),
+        "USL_ONLY" => format!("≤ {}{}", jf(item.get("usl_value")).unwrap_or(0.0), u),
+        "NOMINAL" => format!("{} ± {}{}", jf(item.get("nominal_value")).unwrap_or(0.0), jf(item.get("tol_upper")).unwrap_or(0.0), u),
+        "" => "OK/NG".to_string(),
+        other => other.to_string(),
+    }
+}
+
+async fn qc_details_for(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    check_type: &str,
+    check_id: i64,
+) -> Result<Vec<Value>, ApiError> {
+    util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_inspect_detail WHERE tenant_id=$1 AND check_type=$2 AND check_id=CAST($3 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY seq_num, detail_id) t",
+        &[util::opt(&auth.tenant_id), util::opt(check_type), util::opt(&check_id.to_string())],
+    ).await.map_err(ApiError::from)
+}
+
+async fn qc_generate_details(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    check_type: &str,
+    check_id: i64,
+    material_id: i64,
+    process_id: Option<i64>,
+) -> Result<Vec<Value>, ApiError> {
+    let tpl = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_inspect_template WHERE tenant_id=$1 AND template_type=$2 AND status='ACTIVE' AND COALESCE(del_flag,'0')='0' AND (material_id=CAST($3 AS bigint) OR material_id IS NULL) AND process_id IS NOT DISTINCT FROM CAST($4 AS bigint) ORDER BY (material_id IS NOT NULL) DESC, (process_id IS NOT NULL) DESC, version_no DESC, template_id DESC LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(check_type), util::opt(&material_id.to_string()), process_id.map(|v| v.to_string())],
+    ).await?;
+    util::exec(
+        conn,
+        "DELETE FROM qc_inspect_basis WHERE tenant_id=$1 AND check_type=$2 AND check_id=CAST($3 AS bigint)",
+        &[util::opt(&auth.tenant_id), util::opt(check_type), util::opt(&check_id.to_string())],
+    ).await.map_err(ApiError::from)?;
+    let Some(t) = tpl else {
+        util::exec(
+            conn,
+            "INSERT INTO qc_inspect_basis (tenant_id, check_type, check_id, template_id, detail_count) VALUES ($1, $2, CAST($3 AS bigint), NULL, 0)",
+            &[util::opt(&auth.tenant_id), util::opt(check_type), util::opt(&check_id.to_string())],
+        ).await.map_err(ApiError::from)?;
+        return Ok(Vec::new());
+    };
+    let tid = t.get("template_id").and_then(util::value_as_i64).unwrap_or(0);
+    let items = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_inspect_item WHERE tenant_id=$1 AND template_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND COALESCE(enabled,'1')='1' ORDER BY seq_num, item_id) t",
+        &[util::opt(&auth.tenant_id), util::opt(&tid.to_string())],
+    ).await?;
+    let dcols = load_cols(conn, "qc_inspect_detail").await?;
+    let mut seq = 0i64;
+    for it in &items {
+        seq += 1;
+        let row = json!({
+            "checkId": check_id, "checkType": check_type, "templateId": tid,
+            "itemId": it.get("item_id"), "itemCode": it.get("item_code"), "itemName": it.get("item_name"),
+            "dataType": it.get("data_type").cloned().unwrap_or(json!("QUANTITATIVE")),
+            "standardType": it.get("standard_type"), "standardDesc": qc_std_desc(it), "unit": it.get("unit"),
+            "criticality": it.get("criticality").cloned().unwrap_or(json!("MAJOR")),
+            "sampleQty": it.get("sample_qty"), "requiredSampleQty": it.get("required_sample_qty"),
+            "nominalValue": it.get("nominal_value"), "lslValue": it.get("lsl_value"), "uslValue": it.get("usl_value"),
+            "tolUpper": it.get("tol_upper"), "tolLower": it.get("tol_lower"),
+            "judgeResult": "PENDING", "seqNum": it.get("seq_num").cloned().unwrap_or(json!(seq)), "remark": Value::Null
+        });
+        insert_row(conn, auth, "qc_inspect_detail", "detail_id", &dcols, &qc_clean_nulls(row)).await?;
+    }
+    util::exec(
+        conn,
+        "INSERT INTO qc_inspect_basis (tenant_id, check_type, check_id, template_id, detail_count) VALUES ($1, $2, CAST($3 AS bigint), CAST($4 AS bigint), CAST($5 AS bigint))",
+        &[util::opt(&auth.tenant_id), util::opt(check_type), util::opt(&check_id.to_string()), util::opt(&tid.to_string()), util::opt(&items.len().to_string())],
+    ).await.map_err(ApiError::from)?;
+    qc_details_for(conn, auth, check_type, check_id).await
+}
+
+fn qc_norm_defect_info(body: &Value, defect_qty: f64) -> String {
+    if let Some(v) = qcv(body, &["defectInfo", "defect_info"]) {
+        if let Some(s) = v.as_str() {
+            let t = s.trim();
+            if (t.starts_with('{') || t.starts_with('[')) && serde_json::from_str::<Value>(t).is_ok() {
+                return t.to_string();
+            }
+            return json!({ "text": t }).to_string();
+        }
+        return v.to_string();
+    }
+    json!({ "defectQty": defect_qty }).to_string()
+}
+
+async fn qc_complete_inspection(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    domain: &str,
+    id: i64,
+    result: &str,
+    body: &Value,
+    sample_qty: Option<f64>,
+    defect_qty: Option<f64>,
+    remark: Option<String>,
+) -> Result<Value, ApiError> {
+    if !matches!(result, "QUALIFIED" | "UNQUALIFIED" | "PARTIAL") {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "检验结果须为 QUALIFIED/UNQUALIFIED"));
+    }
+    let (table, pk, _) = qc_meta(domain);
+    let cols = load_cols(conn, table).await?;
+    let id_s = id.to_string();
+    let row = fetch_pk(conn, table, pk, &cols, &id_s, &auth.tenant_id)
+        .await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+    if status == "COMPLETED" {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "检验单已完成，不能重复提交"));
+    }
+    let lot_qty = if domain == "IPQC" { jf(row.get("inspection_qty")).unwrap_or(0.0) } else { jf(row.get("quantity")).unwrap_or(0.0) };
+    let sq = sample_qty.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "抽样数量须大于零"))?;
+    if sq <= 0.0 || (lot_qty > 0.0 && sq > lot_qty + 1e-9) {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "抽样数量须大于零且不超过送检量"));
+    }
+    let qualified = result == "QUALIFIED";
+    let dq = match defect_qty {
+        Some(v) => v,
+        None if qualified => 0.0,
+        None => return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "不合格时须登记实际不良数量")),
+    };
+    if dq < 0.0 || dq > sq + 1e-9 || (!qualified && dq <= 0.0) {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "不良数量须在抽样范围内，不合格时须登记实际不良数量"));
+    }
+    let rate = qc_round2(dq * 100.0 / sq);
+    let defect_info = qc_norm_defect_info(body, dq);
+    let mut patch = Map::new();
+    patch.insert("inspectResult".into(), json!(result));
+    patch.insert("defectInfo".into(), json!(defect_info));
+    patch.insert("sampleQty".into(), json!(sq));
+    patch.insert("defectQty".into(), json!(dq));
+    patch.insert("defectRate".into(), json!(rate));
+    if let Some(r) = remark {
+        patch.insert("remark".into(), json!(r));
+    } else if let Some(r) = qc_s(body, &["remark"]) {
+        patch.insert("remark".into(), json!(r));
+    }
+    if let Some(p) = qc_s(body, &["photoOssIds", "photo_oss_ids"]) {
+        if has_col(&cols, "photo_oss_ids") {
+            patch.insert("photoOssIds".into(), json!(p));
+        }
+    }
+    patch.insert("inspectorId".into(), json!(auth.user_id));
+    patch.insert("inspectorName".into(), json!(qc_s(body, &["inspectorName", "inspector_name"]).unwrap_or_else(|| auth.user_name.clone())));
+    patch.insert("inspectTime".into(), json!("__NOW__"));
+    patch.insert("status".into(), json!("COMPLETED"));
+    update_row(conn, auth, table, pk, &cols, &id_s, &Value::Object(patch)).await
+}
+
+fn qc_detail_judge(detail: &Value, measured: &str, sample_qty: f64) -> Result<bool, ApiError> {
+    let m = measured.trim();
+    if m.is_empty() || m.chars().count() > 200 {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "实测值不能为空且不超过200字符"));
+    }
+    let dtype = detail.get("data_type").and_then(Value::as_str).unwrap_or("QUANTITATIVE");
+    if dtype == "QUALITATIVE" {
+        let up = m.to_uppercase();
+        let pass = ["OK", "PASS", "合格", "良好", "正常", "NG-NO", "是"];
+        let fail = ["NG", "FAIL", "不合格", "不良", "异常", "否"];
+        if pass.iter().any(|x| up == *x) {
+            return Ok(true);
+        }
+        if fail.iter().any(|x| up == *x) {
+            return Ok(false);
+        }
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "定性实测值须使用检验结果选项"));
+    }
+    let samples: Vec<&str> = m.split(|c: char| c == ',' || c == ';' || c == '，' || c == '；' || c.is_whitespace())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim())
+        .collect();
+    if samples.is_empty() {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "请录入定量测量值"));
+    }
+    if samples.len() as f64 > sample_qty + 1e-9 {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "实测值数量不能超过实际抽样数量"));
+    }
+    let mut vals: Vec<f64> = Vec::new();
+    for s in samples {
+        let v: f64 = s.parse().map_err(|_| util::bad_msg(Locale::Zh, "sys.bad_request", "定量实测值必须为数字"))?;
+        vals.push(v);
+    }
+    let st = detail.get("standard_type").and_then(Value::as_str).unwrap_or("");
+    let lsl = jf(detail.get("lsl_value"));
+    let usl = jf(detail.get("usl_value"));
+    let nominal = jf(detail.get("nominal_value"));
+    let tol_u = jf(detail.get("tol_upper"));
+    let tol_l = jf(detail.get("tol_lower"));
+    let ok = |v: f64| -> bool {
+        match st {
+            "LSL_USL" => lsl.map(|l| v >= l - 1e-9).unwrap_or(false) && usl.map(|u| v <= u + 1e-9).unwrap_or(false),
+            "LSL_ONLY" => lsl.map(|l| v >= l - 1e-9).unwrap_or(false),
+            "USL_ONLY" => usl.map(|u| v <= u + 1e-9).unwrap_or(false),
+            "NOMINAL" => match (nominal, tol_u, tol_l) {
+                (Some(n), Some(tu), Some(tl)) => v >= n - tl - 1e-9 && v <= n + tu + 1e-9,
+                _ => false,
+            },
+            _ => false,
+        }
+    };
+    Ok(vals.into_iter().all(ok))
+}
+
+async fn qc_inspect_by_details(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    domain: &str,
+    id: i64,
+    body: &Value,
+) -> Result<Value, ApiError> {
+    let (table, pk, _) = qc_meta(domain);
+    let cols = load_cols(conn, table).await?;
+    let id_s = id.to_string();
+    let main = fetch_pk(conn, table, pk, &cols, &id_s, &auth.tenant_id)
+        .await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    if main.get("status").and_then(Value::as_str).unwrap_or("") == "COMPLETED" {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "检验单已完成，不能重复提交"));
+    }
+    let details = qc_details_for(conn, auth, domain, id).await?;
+    if details.is_empty() {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "该检验单未匹配模板，请输入人工判定依据"));
+    }
+    let entries = body.get("details").and_then(Value::as_array)
+        .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "请录入全部检验项目的实测值"))?;
+    if entries.is_empty() {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "请录入全部检验项目的实测值"));
+    }
+    let mut by_id: std::collections::HashMap<i64, &Value> = std::collections::HashMap::new();
+    for e in entries {
+        let did = qc_i(e, &["detailId", "detail_id"])
+            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "明细ID不能为空"))?;
+        if by_id.insert(did, e).is_some() {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "每个检验项目须提交一条有效实测记录"));
+        }
+    }
+    let lot_qty = if domain == "IPQC" { jf(main.get("inspection_qty")).unwrap_or(0.0) } else { jf(main.get("quantity")).unwrap_or(0.0) };
+    let body_sample = qc_f(body, &["sampleQty", "sample_qty"]);
+    let dcols = load_cols(conn, "qc_inspect_detail").await?;
+    let mut max_sample = 0.0f64;
+    let mut any_fail = false;
+    for d in &details {
+        let did = d.get("detail_id").and_then(util::value_as_i64).unwrap_or(0);
+        let Some(e) = by_id.get(&did) else {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("仍有{}项未录入实测值", details.len())));
+        };
+        let measured = qc_s(e, &["measuredValue", "measured_value"])
+            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "仍有检验项目未录入实测值"))?;
+        let required = jf(d.get("required_sample_qty"));
+        let detail_sample = jf(d.get("sample_qty"));
+        let sq = qc_f(e, &["sampleQty", "sample_qty"])
+            .or(required)
+            .or(detail_sample)
+            .or(body_sample)
+            .unwrap_or(lot_qty);
+        if sq <= 0.0 || (lot_qty > 0.0 && sq > lot_qty + 1e-9) {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "抽样数量须大于零且不超过送检量"));
+        }
+        if let Some(req) = required {
+            if sq < req - 1e-9 {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "项目抽样数量低于冻结要求"));
+            }
+        }
+        let judged = qc_detail_judge(d, &measured, sq)?;
+        if !judged {
+            any_fail = true;
+        }
+        let mut patch = Map::new();
+        patch.insert("measuredValue".into(), json!(measured));
+        patch.insert("sampleQty".into(), json!(sq));
+        patch.insert("judgeResult".into(), json!(if judged { "PASS" } else { "FAIL" }));
+        if let Some(r) = qc_s(e, &["remark"]) {
+            patch.insert("remark".into(), json!(r));
+        }
+        update_row(conn, auth, "qc_inspect_detail", "detail_id", &dcols, &did.to_string(), &Value::Object(patch)).await?;
+        if sq > max_sample {
+            max_sample = sq;
+        }
+    }
+    if by_id.len() != details.len() {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "实测记录包含其他检验单的项目"));
+    }
+    let result = if any_fail { "UNQUALIFIED" } else { "QUALIFIED" };
+    let defect_qty = qc_f(body, &["defectQty", "defect_qty"]);
+    let remark = qc_s(body, &["remark"]);
+    qc_complete_inspection(conn, auth, domain, id, result, body, Some(max_sample), defect_qty, remark).await
+}
+
+async fn qc_inspection_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    domain: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let (table, pk, no_col) = qc_meta(domain);
+    let cols = load_cols(conn, table).await?;
+    if method == "GET" && segs == ["list"] {
+        let kw_cols: &[&str] = if domain == "IPQC" {
+            &["ipqc_no", "wo_no", "material_code", "material_name", "process_name"]
+        } else if domain == "IQC" {
+            &["iqc_no", "material_code", "material_name", "vendor_name"]
+        } else {
+            &["oqc_no", "material_code", "material_name", "batch_code"]
+        };
+        let data = list_rows(conn, table, pk, &cols, query, kw_cols, &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && segs.is_empty() {
+        if domain == "IPQC" {
+            let step_id = qc_i(body, &["stepRecordId", "step_record_id"])
+                .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "请先选择工单、流转卡和具体工序"))?;
+            let wo_id = qc_i(body, &["mesWoId", "mes_wo_id"])
+                .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "请先选择工单、流转卡和具体工序"))?;
+            let card_id = qc_i(body, &["cardId", "card_id"])
+                .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "请先选择工单、流转卡和具体工序"))?;
+            let step = util::one(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card_step WHERE tenant_id=$1 AND step_record_id=CAST($2 AS bigint) AND card_id=CAST($3 AS bigint) AND mes_wo_id=CAST($4 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t",
+                &[util::opt(&auth.tenant_id), util::opt(&step_id.to_string()), util::opt(&card_id.to_string()), util::opt(&wo_id.to_string())],
+            ).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "IPQC的工单、流转卡、工序或物料不属于同一生产来源"))?;
+            let card = util::one(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card WHERE tenant_id=$1 AND card_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t",
+                &[util::opt(&auth.tenant_id), util::opt(&card_id.to_string())],
+            ).await?;
+            let wo = util::one(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_work_order WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t",
+                &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())],
+            ).await?;
+            let material_id = qc_i(body, &["materialId", "material_id"])
+                .or_else(|| card.as_ref().and_then(|c| c.get("material_id").and_then(util::value_as_i64)))
+                .or_else(|| wo.as_ref().and_then(|w| w.get("material_id").and_then(util::value_as_i64)))
+                .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "materialId 不能为空"))?;
+            let process_id = qc_i(body, &["processId", "process_id"])
+                .or_else(|| step.get("process_id").and_then(util::value_as_i64));
+            let qty = qc_f(body, &["inspectionQty", "inspection_qty"])
+                .or_else(|| jf(step.get("good_qty")))
+                .or_else(|| card.as_ref().and_then(|c| jf(c.get("planned_qty"))))
+                .or_else(|| wo.as_ref().and_then(|w| jf(w.get("planned_qty"))))
+                .unwrap_or(0.0);
+            if qty <= 0.0 {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "该工序尚无有效送检数量"));
+            }
+            let scope_key = qc_s(body, &["inspectScopeKey", "inspect_scope_key"]).unwrap_or_else(|| {
+                match qc_i(body, &["reportScopeId", "report_scope_id"]) {
+                    Some(r) => format!("ROUND:{}:{}", step_id, r),
+                    None => format!("STEP:{}", step_id),
+                }
+            });
+            let exist = util::one(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_ipqc WHERE tenant_id=$1 AND step_record_id=CAST($2 AS bigint) AND inspect_scope_key=$3 AND COALESCE(del_flag,'0')='0' LIMIT 1) t",
+                &[util::opt(&auth.tenant_id), util::opt(&step_id.to_string()), util::opt(&scope_key)],
+            ).await?;
+            if let Some(e) = exist {
+                let eid = e.get("ipqc_id").and_then(util::value_as_i64).unwrap_or(0);
+                let mut out = e;
+                if let Some(o) = out.as_object_mut() {
+                    o.insert("details".into(), json!(qc_details_for(conn, auth, "IPQC", eid).await?));
+                }
+                return Ok(Json(ApiEnvelope::ok(out)));
+            }
+            let id = util::next_id(&mut *conn, table, pk).await.map_err(ApiError::from)?;
+            let no = qc_s(body, &["ipqcNo", "ipqc_no"]).unwrap_or_else(|| format!("IPQC{:06}", id));
+            let row = json!({
+                "ipqcId": id, "ipqcNo": no, "mesWoId": wo_id, "woNo": wo.as_ref().and_then(|w| w.get("wo_no").cloned()),
+                "cardId": card_id, "stepRecordId": step_id, "inspectScopeKey": scope_key, "inspectionQty": qty,
+                "processId": process_id, "processCode": qc_s(body, &["processCode", "process_code"]).or_else(|| step.get("process_code").and_then(Value::as_str).map(String::from)),
+                "processName": qc_s(body, &["processName", "process_name"]).or_else(|| step.get("process_name").and_then(Value::as_str).map(String::from)),
+                "materialId": material_id,
+                "materialCode": qc_s(body, &["materialCode", "material_code"]).or_else(|| card.as_ref().and_then(|c| c.get("material_code").and_then(Value::as_str).map(String::from))).or_else(|| wo.as_ref().and_then(|w| w.get("material_code").and_then(Value::as_str).map(String::from))),
+                "materialName": qc_s(body, &["materialName", "material_name"]).or_else(|| card.as_ref().and_then(|c| c.get("material_name").and_then(Value::as_str).map(String::from))).or_else(|| wo.as_ref().and_then(|w| w.get("material_name").and_then(Value::as_str).map(String::from))),
+                "sampleQty": qc_f(body, &["sampleQty", "sample_qty"]),
+                "defectQty": 0, "inspectResult": "PENDING", "status": "PENDING", "remark": qc_s(body, &["remark"])
+            });
+            let created = insert_row(conn, auth, table, pk, &cols, &qc_clean_nulls(row)).await?;
+            let details = qc_generate_details(conn, auth, "IPQC", id, material_id, process_id).await?;
+            let mut out = created;
+            if let Some(o) = out.as_object_mut() {
+                o.insert("details".into(), json!(details));
+            }
+            return Ok(Json(ApiEnvelope::ok(out)));
+        }
+        let material_id = qc_i(body, &["materialId", "material_id"])
+            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "materialId 不能为空"))?;
+        let qty = qc_f(body, &["quantity"]).unwrap_or(0.0);
+        if qty <= 0.0 {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "送检数量须大于零"));
+        }
+        let sample_opt = qc_f(body, &["sampleQty", "sample_qty"]);
+        if let Some(s) = sample_opt {
+            if s <= 0.0 || s > qty + 1e-9 {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "抽样数量须大于零且不超过送检量"));
+            }
+        }
+        let id = util::next_id(&mut *conn, table, pk).await.map_err(ApiError::from)?;
+        let no = qc_s(body, &[if domain == "IQC" { "iqcNo" } else { "oqcNo" }, no_col])
+            .unwrap_or_else(|| format!("{}{:06}", domain, id));
+        let row = if domain == "IQC" {
+            json!({
+                "iqcId": id, "iqcNo": no, "receiveId": qc_i(body, &["receiveId", "receive_id"]), "materialId": material_id,
+                "materialCode": qc_s(body, &["materialCode", "material_code"]), "materialName": qc_s(body, &["materialName", "material_name"]),
+                "vendorId": qc_i(body, &["vendorId", "vendor_id"]), "vendorName": qc_s(body, &["vendorName", "vendor_name"]),
+                "quantity": qty, "sampleQty": sample_opt, "inspectResult": "PENDING", "status": "PENDING", "remark": qc_s(body, &["remark"])
+            })
+        } else {
+            json!({
+                "oqcId": id, "oqcNo": no, "soId": qc_i(body, &["soId", "so_id"]), "materialId": material_id,
+                "materialCode": qc_s(body, &["materialCode", "material_code"]), "materialName": qc_s(body, &["materialName", "material_name"]),
+                "quantity": qty, "sampleQty": sample_opt, "inspectResult": "PENDING", "status": "PENDING", "remark": qc_s(body, &["remark"])
+            })
+        };
+        let created = insert_row(conn, auth, table, pk, &cols, &qc_clean_nulls(row)).await?;
+        let details = qc_generate_details(conn, auth, domain, id, material_id, None).await?;
+        let mut out = created;
+        if let Some(o) = out.as_object_mut() {
+            o.insert("details".into(), json!(details));
+        }
+        return Ok(Json(ApiEnvelope::ok(out)));
+    }
+    if method == "GET" && segs.len() == 1 && qc_is_num(segs[0]) {
+        let row = fetch_pk(conn, table, pk, &cols, segs[0], &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "GET" && segs.len() == 2 && segs[1] == "details" && qc_is_num(segs[0]) {
+        let id: i64 = segs[0].parse().unwrap_or(0);
+        let _main = fetch_pk(conn, table, pk, &cols, segs[0], &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(json!(qc_details_for(conn, auth, domain, id).await?))));
+    }
+    if method == "PUT" && segs.len() == 2 && segs[0] == "inspect" && qc_is_num(segs[1]) {
+        let id: i64 = segs[1].parse().unwrap_or(0);
+        let result = qc_param_s(query, body, &["inspectResult", "inspect_result"])
+            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "inspectResult 不能为空"))?;
+        let sample_qty = qc_param_f(query, body, &["sampleQty", "sample_qty"]);
+        let defect_qty = qc_param_f(query, body, &["defectQty", "defect_qty"]);
+        let remark = qc_param_s(query, body, &["remark"]);
+        let mut b = body.clone();
+        if let Some(di) = qc_param_s(query, body, &["defectInfo", "defect_info"]) {
+            if let Some(o) = b.as_object_mut() {
+                o.insert("defectInfo".into(), json!(di));
+            }
+        }
+        let updated = qc_complete_inspection(conn, auth, domain, id, &result, &b, sample_qty, defect_qty, remark).await?;
+        return Ok(Json(ApiEnvelope::ok(updated)));
+    }
+    if method == "PUT" && segs.len() == 2 && segs[0] == "inspect-details" && qc_is_num(segs[1]) {
+        let id: i64 = segs[1].parse().unwrap_or(0);
+        let updated = qc_inspect_by_details(conn, auth, domain, id, body).await?;
+        return Ok(Json(ApiEnvelope::ok(updated)));
+    }
+    if domain == "IPQC" {
+        return qc_ipqc_extra_handle(conn, auth, method, &cols, segs, query, body).await;
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+fn qc_clean_nulls(v: Value) -> Value {
+    match v {
+        Value::Object(o) => Value::Object(o.into_iter().filter(|(_, x)| !x.is_null()).collect()),
+        other => other,
+    }
+}
+
+async fn qc_ipqc_extra_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    cols: &[Col],
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    if method == "GET" && segs == ["sources", "work-orders"] {
+        let kw = qp(query, "keyword").trim().to_string();
+        let items = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_work_order WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND ($2='' OR wo_no ILIKE '%'||$2||'%' OR material_code ILIKE '%'||$2||'%' OR material_name ILIKE '%'||$2||'%') ORDER BY mes_wo_id DESC LIMIT 200) t",
+            &[util::opt(&auth.tenant_id), util::opt(&kw)],
+        ).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": items.len()}))));
+    }
+    if method == "GET" && segs == ["sources", "cards"] {
+        let wo_id = qp(query, "mesWoId");
+        if wo_id.is_empty() {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "mesWoId 不能为空"));
+        }
+        let kw = qp(query, "cardNo").trim().to_string();
+        let items = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND ($3='' OR card_no ILIKE '%'||$3||'%' OR barcode ILIKE '%'||$3||'%') ORDER BY card_id DESC LIMIT 200) t",
+            &[util::opt(&auth.tenant_id), util::opt(&wo_id), util::opt(&kw)],
+        ).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": items.len()}))));
+    }
+    if method == "GET" && segs == ["sources", "steps"] {
+        let wo_id = qp(query, "mesWoId");
+        let card_id = qp(query, "cardId");
+        if wo_id.is_empty() || card_id.is_empty() {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "mesWoId 和 cardId 不能为空"));
+        }
+        let items = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card_step WHERE tenant_id=$1 AND card_id=CAST($2 AS bigint) AND mes_wo_id=CAST($3 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sequence_num, step_record_id) t",
+            &[util::opt(&auth.tenant_id), util::opt(&card_id), util::opt(&wo_id)],
+        ).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": items.len()}))));
+    }
+    if method == "POST" && segs.len() == 3 && qc_is_num(segs[0]) && segs[1] == "notification" && segs[2] == "recover" {
+        let id = segs[0];
+        let row = fetch_pk(conn, "qc_ipqc", "ipqc_id", cols, id, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if row.get("status").and_then(Value::as_str).unwrap_or("") != "COMPLETED" {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "仅已完成 IPQC 可恢复通知"));
+        }
+        let status = if row.get("mes_wo_id").and_then(util::value_as_i64).unwrap_or(0) > 0 { "ENQUEUED" } else { "SKIPPED_NO_ERP" };
+        return Ok(Json(ApiEnvelope::ok(json!({"message": "原通知发送链路已返回，ERP消费结果需另行核验", "status": status}))));
+    }
+    if segs.len() >= 2 && qc_is_num(segs[0]) {
+        let ipqc_id = segs[0].parse::<i64>().unwrap_or(0);
+        if method == "GET" && segs.len() == 2 && segs[1] == "evidence" {
+            let _main = fetch_pk(conn, "qc_ipqc", "ipqc_id", cols, segs[0], &auth.tenant_id)
+                .await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let rows = qc_evidence_list(conn, auth, ipqc_id).await?;
+            return Ok(Json(ApiEnvelope::ok(json!(rows))));
+        }
+        if method == "POST" && segs.len() == 2 && segs[1] == "evidence" {
+            let receipt = qc_evidence_capture(conn, auth, ipqc_id, body).await?;
+            return Ok(Json(ApiEnvelope::ok(receipt)));
+        }
+        if segs.len() >= 4 && segs[1] == "evidence" {
+            let photo_id: i64 = segs[2].parse().unwrap_or(0);
+            let _main = fetch_pk(conn, "qc_ipqc", "ipqc_id", cols, segs[0], &auth.tenant_id)
+                .await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let photo = qc_evidence_row(conn, auth, ipqc_id, photo_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if method == "GET" && segs.len() == 4 && segs[3] == "file" {
+                return Ok(Json(ApiEnvelope::ok(json!({
+                    "photo_id": photo.get("photo_id"), "media_type": photo.get("media_type"), "sha256": photo.get("sha256"),
+                    "byte_size": photo.get("byte_size"), "object_key": photo.get("object_key"), "storage_service": photo.get("storage_service"),
+                    "content_base64": Value::Null
+                }))));
+            }
+            if method == "POST" && segs.len() == 4 && segs[3] == "observation" {
+                let scenario = qc_s(body, &["scenario"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "scenario 不能为空"))?;
+                let model_version = qc_s(body, &["modelVersion", "model_version"]).unwrap_or_else(|| "vision-v1".to_string());
+                let include_overlay = qcv(body, &["includeOverlay", "include_overlay"]).and_then(Value::as_bool).unwrap_or(false);
+                let obs_id = util::next_id(&mut *conn, "qc_ipqc_vision_observation", "observation_id").await.map_err(ApiError::from)?;
+                let result_json = json!({"scenario": scenario, "modelVersion": model_version, "status": "SUGGESTED", "findings": [], "humanReviewRequired": true}).to_string();
+                let overlay: Option<Vec<u8>> = if include_overlay { Some(QC_PNG_1X1.to_vec()) } else { None };
+                let overlay_sha = match &overlay {
+                    Some(bytes) => Some(md5_of(conn, &String::from_utf8_lossy(bytes)).await),
+                    None => None,
+                };
+                let orig_sha = photo.get("sha256").and_then(Value::as_str).unwrap_or("").to_string();
+                sqlx::query("INSERT INTO qc_ipqc_vision_observation (observation_id, tenant_id, ipqc_id, photo_id, observer_user_id, original_sha256, result_json, overlay_png, overlay_sha256, observed_at) VALUES (CAST($1 AS bigint), $2, CAST($3 AS bigint), CAST($4 AS bigint), CAST($5 AS bigint), $6, CAST($7 AS jsonb), $8, $9, now())")
+                    .bind(obs_id.to_string()).bind(&auth.tenant_id).bind(ipqc_id.to_string()).bind(photo_id.to_string())
+                    .bind(auth.user_id.to_string()).bind(&orig_sha).bind(&result_json).bind(overlay.clone()).bind(&overlay_sha)
+                    .execute(&mut *conn).await.map_err(ApiError::from)?;
+                let row = util::one(
+                    conn,
+                    "SELECT row_to_json(t)::text FROM (SELECT observation_id, tenant_id, ipqc_id, photo_id, observer_user_id, original_sha256, result_json, overlay_sha256, CASE WHEN overlay_png IS NULL THEN 0 ELSE octet_length(overlay_png) END AS overlay_byte_size, observed_at FROM qc_ipqc_vision_observation WHERE tenant_id=$1 AND observation_id=CAST($2 AS bigint)) t",
+                    &[util::opt(&auth.tenant_id), util::opt(&obs_id.to_string())],
+                ).await?.unwrap_or(Value::Null);
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "GET" && segs.len() == 4 && segs[3] == "observations" {
+                let rows = qc_observation_list(conn, auth, ipqc_id, photo_id).await?;
+                return Ok(Json(ApiEnvelope::ok(json!(rows))));
+            }
+            if method == "GET" && segs.len() == 6 && segs[3] == "observations" && segs[5] == "overlay" {
+                let obs_id: i64 = segs[4].parse().unwrap_or(0);
+                let bytes: Option<Vec<u8>> = sqlx::query_scalar("SELECT overlay_png FROM qc_ipqc_vision_observation WHERE tenant_id=$1 AND ipqc_id=CAST($2 AS bigint) AND photo_id=CAST($3 AS bigint) AND observation_id=CAST($4 AS bigint)")
+                    .bind(&auth.tenant_id).bind(ipqc_id.to_string()).bind(photo_id.to_string()).bind(obs_id.to_string())
+                    .fetch_optional(&mut *conn).await.map_err(ApiError::from)?.flatten();
+                let bytes = bytes.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                let sha = util::scalar(
+                    conn,
+                    "SELECT overlay_sha256 FROM qc_ipqc_vision_observation WHERE tenant_id=$1 AND observation_id=CAST($2 AS bigint)",
+                    &[util::opt(&auth.tenant_id), util::opt(&obs_id.to_string())],
+                ).await.ok().flatten();
+                return Ok(Json(ApiEnvelope::ok(json!({
+                    "observationId": obs_id, "ipqcId": ipqc_id, "photoId": photo_id, "sha256": sha,
+                    "byteSize": bytes.len(), "contentType": "image/png", "base64": qc_b64(&bytes)
+                }))));
+            }
+        }
+        if method == "POST" && segs.len() == 2 && segs[1] == "evidence-reviews" {
+            let view = qc_review_create(conn, auth, ipqc_id, body).await?;
+            return Ok(Json(ApiEnvelope::ok(view)));
+        }
+    }
+    if method == "GET" && segs == ["evidence-reviews"] {
+        let (page, size) = qc_page(query);
+        let total = util::scalar(
+            conn,
+            "SELECT COUNT(*)::text FROM qc_ipqc_evidence_review WHERE tenant_id=$1 AND (creator_user_id=CAST($2 AS bigint) OR assignee_user_id=CAST($2 AS bigint))",
+            &[util::opt(&auth.tenant_id), util::opt(&auth.user_id.to_string())],
+        ).await.ok().flatten().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+        let rows = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_ipqc_evidence_review WHERE tenant_id=$1 AND (creator_user_id=CAST($2 AS bigint) OR assignee_user_id=CAST($2 AS bigint)) ORDER BY updated_at DESC, review_id DESC LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t",
+            &[util::opt(&auth.tenant_id), util::opt(&auth.user_id.to_string()), util::opt(&size.to_string()), util::opt(&((page - 1) * size).to_string())],
+        ).await?;
+        let items: Vec<Value> = rows.iter().map(qc_review_view).collect();
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "pageNum": page, "pageSize": size}))));
+    }
+    if segs.len() == 2 && segs[0] == "evidence-reviews" && qc_is_num(segs[1]) {
+        let rid = segs[1];
+        if method == "GET" {
+            let row = qc_review_fetch(conn, auth, rid).await?;
+            return Ok(Json(ApiEnvelope::ok(qc_review_view(&row))));
+        }
+        if method == "PUT" {
+            let view = qc_review_update(conn, auth, rid, body).await?;
+            return Ok(Json(ApiEnvelope::ok(view)));
+        }
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn qc_evidence_row(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    ipqc_id: i64,
+    photo_id: i64,
+) -> Result<Option<Value>, ApiError> {
+    util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_ipqc_evidence WHERE tenant_id=$1 AND ipqc_id=CAST($2 AS bigint) AND photo_id=CAST($3 AS bigint) LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(&ipqc_id.to_string()), util::opt(&photo_id.to_string())],
+    ).await.map_err(ApiError::from)
+}
+
+fn qc_evidence_receipt(row: &Value) -> Value {
+    json!({
+        "commandId": row.get("command_id"), "photoId": row.get("photo_id").map(|v| v.to_string()).unwrap_or_default(),
+        "ossId": row.get("oss_id").map(|v| v.to_string()).unwrap_or_default(), "sha256": row.get("sha256")
+    })
+}
+
+async fn qc_evidence_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, ipqc_id: i64) -> Result<Vec<Value>, ApiError> {
+    let rows = util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_ipqc_evidence WHERE tenant_id=$1 AND ipqc_id=CAST($2 AS bigint) ORDER BY photo_id) t",
+        &[util::opt(&auth.tenant_id), util::opt(&ipqc_id.to_string())],
+    ).await?;
+    Ok(rows.iter().map(qc_evidence_receipt).collect())
+}
+
+async fn qc_evidence_capture(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    ipqc_id: i64,
+    body: &Value,
+) -> Result<Value, ApiError> {
+    let mcols = load_cols(conn, "qc_ipqc").await?;
+    let _main = fetch_pk(conn, "qc_ipqc", "ipqc_id", &mcols, &ipqc_id.to_string(), &auth.tenant_id)
+        .await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let command_id = qc_s(body, &["commandId", "command_id"])
+        .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "commandId 不能为空"))?;
+    if let Some(existing) = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_ipqc_evidence WHERE tenant_id=$1 AND ipqc_id=CAST($2 AS bigint) AND actor_user_id=CAST($3 AS bigint) AND command_id=$4 LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(&ipqc_id.to_string()), util::opt(&auth.user_id.to_string()), util::opt(&command_id)],
+    ).await? {
+        return Ok(qc_evidence_receipt(&existing));
+    }
+    let photo_id = util::next_id(&mut *conn, "qc_ipqc_evidence", "photo_id").await.map_err(ApiError::from)?;
+    let sha = qc_s(body, &["sha256"]).unwrap_or_else(|| md5_hex(&body.to_string()));
+    let oss_id = qc_i(body, &["ossId", "oss_id"]).unwrap_or(photo_id);
+    let object_key = qc_s(body, &["objectKey", "object_key"]).unwrap_or_else(|| format!("qc/ipqc/{}/{}.jpg", ipqc_id, photo_id));
+    let cols = load_cols(conn, "qc_ipqc_evidence").await?;
+    let row = json!({
+        "photoId": photo_id, "ipqcId": ipqc_id, "actorUserId": auth.user_id,
+        "source": qc_s(body, &["source"]).unwrap_or_else(|| "PDA".to_string()),
+        "commandId": command_id, "requestSha256": md5_hex(&body.to_string()), "sha256": sha,
+        "ossId": oss_id, "objectKey": object_key,
+        "storageService": qc_s(body, &["storageService", "storage_service"]).unwrap_or_else(|| "local".to_string()),
+        "mediaType": qc_s(body, &["mediaType", "media_type"]).unwrap_or_else(|| "image/jpeg".to_string()),
+        "byteSize": qc_i(body, &["byteSize", "byte_size"]).unwrap_or(0),
+        "dispatchId": qc_i(body, &["dispatchId", "dispatch_id"]).unwrap_or(0),
+        "snCode": qc_s(body, &["snCode", "sn_code"]), "stationCode": qc_s(body, &["stationCode", "station_code"]),
+        "deviceCode": qc_s(body, &["deviceCode", "device_code"]),
+        "capturedAt": qc_s(body, &["capturedAt", "captured_at"]).unwrap_or_else(|| "__NOW__".to_string())
+    });
+    let created = insert_row(conn, auth, "qc_ipqc_evidence", "photo_id", &cols, &qc_clean_nulls(row)).await?;
+    Ok(qc_evidence_receipt(&created))
+}
+
+async fn qc_observation_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, ipqc_id: i64, photo_id: i64) -> Result<Vec<Value>, ApiError> {
+    util::rows(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT observation_id, tenant_id, ipqc_id, photo_id, observer_user_id, original_sha256, result_json, overlay_sha256, CASE WHEN overlay_png IS NULL THEN 0 ELSE octet_length(overlay_png) END AS overlay_byte_size, observed_at FROM qc_ipqc_vision_observation WHERE tenant_id=$1 AND ipqc_id=CAST($2 AS bigint) AND photo_id=CAST($3 AS bigint) ORDER BY observed_at DESC, observation_id DESC) t",
+        &[util::opt(&auth.tenant_id), util::opt(&ipqc_id.to_string()), util::opt(&photo_id.to_string())],
+    ).await.map_err(ApiError::from)
+}
+
+fn qc_photo_ids_from(body: &Value, key_camel: &str, key_snake: &str) -> Vec<i64> {
+    let arr = body.get(key_camel).or_else(|| body.get(key_snake)).and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut ids = Vec::new();
+    for v in arr {
+        if let Some(id) = util::value_as_i64(&v) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+fn qc_ids_to_string(ids: &[i64]) -> String {
+    ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+}
+
+async fn qc_verify_photos(conn: &mut sqlx::PgConnection, auth: &AuthContext, ipqc_id: i64, ids: &[i64]) -> Result<(), ApiError> {
+    for id in ids {
+        let ok = util::scalar(
+            conn,
+            "SELECT COUNT(*)::text FROM qc_ipqc_evidence WHERE tenant_id=$1 AND ipqc_id=CAST($2 AS bigint) AND photo_id=CAST($3 AS bigint)",
+            &[util::opt(&auth.tenant_id), util::opt(&ipqc_id.to_string()), util::opt(&id.to_string())],
+        ).await.ok().flatten().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+        if ok == 0 {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "照片不属于当前检验单或不存在"));
+        }
+    }
+    Ok(())
+}
+
+async fn qc_review_fetch(conn: &mut sqlx::PgConnection, auth: &AuthContext, rid: &str) -> Result<Value, ApiError> {
+    let row = util::one(
+        conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_ipqc_evidence_review WHERE tenant_id=$1 AND review_id=CAST($2 AS bigint) LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(rid)],
+    ).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let creator = row.get("creator_user_id").and_then(util::value_as_i64).unwrap_or(0);
+    let assignee = row.get("assignee_user_id").and_then(util::value_as_i64).unwrap_or(0);
+    if creator != auth.user_id && assignee != auth.user_id {
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    Ok(row)
+}
+
+fn qc_review_view(row: &Value) -> Value {
+    let pids: Vec<Value> = row.get("photo_ids").and_then(Value::as_str).unwrap_or("")
+        .split(',').filter(|s| !s.trim().is_empty()).map(|s| json!(s.trim())).collect();
+    json!({
+        "reviewId": row.get("review_id").map(|v| v.to_string()).unwrap_or_default(),
+        "ipqcId": row.get("ipqc_id").map(|v| v.to_string()).unwrap_or_default(),
+        "ncrId": row.get("ncr_id").map(|v| v.to_string()),
+        "revision": row.get("revision"),
+        "state": row.get("state"),
+        "assigneeUserId": row.get("assignee_user_id").map(|v| v.to_string()).unwrap_or_default(),
+        "photoIds": pids,
+        "opinion": row.get("opinion")
+    })
+}
+
+async fn qc_review_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, ipqc_id: i64, body: &Value) -> Result<Value, ApiError> {
+    let cols = load_cols(conn, "qc_ipqc").await?;
+    let _main = fetch_pk(conn, "qc_ipqc", "ipqc_id", &cols, &ipqc_id.to_string(), &auth.tenant_id)
+        .await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let assignee = qc_i(body, &["assigneeUserId", "assignee_user_id"])
+        .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "assigneeUserId 不能为空"))?;
+    let ids = qc_photo_ids_from(body, "photoIds", "photo_ids");
+    if ids.is_empty() {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "请选择需要复核的照片"));
+    }
+    qc_verify_photos(conn, auth, ipqc_id, &ids).await?;
+    let rcols = load_cols(conn, "qc_ipqc_evidence_review").await?;
+    let row = json!({
+        "ipqcId": ipqc_id, "creatorUserId": auth.user_id, "assigneeUserId": assignee,
+        "revision": 1, "state": "OPEN", "photoIds": qc_ids_to_string(&ids),
+        "opinion": qc_s(body, &["opinion"]), "updatedAt": "__NOW__"
+    });
+    let created = insert_row(conn, auth, "qc_ipqc_evidence_review", "review_id", &rcols, &qc_clean_nulls(row)).await?;
+    Ok(qc_review_view(&created))
+}
+
+async fn qc_review_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, rid: &str, body: &Value) -> Result<Value, ApiError> {
+    let row = qc_review_fetch(conn, auth, rid).await?;
+    let rev = row.get("revision").and_then(util::value_as_i64).unwrap_or(0);
+    let client_rev = qc_i(body, &["revision"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "revision 不能为空"))?;
+    if client_rev != rev {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "修订号冲突，请刷新后重试"));
+    }
+    let action = qc_s(body, &["action"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "复核动作无效"))?;
+    if !matches!(action.as_str(), "RETURN" | "CLOSE" | "SUPPLEMENT") {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "复核动作无效"));
+    }
+    let state = row.get("state").and_then(Value::as_str).unwrap_or("");
+    let assignee = row.get("assignee_user_id").and_then(util::value_as_i64).unwrap_or(0);
+    let next_state = if action == "SUPPLEMENT" {
+        if state != "RETURNED" {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "仅退回复核可补充证据"));
+        }
+        "OPEN".to_string()
+    } else {
+        if assignee != auth.user_id {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "仅指定办理人可以退回或关闭复核"));
+        }
+        if state != "OPEN" {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "当前状态不允许该复核动作"));
+        }
+        if action == "RETURN" { "RETURNED".to_string() } else { "CLOSED".to_string() }
+    };
+    let ipqc_id = row.get("ipqc_id").and_then(util::value_as_i64).unwrap_or(0);
+    let mut current: Vec<i64> = row.get("photo_ids").and_then(Value::as_str).unwrap_or("")
+        .split(',').filter_map(|s| s.trim().parse::<i64>().ok()).collect();
+    let selected = qc_photo_ids_from(body, "photoIds", "photo_ids");
+    let final_ids: Vec<i64> = if action == "SUPPLEMENT" {
+        if selected.iter().all(|x| current.contains(x)) {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "请选择至少一张新增证据照片"));
+        }
+        for x in &selected {
+            if !current.contains(x) {
+                current.push(*x);
+            }
+        }
+        current
+    } else if selected.is_empty() {
+        current.clone()
+    } else {
+        selected
+    };
+    if !final_ids.is_empty() {
+        qc_verify_photos(conn, auth, ipqc_id, &final_ids).await?;
+    }
+    let rcols = load_cols(conn, "qc_ipqc_evidence_review").await?;
+    let patch = json!({
+        "state": next_state, "revision": rev + 1, "photoIds": qc_ids_to_string(&final_ids),
+        "opinion": qc_s(body, &["opinion"]), "updatedAt": "__NOW__"
+    });
+    let updated = update_row(conn, auth, "qc_ipqc_evidence_review", "review_id", &rcols, rid, &qc_clean_nulls(patch)).await?;
+    Ok(qc_review_view(&updated))
+}
+
+// ---- PDA QC ----
+async fn pda_qc_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let seg0 = segs.first().copied().unwrap_or("");
+    if seg0 == "aql" {
+        if method == "GET" && segs.get(1).copied() == Some("plan") {
+            return Ok(Json(ApiEnvelope::ok(qc_aql_plan(query)?)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    let domain = match seg0 {
+        "ipqc" => "IPQC",
+        "iqc" => "IQC",
+        "oqc" => "OQC",
+        _ => return Err(util::not_found(Locale::Zh, "bill.not_found")),
+    };
+    let rest = &segs[1..];
+    let (table, pk, no_col) = qc_meta(domain);
+    let cols = load_cols(conn, table).await?;
+    if method == "GET" && rest == ["todo"] {
+        let kw = qp(query, "keyword").trim().to_string();
+        let rows = util::rows(
+            conn,
+            &format!(
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM {table} WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND status IN ('PENDING','INSPECTING') AND ($2='' OR {no_col} ILIKE '%'||$2||'%' OR material_code ILIKE '%'||$2||'%' OR material_name ILIKE '%'||$2||'%') ORDER BY {pk} DESC LIMIT 500) t"
+            ),
+            &[util::opt(&auth.tenant_id), util::opt(&kw)],
+        ).await?;
+        let total = rows.len();
+        let items: Vec<Value> = rows.iter().map(|r| qc_pda_todo_item(domain, r)).collect();
+        let (page, size) = qc_page(query);
+        return Ok(Json(ApiEnvelope::ok(json!({"items": items, "total": total, "pageNum": page, "pageSize": size}))));
+    }
+    if rest.is_empty() {
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if method == "GET" && rest.len() == 1 && qc_is_num(rest[0]) {
+        let row = fetch_pk(conn, table, pk, &cols, rest[0], &auth.tenant_id)
+            .await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let id = rest[0].parse::<i64>().unwrap_or(0);
+        let details = qc_details_for(conn, auth, domain, id).await?;
+        let detail = qc_pda_detail(domain, &row, details);
+        return Ok(Json(ApiEnvelope::ok(detail)));
+    }
+    if method == "POST" && rest.len() == 2 && rest[1] == "inspect" && qc_is_num(rest[0]) {
+        let id: i64 = rest[0].parse().unwrap_or(0);
+        let command_id = qc_s(body, &["commandId", "command_id"]);
+        if domain == "IPQC" {
+            if let Some(cid) = &command_id {
+                if let Some(rc) = util::one(
+                    conn,
+                    "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_ipqc_inspect_receipt WHERE tenant_id=$1 AND ipqc_id=CAST($2 AS bigint) AND actor_user_id=CAST($3 AS bigint) AND command_id=$4 LIMIT 1) t",
+                    &[util::opt(&auth.tenant_id), util::opt(&id.to_string()), util::opt(&auth.user_id.to_string()), util::opt(cid)],
+                ).await? {
+                    return Ok(Json(ApiEnvelope::ok(json!({"ok": true, "replayed": true, "message": rc.get("message"), "commandId": cid}))));
+                }
+            }
+        }
+        let has_details = body.get("details").and_then(Value::as_array).map(|a| !a.is_empty()).unwrap_or(false);
+        let updated = if has_details {
+            qc_inspect_by_details(conn, auth, domain, id, body).await?
+        } else {
+            let result = qc_s(body, &["inspectResult", "inspect_result"])
+                .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "inspectResult 不能为空"))?;
+            let sample_qty = qc_f(body, &["sampleQty", "sample_qty"]);
+            let defect_qty = qc_f(body, &["defectQty", "defect_qty"]);
+            let remark = qc_s(body, &["remark"]);
+            qc_complete_inspection(conn, auth, domain, id, &result, body, sample_qty, defect_qty, remark).await?
+        };
+        let result = updated.get("inspect_result").and_then(Value::as_str).unwrap_or("COMPLETED").to_string();
+        let message = format!("检验完成: {}", result);
+        if domain == "IPQC" {
+            if let Some(cid) = command_id {
+                let rcols = load_cols(conn, "qc_ipqc_inspect_receipt").await?;
+                let receipt = json!({
+                    "ipqcId": id, "actorUserId": auth.user_id, "commandId": cid,
+                    "requestSha256": md5_hex(&body.to_string()),
+                    "photoIds": qc_s(body, &["photoOssIds", "photo_oss_ids"]).unwrap_or_default(),
+                    "message": message, "acceptedAt": "__NOW__"
+                });
+                insert_row(conn, auth, "qc_ipqc_inspect_receipt", "receipt_id", &rcols, &receipt).await?;
+            }
+        }
+        return Ok(Json(ApiEnvelope::ok(json!({"ok": true, "message": message, "inspectResult": result, "row": updated}))));
+    }
+    if domain == "IPQC" && rest.len() >= 2 && rest[1] == "evidence" && qc_is_num(rest[0]) {
+        let ipqc_id: i64 = rest[0].parse().unwrap_or(0);
+        if method == "POST" && rest.len() == 2 {
+            let receipt = qc_evidence_capture(conn, auth, ipqc_id, body).await?;
+            return Ok(Json(ApiEnvelope::ok(receipt)));
+        }
+        if method == "GET" && rest.len() == 4 && rest[2] == "receipts" {
+            let cid = rest[3];
+            let row = util::one(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_ipqc_evidence WHERE tenant_id=$1 AND ipqc_id=CAST($2 AS bigint) AND actor_user_id=CAST($3 AS bigint) AND command_id=$4 LIMIT 1) t",
+                &[util::opt(&auth.tenant_id), util::opt(&ipqc_id.to_string()), util::opt(&auth.user_id.to_string()), util::opt(cid)],
+            ).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(qc_evidence_receipt(&row))));
+        }
+    }
+    if domain == "IPQC" && method == "GET" && rest.len() == 4 && rest[1] == "inspect" && rest[2] == "receipts" && qc_is_num(rest[0]) {
+        let ipqc_id = rest[0];
+        let cid = rest[3];
+        let row = util::one(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM qc_ipqc_inspect_receipt WHERE tenant_id=$1 AND ipqc_id=CAST($2 AS bigint) AND actor_user_id=CAST($3 AS bigint) AND command_id=$4 LIMIT 1) t",
+            &[util::opt(&auth.tenant_id), util::opt(ipqc_id), util::opt(&auth.user_id.to_string()), util::opt(cid)],
+        ).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "ok": true, "commandId": cid, "message": row.get("message"),
+            "ipqcId": ipqc_id, "acceptedAt": row.get("accepted_at"), "replayed": false
+        }))));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+fn qc_pda_todo_item(domain: &str, r: &Value) -> Value {
+    let id = if domain == "IPQC" { r.get("ipqc_id") } else if domain == "IQC" { r.get("iqc_id") } else { r.get("oqc_id") };
+    let code = if domain == "IPQC" { r.get("ipqc_no") } else if domain == "IQC" { r.get("iqc_no") } else { r.get("oqc_no") };
+    let qty = if domain == "IPQC" { r.get("inspection_qty") } else { r.get("quantity") };
+    let sub = if domain == "IPQC" {
+        format!("{} · {}", r.get("wo_no").and_then(Value::as_str).unwrap_or(""), r.get("process_name").and_then(Value::as_str).unwrap_or(""))
+    } else if domain == "IQC" {
+        r.get("vendor_name").and_then(Value::as_str).unwrap_or("").to_string()
+    } else {
+        r.get("so_id").map(|v| format!("SO:{}", v)).unwrap_or_default()
+    };
+    json!({
+        "id": id, "code": code, "materialCode": r.get("material_code"), "materialName": r.get("material_name"),
+        "subInfo": sub, "quantity": qty, "sampleQty": r.get("sample_qty"), "status": r.get("status")
+    })
+}
+
+fn qc_pda_detail(domain: &str, r: &Value, details: Vec<Value>) -> Value {
+    let mut obj = Map::new();
+    let id = if domain == "IPQC" { r.get("ipqc_id") } else if domain == "IQC" { r.get("iqc_id") } else { r.get("oqc_id") };
+    let code = if domain == "IPQC" { r.get("ipqc_no") } else if domain == "IQC" { r.get("iqc_no") } else { r.get("oqc_no") };
+    obj.insert("id".into(), id.cloned().unwrap_or(Value::Null));
+    obj.insert("code".into(), code.cloned().unwrap_or(Value::Null));
+    obj.insert("domain".into(), json!(domain.to_ascii_lowercase()));
+    obj.insert("status".into(), r.get("status").cloned().unwrap_or(Value::Null));
+    obj.insert("inspectResult".into(), r.get("inspect_result").cloned().unwrap_or(Value::Null));
+    obj.insert("materialCode".into(), r.get("material_code").cloned().unwrap_or(Value::Null));
+    obj.insert("materialName".into(), r.get("material_name").cloned().unwrap_or(Value::Null));
+    if domain == "IPQC" {
+        obj.insert("woNo".into(), r.get("wo_no").cloned().unwrap_or(Value::Null));
+        obj.insert("processName".into(), r.get("process_name").cloned().unwrap_or(Value::Null));
+        obj.insert("quantity".into(), r.get("inspection_qty").cloned().unwrap_or(Value::Null));
+        obj.insert("defectRate".into(), r.get("defect_rate").cloned().unwrap_or(Value::Null));
+    } else {
+        obj.insert("quantity".into(), r.get("quantity").cloned().unwrap_or(Value::Null));
+    }
+    if domain == "IQC" {
+        obj.insert("vendorName".into(), r.get("vendor_name").cloned().unwrap_or(Value::Null));
+        obj.insert("receiveId".into(), r.get("receive_id").cloned().unwrap_or(Value::Null));
+    }
+    if domain == "OQC" {
+        obj.insert("soId".into(), r.get("so_id").cloned().unwrap_or(Value::Null));
+    }
+    obj.insert("sampleQty".into(), r.get("sample_qty").cloned().unwrap_or(Value::Null));
+    obj.insert("defectQty".into(), r.get("defect_qty").cloned().unwrap_or(Value::Null));
+    obj.insert("defectInfo".into(), r.get("defect_info").cloned().unwrap_or(Value::Null));
+    obj.insert("inspectorName".into(), r.get("inspector_name").cloned().unwrap_or(Value::Null));
+    obj.insert("inspectTime".into(), r.get("inspect_time").cloned().unwrap_or(Value::Null));
+    obj.insert("remark".into(), r.get("remark").cloned().unwrap_or(Value::Null));
+    obj.insert("photoOssIds".into(), r.get("photo_oss_ids").cloned().unwrap_or(Value::Null));
+    obj.insert("details".into(), json!(details));
+    Value::Object(obj)
+}
+
+fn qc_aql_plan(query: &str) -> Result<Value, ApiError> {
+    let lot_size = qp(query, "lotSize").parse::<i64>().unwrap_or(0);
+    if lot_size < 2 {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "批量至少为 2 才适用抽样表"));
+    }
+    let level = qp(query, "level");
+    let level = if level.is_empty() { "II".to_string() } else { level };
+    let mut lrow = 0i64;
+    for (i, low) in QC_LOT_LOWER.iter().enumerate() {
+        if lot_size >= *low {
+            lrow = i as i64;
+        }
+    }
+    let lcol = match level.as_str() { "I" => 0usize, "II" => 1usize, "III" => 2usize, _ => return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "检验水平仅支持 I/II/III")) };
+    let aql: f64 = qp(query, "aql").parse::<f64>().map_err(|_| util::bad_msg(Locale::Zh, "sys.bad_request", "aql 必须为数字"))?;
+    let mut start_idx: Option<usize> = None;
+    for (i, s) in QC_SUPPORTED_AQLS.iter().enumerate() {
+        if (aql - *s).abs() < 1e-9 {
+            start_idx = Some(QC_AQL_START_IDX[i]);
+            break;
+        }
+    }
+    let start_idx = start_idx.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "AQL 超出简化抽样表支持范围(0.025~10)"))?;
+    let letter_idx = QC_LEVEL_ROWS[lrow as usize][lcol];
+    let (standard_n, ac, re) = if letter_idx < start_idx {
+        (QC_SAMPLE_SIZES[start_idx], QC_SEQ[0][0], QC_SEQ[0][1])
+    } else if letter_idx - start_idx < QC_SEQ.len() {
+        let idx = letter_idx - start_idx;
+        (QC_SAMPLE_SIZES[letter_idx], QC_SEQ[idx][0], QC_SEQ[idx][1])
+    } else {
+        let i = start_idx + QC_SEQ.len() - 1;
+        (QC_SAMPLE_SIZES[i], QC_SEQ[QC_SEQ.len() - 1][0], QC_SEQ[QC_SEQ.len() - 1][1])
+    };
+    let mut n = standard_n;
+    if n >= lot_size {
+        n = lot_size;
+    }
+    let defect_qty = qp(query, "defectQty").parse::<i64>().ok();
+    let suggest = defect_qty.map(|d| if d <= ac { "QUALIFIED" } else { "UNQUALIFIED" });
+    Ok(json!({
+        "lotSize": lot_size, "level": level, "aql": aql,
+        "codeLetter": QC_LETTERS[letter_idx].to_string(),
+        "sampleSize": n, "acceptQty": ac, "rejectQty": re,
+        "wholeLot": standard_n > n, "standardSampleSize": standard_n,
+        "defectQty": defect_qty, "suggestResult": suggest
+    }))
+}
+
+const QC_LETTERS: [char; 16] = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K', 'L', 'M', 'N', 'P', 'Q', 'R'];
+const QC_SAMPLE_SIZES: [i64; 16] = [2, 3, 5, 8, 13, 20, 32, 50, 80, 125, 200, 315, 500, 800, 1250, 2000];
+const QC_SEQ: [[i64; 2]; 9] = [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [7, 8], [10, 11], [14, 15], [21, 22]];
+const QC_LOT_LOWER: [i64; 15] = [2, 9, 16, 26, 51, 91, 151, 281, 501, 1201, 3201, 10001, 35001, 150001, 500001];
+const QC_LEVEL_ROWS: [[usize; 3]; 15] = [
+    [0, 0, 1], [0, 1, 2], [1, 2, 3], [2, 3, 4], [2, 4, 5],
+    [3, 5, 6], [4, 6, 7], [5, 7, 8], [6, 8, 9], [7, 9, 10],
+    [8, 10, 11], [9, 11, 12], [10, 12, 13], [11, 13, 14], [12, 14, 15],
+];
+const QC_SUPPORTED_AQLS: [f64; 14] = [0.025, 0.04, 0.065, 0.10, 0.15, 0.25, 0.40, 0.65, 1.0, 1.5, 2.5, 4.0, 6.5, 10.0];
+const QC_AQL_START_IDX: [usize; 14] = [14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
+
+const QC_PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+    0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+fn md5_hex(s: &str) -> String {
+    let mut h1: u64 = 0xcbf29ce484222325;
+    for b in s.as_bytes() {
+        h1 ^= *b as u64;
+        h1 = h1.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}{:016x}", h1, h1.rotate_left(17))
+}
+
+fn qc_b64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }

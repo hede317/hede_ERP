@@ -299,6 +299,26 @@ pub async fn maybe(
         ("GET", ["notice", id]) => notice_get(&mut conn, auth, id).await,
         ("GET", ["app", "notice", "latest"]) => app_notice_latest(&mut conn, auth).await,
         ("GET", ["app", "agreement", "agreed"]) => app_agreement_agreed(&mut conn, auth, query).await,
+        ("GET", ["tenant", "list"]) => tenant_list(&mut conn, auth, query).await,
+        ("POST", ["tenant", "export"]) => tenant_export(&mut conn, auth, query).await,
+        ("PUT", ["tenant", "changeStatus"]) => tenant_change_status(&mut conn, auth, body).await,
+        ("GET", ["tenant", "dynamic", "clear"]) => tenant_dynamic_clear(state, auth).await,
+        ("GET", ["tenant", "dynamic", tid]) => tenant_dynamic(state, &mut conn, auth, tid).await,
+        ("GET", ["tenant", "syncTenantPackage"]) => tenant_sync_package(&mut conn, auth, query).await,
+        ("GET", ["tenant", "syncTenantDict"]) => tenant_sync_dict(&mut conn, auth, query).await,
+        ("GET", ["tenant", "syncTenantConfig"]) => tenant_sync_config(&mut conn, auth, query).await,
+        ("GET", ["tenant", "package", "list"]) => pkg_list(&mut conn, auth, query).await,
+        ("GET", ["tenant", "package", "selectList"]) => pkg_select_list(&mut conn, auth).await,
+        ("POST", ["tenant", "package", "export"]) => pkg_export(&mut conn, auth, query).await,
+        ("PUT", ["tenant", "package", "changeStatus"]) => pkg_change_status(&mut conn, auth, body).await,
+        ("POST", ["tenant", "package"]) => pkg_create(&mut conn, auth, body).await,
+        ("PUT", ["tenant", "package"]) => pkg_update(&mut conn, auth, body).await,
+        ("DELETE", ["tenant", "package", ids]) => pkg_delete(&mut conn, auth, ids).await,
+        ("GET", ["tenant", "package", pid]) => pkg_get(&mut conn, auth, pid).await,
+        ("POST", ["tenant"]) => tenant_create(&mut conn, auth, body).await,
+        ("PUT", ["tenant"]) => tenant_update(&mut conn, auth, body).await,
+        ("DELETE", ["tenant", ids]) => tenant_delete(&mut conn, auth, ids).await,
+        ("GET", ["tenant", id]) => tenant_get(&mut conn, auth, id).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -2219,4 +2239,322 @@ async fn app_agreement_agreed(conn: &mut sqlx::PgConnection, auth: &AuthContext,
         "agreeTime": x.get("agree_time"), "remark": x.get("remark")
     })).collect();
     Ok(Value::Array(items))
+}
+
+
+// ==================== Day 174 租户与租户套餐 ====================
+
+fn tenant_json(x: &Value) -> Value {
+    json!({
+        "id": x.get("id"), "tenantId": x.get("tenant_id"), "contactUserName": x.get("contact_user_name"),
+        "contactPhone": x.get("contact_phone"), "companyName": x.get("company_name"),
+        "licenseNumber": x.get("license_number"), "address": x.get("address"), "intro": x.get("intro"),
+        "domain": x.get("domain"), "remark": x.get("remark"), "packageId": x.get("package_id"),
+        "packageName": x.get("package_name"), "expireTime": x.get("expire_time"),
+        "accountCount": x.get("account_count"), "status": x.get("status"), "createTime": x.get("create_time")
+    })
+}
+
+const TENANT_SELECT: &str = "SELECT t.id, t.tenant_id, t.contact_user_name, t.contact_phone, t.company_name, t.license_number, t.address, t.intro, t.domain, t.remark, t.package_id, p.package_name, t.expire_time, t.account_count, t.status, t.create_time FROM sys_tenant t LEFT JOIN sys_tenant_package p ON p.package_id=t.package_id";
+
+async fn tenant_row(conn: &mut sqlx::PgConnection, id: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, &format!("SELECT row_to_json(t)::text FROM ({} WHERE t.id=CAST($1 AS bigint) AND COALESCE(t.del_flag,'0')<>'2' LIMIT 1) t", TENANT_SELECT), &[util::opt(id.to_string())]).await?;
+    Ok(r.map(|x| tenant_json(&x)))
+}
+
+async fn tenant_get(conn: &mut sqlx::PgConnection, _auth: &AuthContext, id: &str) -> Result<Value, ApiError> {
+    let id: i64 = id.parse().map_err(|_| not_found())?;
+    match tenant_row(conn, id).await? { Some(v) => Ok(v), None => Err(not_found()) }
+}
+
+fn tenant_where(query: &str) -> String {
+    let mut w = "WHERE COALESCE(t.del_flag,'0')<>'2'".to_string();
+    for (k, col) in [("tenantId", "t.tenant_id"), ("companyName", "t.company_name"), ("contactUserName", "t.contact_user_name"), ("domain", "t.domain")] {
+        let v = qp(query, k);
+        if !v.is_empty() { w.push_str(&format!(" AND {col} ILIKE '%{}%'", v.replace('\'', "''"))); }
+    }
+    let st = qp(query, "status"); if !st.is_empty() { w.push_str(&format!(" AND t.status='{}'", st.replace('\'', "''"))); }
+    let pk = qp(query, "packageId"); if !pk.is_empty() { w.push_str(&format!(" AND t.package_id={}", pk.parse::<i64>().unwrap_or(-1))); }
+    w
+}
+
+async fn tenant_list_rows(conn: &mut sqlx::PgConnection, query: &str) -> Result<(Vec<Value>, i64, i64, i64), ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let w = tenant_where(query);
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_tenant t {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(x)::text FROM ({} {} ORDER BY t.id LIMIT {s} OFFSET {offset}) x", TENANT_SELECT, w), &[]).await?;
+    Ok((list.iter().map(tenant_json).collect(), total, p, s))
+}
+
+async fn tenant_list(conn: &mut sqlx::PgConnection, _auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (items, total, p, s) = tenant_list_rows(conn, query).await?;
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn tenant_export(conn: &mut sqlx::PgConnection, _auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let (items, _t, _, _) = tenant_list_rows(conn, &format!("{}&pageSize=1000&pageNum=1", kept.join("&"))).await?;
+    Ok(json!({"fileName": "tenant_export.json", "contentType": "application/json", "total": items.len(), "rows": items, "columns": ["id","tenantId","companyName","contactUserName","contactPhone","packageId","packageName","accountCount","status","expireTime"]}))
+}
+
+async fn pkg_row(conn: &mut sqlx::PgConnection, id: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT package_id, package_name, menu_ids, remark, menu_check_strictly, status, create_time FROM sys_tenant_package WHERE package_id=CAST($1 AS bigint) AND COALESCE(del_flag,'0')<>'2' LIMIT 1) t", &[util::opt(id.to_string())]).await?;
+    Ok(r.map(|x| json!({
+        "packageId": x.get("package_id"), "packageName": x.get("package_name"), "menuIds": x.get("menu_ids"),
+        "remark": x.get("remark"), "menuCheckStrictly": as_i64(x.get("menu_check_strictly").unwrap_or(&json!(1))).unwrap_or(1) != 0,
+        "status": x.get("status"), "createTime": x.get("create_time")
+    })))
+}
+
+async fn pkg_get(conn: &mut sqlx::PgConnection, _auth: &AuthContext, id: &str) -> Result<Value, ApiError> {
+    let id: i64 = id.parse().map_err(|_| not_found())?;
+    match pkg_row(conn, id).await? { Some(v) => Ok(v), None => Err(not_found()) }
+}
+
+async fn pkg_exists(conn: &mut sqlx::PgConnection, id: i64) -> Result<bool, ApiError> {
+    Ok(count(conn, &format!("SELECT COUNT(*) FROM sys_tenant_package WHERE package_id={id} AND COALESCE(del_flag,'0')<>'2'"), &[]).await > 0)
+}
+
+fn pkg_menu_ids(body: &Value) -> Option<String> {
+    let v = body.get("menuIds").or_else(|| body.get("menu_ids"))?;
+    match v {
+        Value::Array(a) => Some(a.iter().map(|x| match x { Value::String(s) => s.clone(), other => other.to_string() }).collect::<Vec<_>>().join(",")),
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn pkg_where(query: &str) -> String {
+    let mut w = "WHERE COALESCE(del_flag,'0')<>'2'".to_string();
+    let name = qp(query, "packageName"); if !name.is_empty() { w.push_str(&format!(" AND package_name ILIKE '%{}%'", name.replace('\'', "''"))); }
+    let st = qp(query, "status"); if !st.is_empty() { w.push_str(&format!(" AND status='{}'", st.replace('\'', "''"))); }
+    w
+}
+
+async fn pkg_list_rows(conn: &mut sqlx::PgConnection, query: &str) -> Result<(Vec<Value>, i64, i64, i64), ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let w = pkg_where(query);
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_tenant_package {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT package_id, package_name, menu_ids, remark, menu_check_strictly, status, create_time FROM sys_tenant_package {} ORDER BY package_id LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    let items: Vec<Value> = list.iter().map(|x| json!({
+        "packageId": x.get("package_id"), "packageName": x.get("package_name"), "menuIds": x.get("menu_ids"),
+        "remark": x.get("remark"), "menuCheckStrictly": as_i64(x.get("menu_check_strictly").unwrap_or(&json!(1))).unwrap_or(1) != 0,
+        "status": x.get("status"), "createTime": x.get("create_time")
+    })).collect();
+    Ok((items, total, p, s))
+}
+
+async fn pkg_list(conn: &mut sqlx::PgConnection, _auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (items, total, p, s) = pkg_list_rows(conn, query).await?;
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn pkg_select_list(conn: &mut sqlx::PgConnection, _auth: &AuthContext) -> Result<Value, ApiError> {
+    let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT package_id, package_name FROM sys_tenant_package WHERE COALESCE(del_flag,'0')<>'2' AND status='0' ORDER BY package_id) t", &[]).await?;
+    Ok(Value::Array(list.iter().map(|x| json!({"packageId": x.get("package_id"), "packageName": x.get("package_name")})).collect()))
+}
+
+async fn pkg_export(conn: &mut sqlx::PgConnection, _auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let (items, _t, _, _) = pkg_list_rows(conn, &format!("{}&pageSize=1000&pageNum=1", kept.join("&"))).await?;
+    Ok(json!({"fileName": "tenant_package_export.json", "contentType": "application/json", "total": items.len(), "rows": items, "columns": ["packageId","packageName","menuIds","menuCheckStrictly","status","remark"]}))
+}
+
+fn name_exists_sql(name: &str) -> String { name.replace('\'', "''") }
+
+async fn pkg_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let name = b_str(body, &["packageName", "package_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if name.is_empty() { return Err(bad("packageName 不能为空")); }
+    if count(conn, &format!("SELECT COUNT(*) FROM sys_tenant_package WHERE COALESCE(del_flag,'0')<>'2' AND package_name='{}'", name_exists_sql(&name)), &[]).await > 0 { return Err(bad("套餐名称已存在")); }
+    let menu_ids = pkg_menu_ids(body).unwrap_or_default();
+    let strict = if b_flag(body, &["menuCheckStrictly", "menu_check_strictly"], "1") == "0" { 0i16 } else { 1i16 };
+    let status = b_flag(body, &["status"], "0");
+    if status != "0" && status != "1" { return Err(bad("套餐状态仅支持 0 正常 / 1 停用")); }
+    let remark = b_str(body, &["remark"]).unwrap_or_default();
+    let id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(package_id),0)+1 FROM sys_tenant_package").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_tenant_package(package_id, package_name, menu_ids, remark, menu_check_strictly, status, del_flag, create_by, create_time, update_by, update_time) VALUES ($1,$2,$3,$4,$5,$6,'0',$7,now(),$7,now())")
+        .bind(id).bind(&name).bind(&menu_ids).bind(&remark).bind(strict).bind(&status).bind(auth.user_id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"packageId": id}))
+}
+
+async fn pkg_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["packageId", "package_id"]).ok_or_else(|| bad("packageId 不能为空"))?;
+    let Some(cur) = pkg_row(conn, id).await? else { return Err(not_found()); };
+    let name = b_str(body, &["packageName", "package_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(n) = &name {
+        if n != cur.get("packageName").and_then(Value::as_str).unwrap_or("") && count(conn, &format!("SELECT COUNT(*) FROM sys_tenant_package WHERE COALESCE(del_flag,'0')<>'2' AND package_name='{}' AND package_id<>{id}", name_exists_sql(n)), &[]).await > 0 {
+            return Err(bad("套餐名称已存在"));
+        }
+    }
+    let menu_ids = pkg_menu_ids(body);
+    let strict = if body.get("menuCheckStrictly").is_some() || body.get("menu_check_strictly").is_some() {
+        Some(if b_flag(body, &["menuCheckStrictly", "menu_check_strictly"], "1") == "0" { 0i16 } else { 1i16 })
+    } else { None };
+    let status = if body.get("status").is_some() { let s = b_flag(body, &["status"], "0"); if s != "0" && s != "1" { return Err(bad("套餐状态仅支持 0 正常 / 1 停用")); } Some(s) } else { None };
+    let remark = b_str(body, &["remark"]);
+    sqlx::query("UPDATE sys_tenant_package SET package_name=COALESCE($1,package_name), menu_ids=COALESCE($2,menu_ids), remark=COALESCE($3,remark), menu_check_strictly=COALESCE($4,menu_check_strictly), status=COALESCE($5,status), update_by=$6, update_time=now() WHERE package_id=$7")
+        .bind(&name).bind(&menu_ids).bind(&remark).bind(strict).bind(&status).bind(auth.user_id).bind(id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn pkg_change_status(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["packageId", "package_id"]).ok_or_else(|| bad("packageId 不能为空"))?;
+    if pkg_row(conn, id).await?.is_none() { return Err(not_found()); }
+    let status = b_flag(body, &["status"], "0");
+    if status != "0" && status != "1" { return Err(bad("套餐状态仅支持 0 正常 / 1 停用")); }
+    sqlx::query("UPDATE sys_tenant_package SET status=$1, update_by=$2, update_time=now() WHERE package_id=$3").bind(&status).bind(auth.user_id).bind(id).execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn pkg_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("套餐ID无效")); }
+    for id in &list {
+        if pkg_row(conn, *id).await?.is_none() { continue; }
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_tenant WHERE package_id={id} AND COALESCE(del_flag,'0')<>'2'"), &[]).await > 0 {
+            return Err(bad(&format!("套餐已分配给租户不允许删除: {id}")));
+        }
+    }
+    let mut deleted = 0i64;
+    for id in &list {
+        let n = sqlx::query("UPDATE sys_tenant_package SET del_flag='2', status='1', update_by=$1, update_time=now() WHERE package_id=$2 AND COALESCE(del_flag,'0')<>'2'")
+            .bind(auth.user_id).bind(*id).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+fn valid_tenant_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 30 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn valid_expire(s: &str) -> bool {
+    s.len() >= 10 && s.chars().take(10).enumerate().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() })
+}
+
+async fn tenant_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let company = b_str(body, &["companyName", "company_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let tid = b_str(body, &["tenantId", "tenant_id"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if company.is_empty() { return Err(bad("companyName 不能为空")); }
+    if !valid_tenant_id(&tid) { return Err(bad("tenantId 不能为空且仅允许字母、数字、下划线、横线（≤30）")); }
+    if count(conn, "SELECT COUNT(*) FROM sys_tenant WHERE tenant_id=$1", &[util::opt(&tid)]).await > 0 { return Err(bad("租户账号已存在")); }
+    let status = b_flag(body, &["status"], "0");
+    if status != "0" && status != "1" { return Err(bad("租户状态仅支持 0 正常 / 1 停用")); }
+    let account_count = b_i64(body, &["accountCount", "account_count"]).unwrap_or(-1);
+    if account_count < -1 { return Err(bad("accountCount 不能小于 -1")); }
+    let package_id = b_i64(body, &["packageId", "package_id"]).unwrap_or(0);
+    if package_id > 0 && !pkg_exists(conn, package_id).await? { return Err(bad("租户套餐不存在")); }
+    let expire = b_str(body, &["expireTime", "expire_time"]).unwrap_or_default();
+    if !expire.is_empty() && !valid_expire(&expire) { return Err(bad("expireTime 格式应为 YYYY-MM-DD...")); }
+    let get_s = |keys: &[&str]| b_str(body, keys);
+    let contact = get_s(&["contactUserName", "contact_user_name"]);
+    let phone = get_s(&["contactPhone", "contact_phone"]);
+    let license = get_s(&["licenseNumber", "license_number"]);
+    let address = get_s(&["address"]); let intro = get_s(&["intro"]); let domain = get_s(&["domain"]);
+    let remark = get_s(&["remark"]).unwrap_or_default();
+    let id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id),0)+1 FROM sys_tenant").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_tenant(id, tenant_id, contact_user_name, contact_phone, company_name, license_number, address, intro, domain, remark, package_id, expire_time, account_count, status, del_flag, create_by, create_time, update_by, update_time) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,0),CAST(NULLIF($12,'') AS timestamptz),$13,$14,'0',$15,now(),$15,now())")
+        .bind(id).bind(&tid).bind(&contact).bind(&phone).bind(&company).bind(&license).bind(&address).bind(&intro).bind(&domain).bind(&remark)
+        .bind(package_id).bind(&expire).bind(account_count as i32).bind(&status).bind(auth.user_id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"id": id, "tenantId": tid}))
+}
+
+async fn tenant_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["id"]).ok_or_else(|| bad("id 不能为空"))?;
+    let Some(cur) = tenant_row(conn, id).await? else { return Err(not_found()); };
+    if let Some(tid) = b_str(body, &["tenantId", "tenant_id"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) {
+        if tid != cur.get("tenantId").and_then(Value::as_str).unwrap_or("") { return Err(bad("租户账号 tenantId 创建后不可修改")); }
+    }
+    let company = b_str(body, &["companyName", "company_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let status = if body.get("status").is_some() { let s = b_flag(body, &["status"], "0"); if s != "0" && s != "1" { return Err(bad("租户状态仅支持 0 正常 / 1 停用")); } if id == 1 && s == "1" { return Err(bad("默认租户不允许停用")); } Some(s) } else { None };
+    let account_count = b_i64(body, &["accountCount", "account_count"]);
+    if let Some(n) = account_count { if n < -1 { return Err(bad("accountCount 不能小于 -1")); } }
+    let package_id = b_i64(body, &["packageId", "package_id"]);
+    if let Some(p) = package_id { if p > 0 && !pkg_exists(conn, p).await? { return Err(bad("租户套餐不存在")); } }
+    let expire = b_str(body, &["expireTime", "expire_time"]);
+    if let Some(e) = &expire { if !e.is_empty() && !valid_expire(e) { return Err(bad("expireTime 格式应为 YYYY-MM-DD...")); } }
+    let contact = b_str(body, &["contactUserName", "contact_user_name"]);
+    let phone = b_str(body, &["contactPhone", "contact_phone"]);
+    let license = b_str(body, &["licenseNumber", "license_number"]);
+    let address = b_str(body, &["address"]); let intro = b_str(body, &["intro"]); let domain = b_str(body, &["domain"]); let remark = b_str(body, &["remark"]);
+    sqlx::query("UPDATE sys_tenant SET company_name=COALESCE($1,company_name), contact_user_name=COALESCE($2,contact_user_name), contact_phone=COALESCE($3,contact_phone), license_number=COALESCE($4,license_number), address=COALESCE($5,address), intro=COALESCE($6,intro), domain=COALESCE($7,domain), remark=COALESCE($8,remark), package_id=CASE WHEN $9::bigint IS NULL THEN package_id WHEN $9::bigint <= 0 THEN NULL ELSE $9::bigint END, expire_time=CASE WHEN $10 IS NULL THEN expire_time ELSE CAST(NULLIF($10,'') AS timestamptz) END, account_count=COALESCE($11,account_count), status=COALESCE($12,status), update_by=$13, update_time=now() WHERE id=$14")
+        .bind(&company).bind(&contact).bind(&phone).bind(&license).bind(&address).bind(&intro).bind(&domain).bind(&remark)
+        .bind(package_id).bind(&expire).bind(account_count.map(|x| x as i32)).bind(&status).bind(auth.user_id).bind(id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn tenant_change_status(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["id"]).ok_or_else(|| bad("id 不能为空"))?;
+    if tenant_row(conn, id).await?.is_none() { return Err(not_found()); }
+    let status = b_flag(body, &["status"], "0");
+    if status != "0" && status != "1" { return Err(bad("租户状态仅支持 0 正常 / 1 停用")); }
+    if id == 1 && status == "1" { return Err(bad("默认租户不允许停用")); }
+    sqlx::query("UPDATE sys_tenant SET status=$1, update_by=$2, update_time=now() WHERE id=$3").bind(&status).bind(auth.user_id).bind(id).execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn tenant_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("租户ID无效")); }
+    if list.contains(&1) { return Err(bad("默认租户不允许删除")); }
+    for id in &list {
+        let Some(t) = tenant_row(conn, *id).await? else { continue; };
+        let tid = t.get("tenantId").and_then(Value::as_str).unwrap_or("").replace('\'', "''");
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_user WHERE tenant_id='{tid}' AND COALESCE(del_flag,'0')<>'2'"), &[]).await > 0 {
+            return Err(bad(&format!("租户下存在用户不允许删除: {tid}")));
+        }
+    }
+    let mut deleted = 0i64;
+    for id in &list {
+        let n = sqlx::query("UPDATE sys_tenant SET del_flag='2', status='1', update_by=$1, update_time=now() WHERE id=$2 AND COALESCE(del_flag,'0')<>'2'")
+            .bind(auth.user_id).bind(*id).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+async fn tenant_dynamic(state: &AppState, conn: &mut sqlx::PgConnection, auth: &AuthContext, tid: &str) -> Result<Value, ApiError> {
+    let tid = percent_decode(tid);
+    let r = util::one(conn, &format!("SELECT row_to_json(t)::text FROM ({} WHERE t.tenant_id=$1 AND COALESCE(t.del_flag,'0')<>'2' LIMIT 1) t", TENANT_SELECT), &[util::opt(&tid)]).await?;
+    let Some(x) = r else { return Err(not_found()); };
+    let t = tenant_json(&x);
+    if t.get("status").and_then(Value::as_str) != Some("0") { return Err(bad("租户已停用")); }
+    state.cache.set(&format!("tenant:dynamic:{}", auth.user_id), &tid, 3600);
+    Ok(json!({"dynamic": true, "tenant": t}))
+}
+
+async fn tenant_dynamic_clear(state: &AppState, auth: &AuthContext) -> Result<Value, ApiError> {
+    state.cache.del(&format!("tenant:dynamic:{}", auth.user_id));
+    Ok(json!({"dynamic": null, "cleared": true}))
+}
+
+async fn tenant_sync_package(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let id = qp(query, "tenantId").parse::<i64>().or_else(|_| qp(query, "id").parse::<i64>()).map_err(|_| bad("tenantId 不能为空"))?;
+    let pid = qp(query, "packageId").parse::<i64>().map_err(|_| bad("packageId 不能为空"))?;
+    let Some(t) = tenant_row(conn, id).await? else { return Err(not_found()); };
+    if pid > 0 && !pkg_exists(conn, pid).await? { return Err(bad("租户套餐不存在")); }
+    sqlx::query("UPDATE sys_tenant SET package_id=CASE WHEN $1<=0 THEN NULL ELSE $1 END, update_by=$2, update_time=now() WHERE id=$3")
+        .bind(pid).bind(auth.user_id).bind(id).execute(&mut *conn).await.map_err(ApiError::from)?;
+    let pname = if pid > 0 { pkg_row(conn, pid).await?.and_then(|p| p.get("packageName").and_then(Value::as_str).map(String::from)) } else { None };
+    Ok(json!({"synced": true, "id": id, "tenantId": t.get("tenantId"), "packageId": pid, "packageName": pname}))
+}
+
+async fn tenant_sync_dict(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let tid = { let v = qp(query, "tenantId"); if v.is_empty() { auth.tenant_id.clone() } else { v } };
+    if count(conn, "SELECT COUNT(*) FROM sys_tenant WHERE tenant_id=$1 AND COALESCE(del_flag,'0')<>'2'", &[util::opt(&tid)]).await == 0 { return Err(not_found()); }
+    let types = count(conn, "SELECT COUNT(*) FROM sys_dict_type WHERE tenant_id=$1", &[util::opt(&tid)]).await;
+    let data = count(conn, "SELECT COUNT(*) FROM sys_dict_data WHERE tenant_id=$1", &[util::opt(&tid)]).await;
+    Ok(json!({"synced": true, "tenantId": tid, "dictTypes": types, "dictData": data}))
+}
+
+async fn tenant_sync_config(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let tid = { let v = qp(query, "tenantId"); if v.is_empty() { auth.tenant_id.clone() } else { v } };
+    if count(conn, "SELECT COUNT(*) FROM sys_tenant WHERE tenant_id=$1 AND COALESCE(del_flag,'0')<>'2'", &[util::opt(&tid)]).await == 0 { return Err(not_found()); }
+    let configs = count(conn, "SELECT COUNT(*) FROM sys_config WHERE tenant_id=$1", &[util::opt(&tid)]).await;
+    Ok(json!({"synced": true, "tenantId": tid, "configs": configs}))
 }

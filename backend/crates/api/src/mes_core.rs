@@ -2,6 +2,7 @@
 //! 覆盖设备台账查询/创建/更新/删除/汇总、IoT 绑定与最新遥测、点检与保养收尾、设备事件核验/恢复/转工单。
 
 use axum::Json;
+use chrono::Timelike;
 use serde_json::{json, Map, Value};
 
 use hede_ERP_common::i18n::Locale;
@@ -8884,6 +8885,25 @@ async fn pda_mes_handle(
 ) -> ApiResult<Value> {
     let first = segs.first().copied().unwrap_or("");
     match first {
+        "sn" => {
+            let rest = &segs[1..];
+            match (method, rest) {
+                ("GET", ["query"]) => {
+                    let sn = qp(query, "sn");
+                    Ok(Json(ApiEnvelope::ok(pda_sn_query(conn, auth, &sn).await?)))
+                }
+                ("POST", ["bind"]) => Ok(Json(ApiEnvelope::ok(pda_sn_bind(conn, auth, body).await?))),
+                ("POST", ["unbind"]) => Ok(Json(ApiEnvelope::ok(pda_sn_unbind(conn, auth, body).await?))),
+                _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
+            }
+        }
+        "schedule" => {
+            let rest = &segs[1..];
+            match (method, rest) {
+                ("GET", ["tasks"]) => Ok(Json(ApiEnvelope::ok(pda_schedule_tasks(conn, auth, query).await?))),
+                _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
+            }
+        }
         "eq" => {
             let rest = &segs[1..];
             match (method, rest) {
@@ -9022,4 +9042,200 @@ async fn pda_maint_execute(conn: &mut sqlx::PgConnection, auth: &AuthContext, id
     }
     let msg = if result == "ABNORMAL" { "保养已记录：存在异常，请及时报修处理" } else { "保养已记录" };
     Ok(json!({ "ok": true, "message": msg, "record": rec, "nextDate": advanced }))
+}
+
+
+// ===================== Day 162: PDA SN 绑定（/app/pda/mes/sn/*）与已发布排程（/app/pda/mes/schedule/tasks） =====================
+
+async fn pda_sn_query(conn: &mut sqlx::PgConnection, auth: &AuthContext, sn_code: &str) -> Result<Value, ApiError> {
+    let code = sn_code.trim();
+    if code.is_empty() {
+        return Ok(Value::Null);
+    }
+    let row = util::one(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT b.binding_id, b.sn_code, b.lot_code, b.bound_time, \
+         l.material_code, l.material_name FROM pro_sn s JOIN lt_sn_binding b \
+         ON b.tenant_id=s.tenant_id AND b.sn_id=s.sn_id AND b.material_id=s.material_id \
+         LEFT JOIN lt_lot l ON l.tenant_id=b.tenant_id AND l.lot_id=b.lot_id \
+         WHERE s.tenant_id=$1 AND s.sn_code=$2 AND COALESCE(s.del_flag,'0')='0' AND COALESCE(b.del_flag,'0')='0' \
+         ORDER BY b.bound_time DESC NULLS LAST, b.binding_id DESC LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(code)],
+    ).await?;
+    match row {
+        None => Ok(Value::Null),
+        Some(r) => Ok(json!({
+            "bindingId": r.get("binding_id"), "snCode": r.get("sn_code"), "lotCode": r.get("lot_code"),
+            "materialCode": r.get("material_code"), "materialName": r.get("material_name"),
+            "boundTime": r.get("bound_time")
+        })),
+    }
+}
+
+async fn pda_sn_bind(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let sn_code = obj_str(body, &["snCode", "sn_code"]).map(|s| s.trim().to_string()).unwrap_or_default();
+    let lot_code = obj_str(body, &["lotCode", "lot_code"]).map(|s| s.trim().to_string()).unwrap_or_default();
+    if sn_code.is_empty() || sn_code.chars().count() > 64 {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "SN编码不能为空且长度不能超过64"));
+    }
+    if lot_code.is_empty() || lot_code.chars().count() > 64 {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "批次编码不能为空且长度不能超过64"));
+    }
+    let sn = util::one(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_sn WHERE tenant_id=$1 AND sn_code=$2 AND COALESCE(del_flag,'0')='0' ORDER BY sn_id LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(&sn_code)]).await?;
+    let sn = match sn {
+        Some(v) => v,
+        None => return Ok(json!({ "ok": false, "message": format!("SN不存在: {}", sn_code) })),
+    };
+    let lot = util::one(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_lot WHERE tenant_id=$1 AND lot_code=$2 AND COALESCE(del_flag,'0')='0' ORDER BY lot_id LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(&lot_code)]).await?;
+    let lot = match lot {
+        Some(v) => v,
+        None => return Ok(json!({ "ok": false, "message": format!("批次不存在: {}", lot_code) })),
+    };
+    let sn_id = sn.get("sn_id").and_then(util::value_as_i64).unwrap_or(0);
+    let lot_id = lot.get("lot_id").and_then(util::value_as_i64).unwrap_or(0);
+    let sn_mat = sn.get("material_id").and_then(util::value_as_i64);
+    let lot_mat = lot.get("material_id").and_then(util::value_as_i64);
+    if sn_mat.is_none() || sn_mat != lot_mat {
+        return Ok(json!({ "ok": false, "message": "组件批次必须通过实际数量、工序和来源消耗账分配，不能作为成品批次绑定" }));
+    }
+    // 既有绑定：同批次幂等成功，其他批次拒绝
+    let existing = util::one(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_sn_binding WHERE tenant_id=$1 AND sn_id=CAST($2 AS bigint) AND material_id=CAST($3 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY bound_time DESC NULLS LAST, binding_id DESC LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(&sn_id.to_string()), util::opt(&lot_mat.unwrap_or(0).to_string())]).await?;
+    if let Some(b) = &existing {
+        let bound_lot = b.get("lot_id").and_then(util::value_as_i64);
+        if bound_lot != Some(lot_id) {
+            return Ok(json!({ "ok": false, "message": "成品批次已确定，请走业务纠正保留原凭据" }));
+        }
+        // 幂等：确保 pro_sn.product_lot_id 已挂接
+        if sn.get("product_lot_id").and_then(util::value_as_i64) != Some(lot_id) {
+            if let Some(resp) = pda_sn_attach_lot(conn, auth, &sn, &lot).await? { return Ok(resp); }
+        }
+        return Ok(json!({ "ok": true, "message": "SN 已绑定该成品批次" }));
+    }
+    // 挂接成品批次（校验 identity、状态、交付冻结与批次数量）
+    if let Some(resp) = pda_sn_attach_lot(conn, auth, &sn, &lot).await? {
+        return Ok(resp);
+    }
+    let bcols = load_cols(conn, "lt_sn_binding").await?;
+    let _ = insert_row(conn, auth, "lt_sn_binding", "binding_id", &bcols, &json!({
+        "snId": sn_id, "snCode": sn.get("sn_code").and_then(Value::as_str).unwrap_or(&sn_code),
+        "lotId": lot_id, "lotCode": lot.get("lot_code").and_then(Value::as_str).unwrap_or(&lot_code),
+        "materialId": lot_mat, "boundTime": "__NOW__", "boundBy": auth.user_id
+    })).await?;
+    Ok(json!({ "ok": true, "message": "绑定成功" }))
+}
+
+/// 返回 Some(失败响应) 表示挂接失败；None 表示成功。
+async fn pda_sn_attach_lot(conn: &mut sqlx::PgConnection, auth: &AuthContext, sn: &Value, lot: &Value) -> Result<Option<Value>, ApiError> {
+    let sn_id = sn.get("sn_id").and_then(util::value_as_i64).unwrap_or(0);
+    let lot_id = lot.get("lot_id").and_then(util::value_as_i64).unwrap_or(0);
+    let identity_ok = sn.get("identity_id").and_then(util::value_as_i64).map(|v| v > 0).unwrap_or(false);
+    if !identity_ok {
+        return Ok(Some(json!({ "ok": false, "message": "成品批次与正式SN物料不匹配" })));
+    }
+    if sn.get("product_lot_id").and_then(util::value_as_i64) == Some(lot_id) {
+        return Ok(None);
+    }
+    let free = sn.get("product_lot_id").map(|v| v.is_null()).unwrap_or(true);
+    let status_ok = sn.get("sn_status").and_then(Value::as_str) == Some("IN_PRODUCTION");
+    let handoff_ok = sn.get("handoff_status").and_then(Value::as_str) == Some("NONE");
+    if !(free && status_ok && handoff_ok) {
+        return Ok(Some(json!({ "ok": false, "message": "成品批次已确定或交付已冻结，须通过业务纠正保留原凭据" })));
+    }
+    let assigned = psql_count(conn,
+        "SELECT COUNT(*) FROM pro_sn WHERE tenant_id=$1 AND product_lot_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0'",
+        &[util::opt(&auth.tenant_id), util::opt(&lot_id.to_string())]).await;
+    let qty = lot.get("quantity").and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))).unwrap_or(0.0);
+    if (assigned + 1) as f64 > qty {
+        return Ok(Some(json!({ "ok": false, "message": "成品批次SN分配超过实际批次数量" })));
+    }
+    let pcols = load_cols(conn, "pro_sn").await?;
+    let _ = update_row(conn, auth, "pro_sn", "sn_id", &pcols, &sn_id.to_string(), &json!({ "productLotId": lot_id })).await?;
+    Ok(None)
+}
+
+async fn pda_sn_unbind(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let sn_code = obj_str(body, &["snCode", "sn_code"]).map(|s| s.trim().to_string()).unwrap_or_default();
+    if sn_code.is_empty() || sn_code.chars().count() > 64 {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "SN编码不能为空且长度不能超过64"));
+    }
+    let exists = psql_count(conn,
+        "SELECT COUNT(*) FROM pro_sn s JOIN lt_sn_binding b ON b.tenant_id=s.tenant_id AND b.sn_id=s.sn_id AND b.material_id=s.material_id \
+         WHERE s.tenant_id=$1 AND s.sn_code=$2 AND COALESCE(s.del_flag,'0')='0' AND COALESCE(b.del_flag,'0')='0'",
+        &[util::opt(&auth.tenant_id), util::opt(&sn_code)]).await;
+    if exists == 0 {
+        return Ok(json!({ "ok": false, "message": format!("SN 未绑定: {}", sn_code) }));
+    }
+    Ok(json!({ "ok": false, "message": "批次绑定凭据不可删除；组件请引用原分录冲正，成品批次请走业务纠正" }))
+}
+
+fn pda_parse_minute(s: &str) -> Option<chrono::NaiveDateTime> {
+    let t = s.trim();
+    for fmt in ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"] {
+        if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(t, fmt) {
+            if dt.second() == 0 && dt.nanosecond() == 0 {
+                return Some(dt);
+            }
+        }
+    }
+    None
+}
+
+async fn pda_schedule_tasks(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let tz = chrono::FixedOffset::east_opt(8 * 3600).unwrap();
+    let now_local = chrono::Utc::now().with_timezone(&tz);
+    let today_start = now_local.date_naive().and_hms_opt(0, 0, 0).unwrap();
+    let s_raw = qp(query, "startAt");
+    let e_raw = qp(query, "endAt");
+    let w_raw = qp(query, "woId");
+    let (from, to) = if s_raw.is_empty() && e_raw.is_empty() {
+        (today_start, today_start + chrono::Duration::days(7))
+    } else if s_raw.is_empty() {
+        let to = pda_parse_minute(&e_raw).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "排程查询时间必须精确到分钟"))?;
+        (to - chrono::Duration::days(7), to)
+    } else if e_raw.is_empty() {
+        let from = pda_parse_minute(&s_raw).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "排程查询时间必须精确到分钟"))?;
+        (from, from + chrono::Duration::days(7))
+    } else {
+        let from = pda_parse_minute(&s_raw).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "排程查询时间必须精确到分钟"))?;
+        let to = pda_parse_minute(&e_raw).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "排程查询时间必须精确到分钟"))?;
+        (from, to)
+    };
+    if from >= to || to - from > chrono::Duration::days(31) {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "排程查询区间必须大于零且不能超过三十一天"));
+    }
+    let wo_id: Option<i64> = if w_raw.is_empty() { None } else {
+        let v: i64 = w_raw.trim().parse().map_err(|_| util::bad_msg(Locale::Zh, "sys.bad_request", "工单标识无效"))?;
+        if v <= 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "工单标识无效")); }
+        Some(v)
+    };
+    let from_s = format!("{}", from.format("%Y-%m-%dT%H:%M:%S+08:00"));
+    let to_s = format!("{}", to.format("%Y-%m-%dT%H:%M:%S+08:00"));
+    let rows = util::rows(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT t.plan_id, p.plan_version, t.task_json, t.status FROM prd_schedule_v2_task t \
+         JOIN prd_schedule_v2_plan p ON p.tenant_id=t.tenant_id AND p.plan_id=t.plan_id \
+         WHERE t.tenant_id=$1 AND p.tenant_id=$1 AND p.status='PUBLISHED' AND t.end_at > CAST($2 AS timestamptz) AND t.start_at < CAST($3 AS timestamptz) \
+         AND ($4::text IS NULL OR t.wo_id=CAST($4 AS bigint)) ORDER BY t.start_at, t.plan_id, t.task_key) t",
+        &[util::opt(&auth.tenant_id), util::opt(&from_s), util::opt(&to_s), wo_id.map(|v| v.to_string())],
+    ).await?;
+    let mut out = Vec::new();
+    for r in rows {
+        let mut v: Value = r.get("task_json").and_then(Value::as_str).and_then(|s| serde_json::from_str::<Value>(s).ok()).unwrap_or_else(|| json!({}));
+        if let Value::Object(ref mut m) = v {
+            m.insert("planVersion".into(), r.get("plan_version").cloned().unwrap_or(json!(0)));
+            let fixed = m.get("fixed").and_then(Value::as_bool).unwrap_or(false);
+            if !fixed {
+                m.insert("status".into(), json!("PUBLISHED"));
+            }
+            if m.get("taskId").map(|x| x.is_null()).unwrap_or(true) {
+                if let Some(id) = m.get("taskKey").cloned() { m.insert("taskId".into(), id); }
+            }
+        }
+        out.push(v);
+    }
+    Ok(Value::Array(out))
 }

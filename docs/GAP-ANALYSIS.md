@@ -1,5 +1,7 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 162 / PDA SN 绑定与排程（2026-12-25）：SN 查询/绑定/解绑与已发布排程任务读取全部真实实现并覆盖校验，`phase163_test.py` 35/0。
+
 > Day 161 / PDA 保养维保（2026-12-25）：到期保养待办、详情与最近记录、执行校验/落库/到期推进 next_date 真实实现，`phase162_test.py` 16/0。
 
 > Day 160 / PDA 设备点检（2026-12-25）：PDA 设备待办、点检模板/上次结果、提交写记录与 last_inspection、不合格置 FAULT+安灯、合格结束保养真实落库，`phase161_test.py` 16/0。

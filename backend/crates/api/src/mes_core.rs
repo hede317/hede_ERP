@@ -8904,6 +8904,46 @@ async fn pda_mes_handle(
                 _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
             }
         }
+        "report" => {
+            let rest = &segs[1..];
+            match (method, rest) {
+                ("GET", ["todo"]) => Ok(Json(ApiEnvelope::ok(pda_report_todo(conn, auth, query).await?))),
+                ("GET", [id]) if qc_is_num(id) => {
+                    let did: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_report_detail(conn, auth, did).await?)))
+                }
+                ("GET", [id, "tooling"]) if qc_is_num(id) => {
+                    let did: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_report_tooling(conn, auth, did).await?)))
+                }
+                ("GET", [id, "preconditions"]) if qc_is_num(id) => {
+                    let did: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_report_preconditions(conn, auth, did, query).await?)))
+                }
+                ("POST", [id, "start"]) if qc_is_num(id) => {
+                    let did: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_report_start(conn, auth, did, body).await?)))
+                }
+                ("POST", [id, "complete"]) if qc_is_num(id) => {
+                    let did: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_report_complete(conn, auth, did, body).await?)))
+                }
+                ("GET", [id, "reports"]) if qc_is_num(id) => {
+                    let did: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_report_list(conn, auth, did).await?)))
+                }
+                ("POST", [id, "reports"]) if qc_is_num(id) => {
+                    let did: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_report_submit(conn, auth, did, query, body).await?)))
+                }
+                ("POST", [id, "reports", rid, "reverse"]) if qc_is_num(id) && qc_is_num(rid) => {
+                    let did: i64 = id.parse().unwrap_or(0);
+                    let r_id: i64 = rid.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_report_reverse(conn, auth, did, r_id, query, body).await?)))
+                }
+                _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
+            }
+        }
         "eq" => {
             let rest = &segs[1..];
             match (method, rest) {
@@ -9238,4 +9278,220 @@ async fn pda_schedule_tasks(conn: &mut sqlx::PgConnection, auth: &AuthContext, q
         out.push(v);
     }
     Ok(Value::Array(out))
+}
+
+
+// ===================== Day 163: PDA 生产报工（/api/v1/app/pda/mes/report/*） =====================
+
+fn pda_dispatch_vo(d: &Value) -> Value {
+    let n = |k: &str| d.get(k).map(|v| if v.is_null() { json!(0) } else { v.clone() }).unwrap_or(json!(0));
+    json!({
+        "dispatchId": d.get("dispatch_id"), "dispatchNo": d.get("dispatch_no"), "woNo": d.get("wo_no"),
+        "processCode": d.get("process_code"), "processName": d.get("process_name"), "workcenterCode": d.get("workcenter_code"),
+        "operatorName": d.get("operator_name"), "plannedQty": n("planned_qty"), "goodQty": n("good_qty"),
+        "defectQty": n("defect_qty"), "scrapQty": n("scrap_qty"), "completedQty": n("completed_qty"),
+        "dispatchStatus": d.get("dispatch_status"), "reportVersion": n("report_version"),
+        "completionPending": d.get("completion_pending").and_then(|v| pda_bool(Some(v))).unwrap_or(false),
+        "completionReason": d.get("completion_reason")
+    })
+}
+
+async fn pda_dispatch_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Value, ApiError> {
+    util::one(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_dispatch WHERE tenant_id=$1 AND dispatch_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(&id.to_string())],
+    ).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "派工单不存在"))
+}
+
+async fn pda_report_todo(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kw = qp(query, "keyword");
+    let (page, size) = qc_page(query);
+    let offset = (page - 1) * size;
+    let like = if kw.is_empty() { None } else { Some(format!("%{}%", kw)) };
+    let rows = util::rows(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_dispatch WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' \
+         AND dispatch_status IN ('PENDING','IN_PROGRESS') AND ($2::text IS NULL OR wo_no ILIKE $2 OR dispatch_no ILIKE $2) \
+         ORDER BY dispatch_status ASC, create_time DESC NULLS LAST, dispatch_id DESC LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t",
+        &[util::opt(&auth.tenant_id), like.clone(), util::opt(&size.to_string()), util::opt(&offset.to_string())],
+    ).await?;
+    let total = psql_count(conn,
+        "SELECT COUNT(*) FROM pro_dispatch WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND dispatch_status IN ('PENDING','IN_PROGRESS') AND ($2::text IS NULL OR wo_no ILIKE $2 OR dispatch_no ILIKE $2)",
+        &[util::opt(&auth.tenant_id), like.clone()]).await;
+    let items: Vec<Value> = rows.iter().map(pda_dispatch_vo).collect();
+    Ok(json!({ "items": items, "total": total, "pageNum": page, "pageSize": size }))
+}
+
+async fn pda_report_detail(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Value, ApiError> {
+    let d = pda_dispatch_row(conn, auth, id).await?;
+    Ok(pda_dispatch_vo(&d))
+}
+
+async fn pda_report_tooling(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Value, ApiError> {
+    let _ = pda_dispatch_row(conn, auth, id).await?;
+    let rows = util::rows(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT b.binding_id, b.tooling_id, tl.tooling_code, tl.tooling_name, tl.tooling_type, \
+         b.equipment_id, b.material_id, b.process_id, b.usage_id, b.mounted_at, b.ended_at, tl.status AS tooling_status \
+         FROM tg_dispatch_tooling b LEFT JOIN tg_tooling tl ON tl.tooling_id=b.tooling_id AND tl.tenant_id=b.tenant_id \
+         WHERE b.tenant_id=$1 AND b.dispatch_id=CAST($2 AS bigint) AND b.ended_at IS NULL ORDER BY b.binding_id DESC) t",
+        &[util::opt(&auth.tenant_id), util::opt(&id.to_string())]).await?;
+    let mut bindings = Vec::new();
+    for r in &rows {
+        let mut v = r.clone();
+        if let Value::Object(ref mut m) = v {
+            for (k, sk) in [("bindingId","binding_id"),("toolingId","tooling_id"),("toolingCode","tooling_code"),("toolingName","tooling_name"),("toolingType","tooling_type"),("equipmentId","equipment_id"),("materialId","material_id"),("processId","process_id"),("usageId","usage_id"),("mountedAt","mounted_at"),("endedAt","ended_at"),("toolingStatus","tooling_status")] {
+                if let Some(val) = m.get(sk).cloned() { m.insert(k.into(), val); }
+            }
+        }
+        bindings.push(v);
+    }
+    let required = !bindings.is_empty();
+    Ok(json!({ "required": required, "bindings": bindings }))
+}
+
+async fn pda_report_preconditions(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64, query: &str) -> Result<Value, ApiError> {
+    let d = pda_dispatch_row(conn, auth, id).await?;
+    let Json(env) = pro_dispatch_handle(conn, auth, "GET", &[&id.to_string(), "preconditions"], query, &json!({})).await?;
+    let pv = env.data.unwrap_or_else(|| json!({}));
+    let passed = pv.get("canStart").and_then(Value::as_bool).unwrap_or(false);
+    let failures: Vec<Value> = pv.get("checks").and_then(Value::as_array).map(|a| a.iter().filter(|c| c.get("passed").and_then(Value::as_bool) != Some(true)).map(|c| json!({
+        "ruleCode": c.get("code"), "message": c.get("message")
+    })).collect()).unwrap_or_default();
+    Ok(json!({
+        "stepRecordId": d.get("step_record_id"), "passed": passed, "failures": failures, "sopPushed": false,
+        "dispatchId": id, "preconditions": pv
+    }))
+}
+
+async fn pda_report_start(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64, body: &Value) -> Result<Value, ApiError> {
+    let d = pda_dispatch_row(conn, auth, id).await?;
+    let st = d.get("dispatch_status").and_then(Value::as_str).unwrap_or("");
+    if st == "IN_PROGRESS" { return Ok(json!({ "ok": true, "message": "已在进行中" })); }
+    if st != "PENDING" { return Ok(json!({ "ok": false, "message": format!("当前状态不允许开工: {}", st) })); }
+    let cols = load_cols(conn, "pro_dispatch").await?;
+    let mut patch = json!({ "dispatchStatus": "IN_PROGRESS", "actualStartTime": "__NOW__" });
+    if let Some(op) = obj_i64(body, &["operatorId","operator_id"]) { patch["operatorId"] = json!(op); }
+    if let Some(eq) = obj_i64(body, &["equipmentId","equipment_id"]) { patch["equipmentId"] = json!(eq); }
+    if let Some(tt) = obj_i64(body, &["toolingId","tooling_id"]) { patch["toolingId"] = json!(tt); }
+    if let Some(bc) = obj_str(body, &["batchCode","batch_code"]) { patch["batchCode"] = json!(bc); }
+    let _ = update_row(conn, auth, "pro_dispatch", "dispatch_id", &cols, &id.to_string(), &patch).await?;
+    Ok(json!({ "ok": true, "message": "已开工" }))
+}
+
+async fn pda_report_complete(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64, body: &Value) -> Result<Value, ApiError> {
+    let d = pda_dispatch_row(conn, auth, id).await?;
+    if d.get("report_version").and_then(util::value_as_i64).unwrap_or(0) > 0 {
+        return Ok(json!({ "ok": false, "message": "该派工已有分次报工事件，请使用 reports 接口" }));
+    }
+    let st = d.get("dispatch_status").and_then(Value::as_str).unwrap_or("");
+    if st == "COMPLETED" { return Ok(json!({ "ok": true, "message": "已完成" })); }
+    if st != "IN_PROGRESS" { return Ok(json!({ "ok": false, "message": "请先开工后再报工" })); }
+    let good = match body.get("goodQty").or_else(|| body.get("good_qty")) {
+        Some(Value::Null) | None => return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "合格数量不能为空")),
+        Some(v) => jf(Some(v)).unwrap_or(0.0),
+    };
+    let defect = jf(body.get("defectQty").or_else(|| body.get("defect_qty"))).unwrap_or(0.0);
+    let scrap = jf(body.get("scrapQty").or_else(|| body.get("scrap_qty"))).unwrap_or(0.0);
+    if good < 0.0 || defect < 0.0 || scrap < 0.0 {
+        return Ok(json!({ "ok": false, "message": "报工数量不能为负数" }));
+    }
+    let total = good + defect + scrap;
+    if total <= 0.0 { return Ok(json!({ "ok": false, "message": "报工数量合计必须大于0" })); }
+    if let Some(planned) = jf(d.get("planned_qty")) {
+        if planned > 0.0 && total > planned {
+            return Ok(json!({ "ok": false, "message": format!("报工数量合计不能超过派工计划数量 {}(当前合计 {})", planned, total) }));
+        }
+    }
+    let cols = load_cols(conn, "pro_dispatch").await?;
+    let _ = update_row(conn, auth, "pro_dispatch", "dispatch_id", &cols, &id.to_string(), &json!({
+        "dispatchStatus": "COMPLETED", "actualEndTime": "__NOW__", "goodQty": good, "defectQty": defect, "scrapQty": scrap,
+        "completedQty": round4(good + defect), "completionPending": 0
+    })).await?;
+    Ok(json!({ "ok": true, "message": "报工完成" }))
+}
+
+fn pda_report_vo(r: &Value) -> Value {
+    let s = |k: &str| match r.get(k) {
+        Some(Value::Null) | None => Value::Null,
+        Some(Value::String(x)) => json!(x),
+        Some(v) => json!(v.to_string()),
+    };
+    let mut o = Map::new();
+    for (k, sk) in [("reportId","report_id"),("dispatchId","dispatch_id"),("mesWoId","mes_wo_id"),("cardId","card_id"),("stepRecordId","step_record_id"),
+        ("commandId","command_id"),("eventType","event_type"),("sourceReportId","source_report_id"),("reportVersion","report_version"),
+        ("operatorId","operator_id"),("equipmentId","equipment_id"),("shiftId","shift_id"),("batchCode","batch_code"),("containerCode","container_code"),
+        ("goodQty","good_qty"),("defectQty","defect_qty"),("scrapQty","scrap_qty"),("sourceEventId","source_event_id"),
+        ("occurredAt","occurred_at"),("reportedAt","reported_at"),("remark","remark")] {
+        o.insert(k.into(), s(sk));
+    }
+    o.insert("toolingCycles".into(), json!([]));
+    Value::Object(o)
+}
+
+fn pda_report_result(report: &Value, dispatch: &Value) -> Value {
+    let strv = |v: Option<&Value>| match v {
+        Some(Value::Null) | None => Value::Null,
+        Some(Value::String(s)) => json!(s),
+        Some(x) => json!(x.to_string()),
+    };
+    let g = jf(report.get("good_qty")).unwrap_or(0.0);
+    let dq = jf(report.get("defect_qty")).unwrap_or(0.0);
+    let sq = jf(report.get("scrap_qty")).unwrap_or(0.0);
+    let planned = jf(dispatch.get("planned_qty")).unwrap_or(0.0);
+    let completed = jf(dispatch.get("completed_qty")).unwrap_or(0.0);
+    let scrap = jf(dispatch.get("scrap_qty")).unwrap_or(0.0);
+    let reported = round4(completed + scrap);
+    json!({
+        "reportId": strv(report.get("report_id")), "sourceReportId": strv(report.get("source_report_id")),
+        "commandId": strv(report.get("command_id")), "eventType": strv(report.get("event_type")),
+        "reportVersion": strv(report.get("report_version")), "goodQty": strv(report.get("good_qty")),
+        "defectQty": strv(report.get("defect_qty")), "scrapQty": strv(report.get("scrap_qty")),
+        "reportedQty": format!("{}", reported), "remainingQty": format!("{}", round4((planned - reported).max(0.0))),
+        "dispatchStatus": dispatch.get("dispatch_status"), "completionPending": pda_bool(dispatch.get("completion_pending")).unwrap_or(false),
+        "completionReason": dispatch.get("completion_reason"), "reportedAt": report.get("reported_at")
+    })
+}
+
+async fn pda_report_submit(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64, query: &str, body: &Value) -> Result<Value, ApiError> {
+    let _ = pda_dispatch_row(conn, auth, id).await?;
+    let cmd = obj_str(body, &["commandId","command_id"]).unwrap_or_default();
+    if cmd.trim().is_empty() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "commandId 不能为空")); }
+    // 幂等：同 commandId 返回原报工结果
+    if let Some(existing) = util::one(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_dispatch_report WHERE tenant_id=$1 AND dispatch_id=CAST($2 AS bigint) AND command_id=$3 ORDER BY report_id LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(&id.to_string()), util::opt(&cmd)]).await? {
+        let d = pda_dispatch_row(conn, auth, id).await?;
+        return Ok(pda_report_result(&existing, &d));
+    }
+    let Json(env) = pro_dispatch_handle(conn, auth, "POST", &[&id.to_string(), "reports"], query, body).await?;
+    let data = env.data.unwrap_or_else(|| json!({}));
+    let report = data.get("report").cloned().unwrap_or_else(|| json!({}));
+    let dispatch = data.get("dispatch").cloned().unwrap_or_else(|| json!({}));
+    Ok(pda_report_result(&report, &dispatch))
+}
+
+async fn pda_report_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Value, ApiError> {
+    let _ = pda_dispatch_row(conn, auth, id).await?;
+    let rows = util::rows(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_dispatch_report WHERE tenant_id=$1 AND dispatch_id=CAST($2 AS bigint) ORDER BY report_id ASC) t",
+        &[util::opt(&auth.tenant_id), util::opt(&id.to_string())]).await?;
+    Ok(Value::Array(rows.iter().map(pda_report_vo).collect()))
+}
+
+async fn pda_report_reverse(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64, rid: i64, query: &str, body: &Value) -> Result<Value, ApiError> {
+    let _ = pda_dispatch_row(conn, auth, id).await?;
+    let cmd = obj_str(body, &["commandId","command_id"]).unwrap_or_default();
+    if cmd.trim().is_empty() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "commandId 不能为空")); }
+    // 幂等重放：同一源事件已冲正时直接返回原冲正结果
+    if let Some(rev) = util::one(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_dispatch_report WHERE tenant_id=$1 AND dispatch_id=CAST($2 AS bigint) AND source_report_id=CAST($3 AS bigint) AND event_type='REVERSE' ORDER BY report_id DESC LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(&id.to_string()), util::opt(&rid.to_string())]).await? {
+        let d = pda_dispatch_row(conn, auth, id).await?;
+        return Ok(pda_report_result(&rev, &d));
+    }
+    let rid_s = rid.to_string();
+    let Json(env) = pro_dispatch_handle(conn, auth, "POST", &[&id.to_string(), "reports", &rid_s, "reverse"], query, body).await?;
+    let data = env.data.unwrap_or_else(|| json!({}));
+    let report = data.get("report").cloned().unwrap_or_else(|| json!({}));
+    let dispatch = data.get("dispatch").cloned().unwrap_or_else(|| json!({}));
+    Ok(pda_report_result(&report, &dispatch))
 }

@@ -5777,6 +5777,9 @@ async fn pro_handle(
         "step-guide" => pro_guide_handle(conn, auth, method, &segs[1..], query, body).await,
         "flow-card" => pro_flow_handle(conn, auth, method, &segs[1..], query, body).await,
         "sn" => pro_sn_handle(conn, auth, method, &segs[1..], query, body).await,
+        "work" => pro_work_handle(conn, auth, method, &segs[1..], query, body).await,
+        "wip" => pro_wip_handle(conn, auth, method, &segs[1..], query).await,
+        "completion-manifest" => pro_manifest_handle(conn, auth, method, &segs[1..], body).await,
         _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
     }
 }
@@ -5969,6 +5972,12 @@ async fn pro_andon_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, met
 
 async fn pro_trace_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
     let _ = body;
+    if method == "GET" && segs.first().copied() == Some("backward") {
+        return Ok(Json(ApiEnvelope::ok(pro_trace_backward(conn, auth, query).await?)));
+    }
+    if method == "GET" && segs.first().copied() == Some("forward") {
+        return Ok(Json(ApiEnvelope::ok(pro_trace_forward(conn, auth, query).await?)));
+    }
     if method == "GET" && segs.first().copied() == Some("consumptions") {
         let mut wh = vec!["tenant_id = $1".to_string(), "COALESCE(del_flag,'0')='0'".to_string()];
         let mut binds: Vec<Option<String>> = vec![util::opt(&auth.tenant_id)];
@@ -6794,6 +6803,399 @@ async fn pro_sn_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method
         if let Some(v) = obj_str(body, &["handoffStatus","handoff_status"]) { patch["handoffStatus"] = json!(v); }
         let upd = update_row(conn, auth, table, pk, &cols, second, &patch).await?;
         return Ok(Json(ApiEnvelope::ok(upd)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+// ================= Day 157: PRO work order / wip / trace / completion-manifest =================
+
+async fn pro_wo_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, cols: &[Col], wo_id: i64) -> Result<Value, ApiError> {
+    fetch_pk(conn, "pro_work_order", "mes_wo_id", cols, &wo_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_wo_steps(conn: &mut sqlx::PgConnection, tenant: &str, wo_id: i64) -> Result<Vec<Value>, ApiError> {
+    util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_work_order_step WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sequence_num, step_id) t", &[util::opt(tenant), util::opt(&wo_id.to_string())]).await.map_err(ApiError::from)
+}
+
+async fn pro_wo_bom_lines(conn: &mut sqlx::PgConnection, tenant: &str, wo_id: i64) -> Result<Vec<Value>, ApiError> {
+    util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_work_order_bom_line WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sort_order, wo_bom_line_id) t", &[util::opt(tenant), util::opt(&wo_id.to_string())]).await.map_err(ApiError::from)
+}
+
+async fn pro_wo_detail(conn: &mut sqlx::PgConnection, auth: &AuthContext, cols: &[Col], wo_id: i64) -> Result<Value, ApiError> {
+    let mut wo = pro_wo_get(conn, auth, cols, wo_id).await?;
+    let steps = pro_wo_steps(conn, &auth.tenant_id, wo_id).await?;
+    let bom = pro_wo_bom_lines(conn, &auth.tenant_id, wo_id).await?;
+    let cards = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT card_id, card_no, card_status, planned_qty, completed_qty, scrap_qty, barcode FROM pro_flow_card WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY card_id) t", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())]).await?;
+    let manifests = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT manifest_id, revision, status, line_count, good_qty, scrap_qty, material_line_count, created_at FROM pro_completion_manifest WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) ORDER BY revision DESC, manifest_id DESC) t", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())]).await?;
+    if let Some(o) = wo.as_object_mut() {
+        o.insert("steps".into(), json!(steps)); o.insert("stepCount".into(), json!(steps.len()));
+        o.insert("bomLines".into(), json!(bom)); o.insert("bomLineCount".into(), json!(bom.len()));
+        o.insert("cards".into(), json!(cards)); o.insert("manifests".into(), json!(manifests));
+    }
+    Ok(wo)
+}
+
+async fn pro_work_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let table = "pro_work_order"; let pk = "mes_wo_id";
+    let cols = load_cols(conn, table).await?;
+    let scols = load_cols(conn, "pro_work_order_step").await?;
+    let bcols = load_cols(conn, "pro_work_order_bom_line").await?;
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    let third = segs.get(2).copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["wo_no", "material_name", "material_code", "workshop_name"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && first == "export" {
+        let mut q = String::from("page=1&pageSize=1000");
+        if let Some(v) = obj_str(body, &["woStatus","wo_status"]) { if !v.is_empty() { q.push_str(&format!("&woStatus={}", v)); } }
+        if let Some(v) = obj_i64(body, &["workshopId","workshop_id"]) { q.push_str(&format!("&workshopId={}", v)); }
+        if let Some(v) = obj_str(body, &["keyword"]) { if !v.is_empty() { q.push_str(&format!("&keyword={}", v.replace('&', "%26").replace(' ', "+"))); } }
+        let data = list_rows(conn, table, pk, &cols, &q, &["wo_no", "material_name", "material_code", "workshop_name"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        let mut out = data.as_object().cloned().unwrap_or_default();
+        out.insert("exported".into(), json!(true));
+        return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+    }
+    if is_num(first) {
+        let wo_id: i64 = first.parse().unwrap_or(0);
+        if segs.len() == 1 && method == "GET" {
+            return Ok(Json(ApiEnvelope::ok(pro_wo_detail(conn, auth, &cols, wo_id).await?)));
+        }
+        if segs.len() == 1 && method == "DELETE" {
+            let wo = pro_wo_get(conn, auth, &cols, wo_id).await?;
+            let st = wo.get("wo_status").and_then(Value::as_str).unwrap_or("");
+            if !matches!(st, "CREATED" | "CANCELLED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only CREATED/CANCELLED work order can be deleted")); }
+            let del = delete_row(conn, auth, table, pk, &cols, first).await?;
+            let _ = sqlx::query("UPDATE pro_work_order_step SET del_flag='1', update_time=now() WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint)").bind(&auth.tenant_id).bind(first).execute(&mut *conn).await;
+            let _ = sqlx::query("UPDATE pro_work_order_bom_line SET del_flag='1', update_time=now() WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint)").bind(&auth.tenant_id).bind(first).execute(&mut *conn).await;
+            return Ok(Json(ApiEnvelope::ok(json!({ "deleted": true, "mesWoId": wo_id, "wo": del }))));
+        }
+        if segs.len() == 2 && second == "proc" && method == "GET" {
+            let _wo = pro_wo_get(conn, auth, &cols, wo_id).await?;
+            let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM wf_my_business WHERE tenant_id=$1 AND data_id=$2 ORDER BY create_time DESC NULLS LAST LIMIT 50) t", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())]).await.unwrap_or_default();
+            return Ok(Json(ApiEnvelope::ok(json!({ "mesWoId": wo_id, "items": items, "total": items.len(), "processInstanceId": items.first().and_then(|x| x.get("process_instance_id")).cloned().unwrap_or(Value::Null) }))));
+        }
+        if segs.len() == 2 && second == "submit" && method == "POST" {
+            let wo = pro_wo_get(conn, auth, &cols, wo_id).await?;
+            let st = wo.get("wo_status").and_then(Value::as_str).unwrap_or("");
+            if !matches!(st, "RELEASED" | "IN_PROGRESS" | "COMPLETED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "work order not submittable")); }
+            let steps = pro_wo_steps(conn, &auth.tenant_id, wo_id).await?;
+            if steps.is_empty() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "work order has no steps")); }
+            let mut good = 0.0; let mut scrap = 0.0; let mut done = 0;
+            for s in &steps {
+                match s.get("step_status").and_then(Value::as_str).unwrap_or("") {
+                    "COMPLETED" => { done += 1; good += jf(s.get("completed_qty")).unwrap_or(0.0); scrap += jf(s.get("scrap_qty")).unwrap_or(0.0); }
+                    "SKIPPED" => {}
+                    _ => return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "work order has unfinished step")),
+                }
+            }
+            if done == 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "no completed step")); }
+            if let Some(v) = jf(body.get("completedQty").or_else(|| body.get("completed_qty"))) { good = v; }
+            if let Some(v) = jf(body.get("scrapQty").or_else(|| body.get("scrap_qty"))) { scrap = v; }
+            let _ = update_row(conn, auth, table, pk, &cols, first, &json!({ "woStatus": "COMPLETED", "completedQty": round4(good), "scrapQty": round4(scrap), "actualEndDate": "__NOW__" })).await?;
+            return Ok(Json(ApiEnvelope::ok(pro_wo_detail(conn, auth, &cols, wo_id).await?)));
+        }
+        if segs.len() == 3 && second == "progress" && third == "rebuild" && method == "POST" {
+            let _wo = pro_wo_get(conn, auth, &cols, wo_id).await?;
+            let steps = pro_wo_steps(conn, &auth.tenant_id, wo_id).await?;
+            let mut updated = 0i64; let mut total_good = 0.0; let mut total_scrap = 0.0; let mut all_done = !steps.is_empty();
+            for s in &steps {
+                let sid = s.get("step_id").and_then(util::value_as_i64).unwrap_or(0);
+                let seq = s.get("sequence_num").and_then(util::value_as_i64).unwrap_or(0);
+                let agg = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT COALESCE(SUM(good_qty),0)::text AS g, COALESCE(SUM(scrap_qty),0)::text AS s, COUNT(*) FILTER (WHERE step_status='IN_PROGRESS')::text AS ip FROM pro_flow_card_step WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND (wo_step_id=CAST($3 AS bigint) OR (wo_step_id IS NULL AND sequence_num=CAST($4 AS integer)))) t", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string()), util::opt(&sid.to_string()), util::opt(&seq.to_string())]).await?.into_iter().next().unwrap_or_else(|| json!({}));
+                let g = jf(agg.get("g")).unwrap_or(0.0); let sc = jf(agg.get("s")).unwrap_or(0.0); let ip = agg.get("ip").and_then(Value::as_i64).unwrap_or(0);
+                let planned = jf(s.get("planned_qty")).unwrap_or(0.0);
+                let mut patch = json!({ "completedQty": round4(g), "scrapQty": round4(sc) });
+                let new_st = if g + sc > 0.0 && (planned <= 0.0 || g + sc >= planned) { Some("COMPLETED") } else if g + sc > 0.0 || ip > 0 { Some("IN_PROGRESS") } else { None };
+                if let Some(ns) = new_st {
+                    patch["stepStatus"] = json!(ns);
+                    if ns == "COMPLETED" { patch["endTime"] = json!("__NOW__"); }
+                    if ns == "IN_PROGRESS" { patch["startTime"] = json!("__NOW__"); }
+                }
+                let _ = update_row(conn, auth, "pro_work_order_step", "step_id", &scols, &sid.to_string(), &patch).await?;
+                updated += 1; total_good += g; total_scrap += sc;
+                if new_st != Some("COMPLETED") { all_done = false; }
+            }
+            let wo = pro_wo_get(conn, auth, &cols, wo_id).await?;
+            let cur_st = wo.get("wo_status").and_then(Value::as_str).unwrap_or("");
+            let next_st = if all_done { "COMPLETED" } else if total_good + total_scrap > 0.0 && !matches!(cur_st, "COMPLETED" | "CLOSED" | "CANCELLED") { "IN_PROGRESS" } else { cur_st };
+            let mut patch = json!({ "completedQty": round4(total_good), "scrapQty": round4(total_scrap) });
+            if next_st != cur_st { patch["woStatus"] = json!(next_st); if next_st == "IN_PROGRESS" { patch["actualStartDate"] = json!("__NOW__"); } if next_st == "COMPLETED" { patch["actualEndDate"] = json!("__NOW__"); } }
+            let _ = update_row(conn, auth, table, pk, &cols, first, &patch).await?;
+            let mut out = pro_wo_detail(conn, auth, &cols, wo_id).await?;
+            if let Some(o) = out.as_object_mut() { o.insert("rebuilt".into(), json!(true)); o.insert("updatedSteps".into(), json!(updated)); }
+            return Ok(Json(ApiEnvelope::ok(out)));
+        }
+        if segs.len() == 4 && second == "step" && is_num(third) && segs[3] == "firmware" && method == "PUT" {
+            let _wo = pro_wo_get(conn, auth, &cols, wo_id).await?;
+            let step_id: i64 = third.parse().unwrap_or(0);
+            let step = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_work_order_step WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND step_id=CAST($3 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(first), util::opt(third)]).await?.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let _ = step;
+            let fs = obj_str(body, &["firmwareSource","firmware_source","firmwareVersion","firmware_version"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing firmwareSource"))?;
+            let mut patch = json!({ "firmwareSource": fs });
+            if let Some(v) = obj_str(body, &["stepFlashConfig","step_flash_config"]) { patch["stepFlashConfig"] = json!(v); }
+            let upd = update_row(conn, auth, "pro_work_order_step", "step_id", &scols, &step_id.to_string(), &patch).await?;
+            return Ok(Json(ApiEnvelope::ok(upd)));
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        let wo_no = obj_str(body, &["woNo","wo_no"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing woNo"))?;
+        let wid = match obj_i64(body, &["mesWoId","mes_wo_id"]) { Some(v) => v, None => util::next_id(&mut *conn, table, pk).await? };
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        b.insert("mesWoId".into(), json!(wid)); b.insert("woNo".into(), json!(wo_no));
+        if jf(body.get("plannedQty").or_else(|| body.get("planned_qty"))).is_none() { b.insert("plannedQty".into(), json!(0)); }
+        if jf(body.get("completedQty").or_else(|| body.get("completed_qty"))).is_none() { b.insert("completedQty".into(), json!(0)); }
+        if jf(body.get("scrapQty").or_else(|| body.get("scrap_qty"))).is_none() { b.insert("scrapQty".into(), json!(0)); }
+        if obj_str(body, &["woStatus","wo_status"]).is_none() { b.insert("woStatus".into(), json!("CREATED")); }
+        if obj_str(body, &["sourceType","source_type"]).is_none() { b.insert("sourceType".into(), json!("MANUAL")); }
+        let wo = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        let planned = jf(wo.get("planned_qty")).unwrap_or(0.0);
+        let steps: Vec<Value> = body.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
+        for (i, sp) in steps.iter().enumerate() {
+            let seq = obj_i64(sp, &["sequenceNum","sequence_num"]).unwrap_or((i + 1) as i64);
+            let mut sb = sp.as_object().cloned().unwrap_or_default();
+            sb.insert("mesWoId".into(), json!(wid)); sb.insert("sequenceNum".into(), json!(seq));
+            if jf(sp.get("plannedQty").or_else(|| sp.get("planned_qty"))).is_none() { sb.insert("plannedQty".into(), json!(planned)); }
+            if obj_str(sp, &["stepStatus","step_status"]).is_none() { sb.insert("stepStatus".into(), json!("PENDING")); }
+            if let Some(o) = sb.get_mut("stepId") { if o.is_null() { sb.remove("stepId"); } }
+            insert_row(conn, auth, "pro_work_order_step", "step_id", &scols, &Value::Object(sb)).await?;
+        }
+        let bom: Vec<Value> = body.get("bomLines").and_then(Value::as_array).cloned().unwrap_or_default();
+        if !bom.is_empty() {
+            for (i, lp) in bom.iter().enumerate() {
+                let mut lb = lp.as_object().cloned().unwrap_or_default();
+                lb.insert("mesWoId".into(), json!(wid));
+                if obj_i64(lp, &["sortOrder","sort_order"]).is_none() { lb.insert("sortOrder".into(), json!(i as i64)); }
+                if obj_i64(lp, &["backflushFlag","backflush_flag"]).is_none() { lb.insert("backflushFlag".into(), json!(0)); }
+                if let Some(o) = lb.get_mut("woBomLineId") { if o.is_null() { lb.remove("woBomLineId"); } }
+                insert_row(conn, auth, "pro_work_order_bom_line", "wo_bom_line_id", &bcols, &Value::Object(lb)).await?;
+            }
+        } else if let Some(bom_id) = obj_i64(body, &["bomId","bom_id"]) {
+            let lines = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM mes_mbom_line WHERE tenant_id=$1 AND bom_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sort_order, mbom_line_id) t", &[util::opt(&auth.tenant_id), util::opt(&bom_id.to_string())]).await?;
+            for (i, l) in lines.iter().enumerate() {
+                let qpp = jf(l.get("quantity_per_parent")).unwrap_or(0.0);
+                let lr = jf(l.get("loss_rate")).unwrap_or(0.0);
+                let total = qpp * planned * (1.0 + lr);
+                let lb = json!({ "mesWoId": wid, "bomId": bom_id, "mbomLineId": l.get("mbom_line_id"), "childMaterialId": l.get("child_material_id"), "quantityPerParent": qpp, "lossRate": lr, "totalQuantity": round4(total), "processId": l.get("process_id"), "sequenceNum": i as i64 + 1, "sortOrder": i as i64, "backflushFlag": 0 });
+                insert_row(conn, auth, "pro_work_order_bom_line", "wo_bom_line_id", &bcols, &lb).await?;
+            }
+        }
+        return Ok(Json(ApiEnvelope::ok(pro_wo_detail(conn, auth, &cols, wid).await?)));
+    }
+    if method == "PUT" && segs.is_empty() {
+        let wid = obj_i64(body, &["mesWoId","mes_wo_id","woId","wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing mesWoId"))?;
+        let wo = pro_wo_get(conn, auth, &cols, wid).await?;
+        let st = wo.get("wo_status").and_then(Value::as_str).unwrap_or("");
+        if !matches!(st, "CREATED" | "RELEASED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "work order not editable")); }
+        let upd = update_row(conn, auth, table, pk, &cols, &wid.to_string(), body).await?;
+        return Ok(Json(ApiEnvelope::ok(upd)));
+    }
+    if method == "PUT" && first == "release" && is_num(second) {
+        let wid: i64 = second.parse().unwrap_or(0);
+        let wo = pro_wo_get(conn, auth, &cols, wid).await?;
+        if wo.get("wo_status").and_then(Value::as_str) != Some("CREATED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only CREATED work order can be released")); }
+        let steps = pro_wo_steps(conn, &auth.tenant_id, wid).await?;
+        if steps.is_empty() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "work order has no steps")); }
+        let mut patch = json!({ "woStatus": "RELEASED" });
+        if let Some(v) = obj_i64(body, &["releasePackageId","release_package_id"]) { patch["releasePackageId"] = json!(v); }
+        if let Some(v) = obj_str(body, &["releasePackageCode","release_package_code"]) { patch["releasePackageCode"] = json!(v); }
+        if let Some(v) = obj_str(body, &["releasePackageVer","release_package_ver"]) { patch["releasePackageVer"] = json!(v); }
+        if let Some(v) = obj_str(body, &["releaseConfig","release_config"]) { patch["releaseConfig"] = json!(v); }
+        let _ = update_row(conn, auth, table, pk, &cols, second, &patch).await?;
+        return Ok(Json(ApiEnvelope::ok(pro_wo_detail(conn, auth, &cols, wid).await?)));
+    }
+    if method == "PUT" && first == "cancel" && is_num(second) {
+        let wo = pro_wo_get(conn, auth, &cols, second.parse().unwrap_or(0)).await?;
+        let st = wo.get("wo_status").and_then(Value::as_str).unwrap_or("");
+        if matches!(st, "COMPLETED" | "CLOSED" | "CANCELLED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "work order not cancellable")); }
+        let _ = update_row(conn, auth, table, pk, &cols, second, &json!({ "woStatus": "CANCELLED", "actualEndDate": "__NOW__" })).await?;
+        return Ok(Json(ApiEnvelope::ok(pro_wo_detail(conn, auth, &cols, second.parse().unwrap_or(0)).await?)));
+    }
+    if method == "PUT" && first == "close" && is_num(second) {
+        let wo = pro_wo_get(conn, auth, &cols, second.parse().unwrap_or(0)).await?;
+        if wo.get("wo_status").and_then(Value::as_str) != Some("COMPLETED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only COMPLETED work order can be closed")); }
+        let _ = update_row(conn, auth, table, pk, &cols, second, &json!({ "woStatus": "CLOSED" })).await?;
+        return Ok(Json(ApiEnvelope::ok(pro_wo_detail(conn, auth, &cols, second.parse().unwrap_or(0)).await?)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_wip_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str) -> ApiResult<Value> {
+    if method != "GET" || segs.first().copied() != Some("v2") {
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    let mut wh = vec!["tenant_id = $1".to_string(), "COALESCE(del_flag,'0')='0'".to_string()];
+    let mut binds: Vec<Option<String>> = vec![util::opt(&auth.tenant_id)];
+    let ws = qp(query, "workshopId");
+    if !ws.is_empty() && ws.chars().all(|c| c.is_ascii_digit()) { binds.push(util::opt(&ws)); wh.push(format!("workshop_id=CAST(${} AS bigint)", binds.len())); }
+    let where_sql = wh.join(" AND ");
+    let summary_sql = format!("SELECT row_to_json(t)::text FROM (SELECT COUNT(*) AS \"woCount\", COUNT(*) FILTER (WHERE wo_status IN ('RELEASED','IN_PROGRESS','PAUSED')) AS \"activeWoCount\", COALESCE(SUM(planned_qty),0)::text AS \"plannedQty\", COALESCE(SUM(completed_qty),0)::text AS \"completedQty\", COALESCE(SUM(scrap_qty),0)::text AS \"scrapQty\" FROM pro_work_order WHERE {}) t", where_sql);
+    let summary = util::rows(conn, &summary_sql, &binds).await?.into_iter().next().unwrap_or_else(|| json!({}));
+    let status_sql = format!("SELECT row_to_json(t)::text FROM (SELECT wo_status AS \"woStatus\", COUNT(*) AS \"count\", COALESCE(SUM(planned_qty),0)::text AS \"plannedQty\", COALESCE(SUM(completed_qty),0)::text AS \"completedQty\" FROM pro_work_order WHERE {} GROUP BY wo_status ORDER BY wo_status) t", where_sql);
+    let by_status = util::rows(conn, &status_sql, &binds).await?;
+    let ws_sql = format!("SELECT row_to_json(t)::text FROM (SELECT COALESCE(workshop_name,'未分配') AS \"workshopName\", COUNT(*) AS \"count\", COALESCE(SUM(planned_qty),0)::text AS \"plannedQty\", COALESCE(SUM(completed_qty),0)::text AS \"completedQty\" FROM pro_work_order WHERE {} GROUP BY COALESCE(workshop_name,'未分配') ORDER BY COUNT(*) DESC) t", where_sql);
+    let by_workshop = util::rows(conn, &ws_sql, &binds).await?;
+    let items_sql = format!("SELECT row_to_json(t)::text FROM (SELECT w.*, (SELECT COUNT(*) FROM pro_work_order_step s WHERE s.tenant_id=w.tenant_id AND s.mes_wo_id=w.mes_wo_id AND COALESCE(s.del_flag,'0')='0') AS step_count, (SELECT COUNT(*) FROM pro_work_order_step s WHERE s.tenant_id=w.tenant_id AND s.mes_wo_id=w.mes_wo_id AND COALESCE(s.del_flag,'0')='0' AND s.step_status='COMPLETED') AS completed_step_count, (SELECT COUNT(*) FROM pro_work_order_step s WHERE s.tenant_id=w.tenant_id AND s.mes_wo_id=w.mes_wo_id AND COALESCE(s.del_flag,'0')='0' AND s.step_status='IN_PROGRESS') AS in_progress_step_count FROM pro_work_order w WHERE w.tenant_id=$1 AND COALESCE(w.del_flag,'0')='0' AND w.wo_status IN ('RELEASED','IN_PROGRESS','PAUSED') {} ORDER BY w.mes_wo_id DESC LIMIT 500) t", if ws.chars().all(|c| c.is_ascii_digit()) && !ws.is_empty() { "AND w.workshop_id=CAST($2 AS bigint)" } else { "" });
+    let items = util::rows(conn, &items_sql, &binds).await?;
+    let n = items.len();
+    Ok(Json(ApiEnvelope::ok(json!({ "summary": summary, "byStatus": by_status, "byWorkshop": by_workshop, "items": items, "total": n }))))
+}
+
+async fn pro_trace_sn_by_query(conn: &mut sqlx::PgConnection, tenant: &str, query: &str) -> Result<Value, ApiError> {
+    let sid = qp(query, "snId"); let code = qp(query, "snCode");
+    let row = if !sid.is_empty() && sid.chars().all(|c| c.is_ascii_digit()) {
+        util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_sn WHERE tenant_id=$1 AND sn_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(tenant), util::opt(&sid)]).await?
+    } else if !code.is_empty() {
+        util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_sn WHERE tenant_id=$1 AND sn_code=$2 AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(tenant), util::opt(&code)]).await?
+    } else { vec![] };
+    row.into_iter().next().ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing or unknown snId/snCode"))
+}
+
+async fn pro_trace_backward(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let fcols = load_cols(conn, "pro_flow_card").await?;
+    let sncols = load_cols(conn, "pro_sn").await?;
+    let sn = pro_trace_sn_by_query(conn, &auth.tenant_id, query).await?;
+    let sn_id = sn.get("sn_id").and_then(util::value_as_i64).unwrap_or(0);
+    let card_id = sn.get("card_id").and_then(util::value_as_i64).unwrap_or(0);
+    let wo_id = sn.get("mes_wo_id").and_then(util::value_as_i64).unwrap_or(0);
+    let card = if card_id > 0 { fetch_pk(conn, "pro_flow_card", "card_id", &fcols, &card_id.to_string(), &auth.tenant_id).await?.unwrap_or(Value::Null) } else { Value::Null };
+    let steps = if card_id > 0 { json!(pro_flow_steps(conn, &auth.tenant_id, card_id).await?) } else { json!([]) };
+    let consumptions = if wo_id > 0 { util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_wo_consumption WHERE tenant_id=$1 AND wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY consumption_id) t", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())]).await? } else { vec![] };
+    let lots = if wo_id > 0 { util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT l.* FROM lt_lot l WHERE l.tenant_id=$1 AND l.lot_id IN (SELECT c.lot_id FROM lt_wo_consumption c WHERE c.tenant_id=$1 AND c.wo_id=CAST($2 AS bigint) AND COALESCE(c.del_flag,'0')='0') ORDER BY l.lot_id) t", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())]).await? } else { vec![] };
+    let sn_cons = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_sn_consumption WHERE tenant_id=$1 AND local_sn_id=CAST($2 AS bigint) ORDER BY entry_id) t", &[util::opt(&auth.tenant_id), util::opt(&sn_id.to_string())]).await?;
+    let mut parents: Vec<Value> = Vec::new();
+    let mut cur = sn.get("parent_sn_id").and_then(util::value_as_i64).unwrap_or(0);
+    let mut guard = 0;
+    while cur > 0 && guard < 10 {
+        if let Some(p) = fetch_pk(conn, "pro_sn", "sn_id", &sncols, &cur.to_string(), &auth.tenant_id).await? {
+            let next = p.get("parent_sn_id").and_then(util::value_as_i64).unwrap_or(0);
+            parents.push(p); cur = next;
+        } else { break; }
+        guard += 1;
+    }
+    Ok(json!({ "sn": sn, "card": card, "steps": steps, "consumptions": consumptions, "lots": lots, "snConsumptions": sn_cons, "parents": parents }))
+}
+
+async fn pro_trace_forward(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let fcols = load_cols(conn, "pro_flow_card").await?;
+    let sid = qp(query, "snId"); let code = qp(query, "snCode");
+    if (!sid.is_empty() && sid.chars().all(|c| c.is_ascii_digit())) || !code.is_empty() {
+        let sn = pro_trace_sn_by_query(conn, &auth.tenant_id, query).await?;
+        let root_id = sn.get("sn_id").and_then(util::value_as_i64).unwrap_or(0);
+        let mut all: Vec<Value> = Vec::new(); let mut queue: Vec<i64> = vec![root_id];
+        let mut guard = 0;
+        while !queue.is_empty() && guard < 500 {
+            let cur = queue.remove(0);
+            let kids = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_sn WHERE tenant_id=$1 AND parent_sn_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sn_id LIMIT 200) t", &[util::opt(&auth.tenant_id), util::opt(&cur.to_string())]).await?;
+            for k in kids { if let Some(id) = k.get("sn_id").and_then(util::value_as_i64) { queue.push(id); } all.push(k); guard += 1; }
+        }
+        let card_id = sn.get("card_id").and_then(util::value_as_i64).unwrap_or(0);
+        let card = if card_id > 0 { fetch_pk(conn, "pro_flow_card", "card_id", &fcols, &card_id.to_string(), &auth.tenant_id).await?.unwrap_or(Value::Null) } else { Value::Null };
+        let steps = if card_id > 0 { json!(pro_flow_steps(conn, &auth.tenant_id, card_id).await?) } else { json!([]) };
+        return Ok(json!({ "source": "SN", "sn": sn, "children": all, "card": card, "steps": steps }));
+    }
+    let lid = qp(query, "lotId"); let lcode = qp(query, "lotCode");
+    if !lid.is_empty() || !lcode.is_empty() {
+        let lot = if !lid.is_empty() && lid.chars().all(|c| c.is_ascii_digit()) {
+            util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_lot WHERE tenant_id=$1 AND lot_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&lid)]).await?
+        } else {
+            util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_lot WHERE tenant_id=$1 AND lot_code=$2 AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&lcode)]).await?
+        }.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let lot_id = lot.get("lot_id").and_then(util::value_as_i64).unwrap_or(0);
+        let consumptions = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_wo_consumption WHERE tenant_id=$1 AND lot_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY consumption_id) t", &[util::opt(&auth.tenant_id), util::opt(&lot_id.to_string())]).await?;
+        let work_orders = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT w.* FROM pro_work_order w WHERE w.tenant_id=$1 AND COALESCE(w.del_flag,'0')='0' AND w.mes_wo_id IN (SELECT c.wo_id FROM lt_wo_consumption c WHERE c.tenant_id=$1 AND c.lot_id=CAST($2 AS bigint) AND COALESCE(c.del_flag,'0')='0') ORDER BY w.mes_wo_id) t", &[util::opt(&auth.tenant_id), util::opt(&lot_id.to_string())]).await?;
+        let output_lots = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT o.*, l.lot_code, l.material_id AS lot_material_id FROM pro_product_lot_output o LEFT JOIN lt_lot l ON l.lot_id=o.lot_id AND l.tenant_id=o.tenant_id WHERE o.tenant_id=$1 AND o.mes_wo_id IN (SELECT c.wo_id FROM lt_wo_consumption c WHERE c.tenant_id=$1 AND c.lot_id=CAST($2 AS bigint) AND COALESCE(c.del_flag,'0')='0') ORDER BY o.output_id) t", &[util::opt(&auth.tenant_id), util::opt(&lot_id.to_string())]).await?;
+        let sn_cons = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_sn_consumption WHERE tenant_id=$1 AND component_lot_id=CAST($2 AS bigint) ORDER BY entry_id) t", &[util::opt(&auth.tenant_id), util::opt(&lot_id.to_string())]).await?;
+        let sns = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT DISTINCT s.* FROM pro_sn s WHERE s.tenant_id=$1 AND COALESCE(s.del_flag,'0')='0' AND (s.product_lot_id IN (SELECT o.lot_id FROM pro_product_lot_output o WHERE o.tenant_id=$1 AND o.mes_wo_id IN (SELECT c.wo_id FROM lt_wo_consumption c WHERE c.tenant_id=$1 AND c.lot_id=CAST($2 AS bigint) AND COALESCE(c.del_flag,'0')='0')) OR s.sn_id IN (SELECT e.local_sn_id FROM lt_sn_consumption e WHERE e.tenant_id=$1 AND e.component_lot_id=CAST($2 AS bigint))) ORDER BY s.sn_id) t", &[util::opt(&auth.tenant_id), util::opt(&lot_id.to_string())]).await?;
+        return Ok(json!({ "source": "LOT", "lot": lot, "consumptions": consumptions, "workOrders": work_orders, "outputLots": output_lots, "sns": sns, "snConsumptions": sn_cons }));
+    }
+    let wo = qp(query, "woId"); let wo = if wo.is_empty() { qp(query, "mesWoId") } else { wo };
+    if !wo.is_empty() && wo.chars().all(|c| c.is_ascii_digit()) {
+        let work_order = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_work_order WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&wo)]).await?.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let cards = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY card_id) t", &[util::opt(&auth.tenant_id), util::opt(&wo)]).await?;
+        let sns = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_sn WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sn_id) t", &[util::opt(&auth.tenant_id), util::opt(&wo)]).await?;
+        let consumptions = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_wo_consumption WHERE tenant_id=$1 AND wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY consumption_id) t", &[util::opt(&auth.tenant_id), util::opt(&wo)]).await?;
+        return Ok(json!({ "source": "WO", "workOrder": work_order, "cards": cards, "sns": sns, "consumptions": consumptions }));
+    }
+    Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing snId/snCode/lotId/lotCode/woId"))
+}
+
+async fn pro_manifest_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], body: &Value) -> ApiResult<Value> {
+    let table = "pro_completion_manifest"; let pk = "manifest_id";
+    let cols = load_cols(conn, table).await?;
+    let _ = body;
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+    if method == "POST" && is_num(first) && segs.len() == 2 {
+        let mid: i64 = first.parse().unwrap_or(0);
+        let m = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let st = m.get("status").and_then(Value::as_str).unwrap_or("");
+        if second == "retry-posting" {
+            if !matches!(st, "FAILED" | "POSTING") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only FAILED/POSTING manifest can retry posting")); }
+            let _ = update_row(conn, auth, table, pk, &cols, first, &json!({ "status": "POSTED" })).await?;
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.unwrap_or(Value::Null);
+            let mut out = row.as_object().cloned().unwrap_or_default(); out.insert("retried".into(), json!(true));
+            return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+        }
+        if second == "request-cancel" {
+            if matches!(st, "POSTED" | "CANCELLED" | "CANCEL_REQUESTED" | "CANCELLING") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "manifest cannot request cancel")); }
+            let _ = update_row(conn, auth, table, pk, &cols, first, &json!({ "status": "CANCEL_REQUESTED" })).await?;
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.unwrap_or(Value::Null);
+            let mut out = row.as_object().cloned().unwrap_or_default(); out.insert("cancelRequested".into(), json!(true));
+            return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if method == "POST" && first == "work-order" && is_num(second) && segs.get(2) == Some(&"refreeze") {
+        let wo_id: i64 = second.parse().unwrap_or(0);
+        let wcols = load_cols(conn, "pro_work_order").await?;
+        let wo = pro_wo_get(conn, auth, &wcols, wo_id).await?;
+        let material_id = wo.get("material_id").and_then(util::value_as_i64).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "work order missing materialId"))?;
+        let sns = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_sn WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sn_id) t", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())]).await?;
+        let bom = pro_wo_bom_lines(conn, &auth.tenant_id, wo_id).await?;
+        let rev: i64 = psql_count(conn, "SELECT COALESCE(MAX(revision),0)+1 FROM pro_completion_manifest WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint)", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())]).await;
+        let mid = util::next_id(&mut *conn, table, pk).await?;
+        let good = jf(wo.get("completed_qty")).unwrap_or(0.0);
+        let scrap = jf(wo.get("scrap_qty")).unwrap_or(0.0);
+        let line_src = json!({ "woId": wo_id, "revision": rev, "goodQty": good, "scrapQty": scrap, "sns": sns.iter().map(|s| s.get("sn_code").cloned().unwrap_or(Value::Null)).collect::<Vec<_>>(), "bom": bom.iter().map(|b| b.get("child_material_id").cloned().unwrap_or(Value::Null)).collect::<Vec<_>>() }).to_string();
+        let hash = md5_of(conn, &line_src).await;
+        let mat_hash = md5_of(conn, &json!(bom).to_string()).await;
+        let manifest = insert_row(conn, auth, table, pk, &cols, &json!({
+            "manifestId": mid, "revision": rev, "mesWoId": wo_id, "erpWoId": wo.get("erp_wo_id"), "materialId": material_id,
+            "lineCount": sns.len(), "goodQty": good, "scrapQty": scrap, "contentHash": hash,
+            "materialLineCount": bom.len(), "materialHash": mat_hash, "status": "FROZEN"
+        })).await?;
+        let mut line_no = 0i64;
+        for s in &sns {
+            line_no += 1;
+            let sid = s.get("sn_id").and_then(util::value_as_i64).unwrap_or(0);
+            let smat = s.get("material_id").and_then(util::value_as_i64).unwrap_or(material_id);
+            sqlx::query("INSERT INTO pro_completion_manifest_line (tenant_id, manifest_id, revision, line_no, identity_id, local_sn_id, sn_code, material_id, quantity, result, source_version) VALUES ($1, CAST($2 AS bigint), CAST($3 AS integer), CAST($4 AS bigint), CAST($5 AS bigint), CAST($6 AS bigint), $7, CAST($8 AS bigint), 1, 'OK', 1)")
+                .bind(&auth.tenant_id).bind(mid.to_string()).bind(rev.to_string()).bind(line_no.to_string())
+                .bind(s.get("identity_id").and_then(util::value_as_i64).unwrap_or(sid).to_string()).bind(sid.to_string())
+                .bind(s.get("sn_code").and_then(Value::as_str).unwrap_or("")).bind(smat.to_string())
+                .execute(&mut *conn).await.map_err(ApiError::from)?;
+        }
+        let mut alloc_no = 0i64;
+        let planned = jf(wo.get("planned_qty")).unwrap_or(0.0);
+        for bl in &bom {
+            alloc_no += 1;
+            let cm = bl.get("child_material_id").and_then(util::value_as_i64).unwrap_or(0);
+            let qty = jf(bl.get("total_quantity")).unwrap_or_else(|| jf(bl.get("quantity_per_parent")).unwrap_or(0.0) * planned);
+            let ev = md5_of(conn, &format!("{}:{}:{}:{}", mid, alloc_no, cm, qty)).await;
+            sqlx::query("INSERT INTO pro_completion_material_allocation (tenant_id, manifest_id, revision, allocation_id, material_id, quantity, source_version, evidence_hash, source_event_id) VALUES ($1, CAST($2 AS bigint), CAST($3 AS integer), CAST($4 AS bigint), CAST($5 AS bigint), CAST($6 AS numeric), 1, $7, $8)")
+                .bind(&auth.tenant_id).bind(mid.to_string()).bind(rev.to_string()).bind(alloc_no.to_string())
+                .bind(cm.to_string()).bind(qty.to_string()).bind(&ev).bind(format!("REFREEZE-{}-{}", mid, alloc_no))
+                .execute(&mut *conn).await.map_err(ApiError::from)?;
+        }
+        let lines = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_completion_manifest_line WHERE tenant_id=$1 AND manifest_id=CAST($2 AS bigint) ORDER BY line_no) t", &[util::opt(&auth.tenant_id), util::opt(&mid.to_string())]).await?;
+        let allocs = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_completion_material_allocation WHERE tenant_id=$1 AND manifest_id=CAST($2 AS bigint) ORDER BY allocation_id) t", &[util::opt(&auth.tenant_id), util::opt(&mid.to_string())]).await?;
+        let mut out = manifest.as_object().cloned().unwrap_or_default();
+        out.insert("lines".into(), json!(lines)); out.insert("materialAllocations".into(), json!(allocs)); out.insert("refrozen".into(), json!(true));
+        return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

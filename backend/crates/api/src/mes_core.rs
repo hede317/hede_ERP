@@ -356,6 +356,11 @@ async fn insert_row(
             ph.push("now()".into());
             continue;
         }
+        if v.as_str() == Some("__TODAY__") {
+            names.push(name.clone());
+            ph.push("CURRENT_DATE".into());
+            continue;
+        }
         if let Some(s) = sql_value(v, dt) {
             names.push(name.clone());
             binds.push(s);
@@ -570,6 +575,7 @@ async fn eq_handle(
         "incident" => incident_handle(conn, auth, method, segs, body).await,
         "maintenance-plan" => Some(maintenance_plan_handle(conn, auth, method, segs, query, body).await),
         "maintenance-record" => Some(maintenance_record_handle(conn, auth, method, segs, query, body).await),
+        "patrol" => Some(patrol_handle(conn, auth, method, segs, query, body).await),
         _ => None,
     }
 }
@@ -1389,4 +1395,279 @@ async fn maintenance_record_handle(
         return Ok(Json(ApiEnvelope::ok(row)));
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+async fn patrol_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let resource = segs.get(1).copied().unwrap_or("");
+    let action = segs.get(2).copied().unwrap_or("");
+    match resource {
+        "route" => {
+            let table = "eq_patrol_route";
+            let pk = "route_id";
+            let cols = load_cols(conn, table).await?;
+            if method == "GET" && (action == "list" || action == "listAll") {
+                let data = list_rows(
+                    conn,
+                    table,
+                    pk,
+                    &cols,
+                    if action == "listAll" { "pageSize=500" } else { query },
+                    &["route_name", "description", "status"],
+                    &[("__tenant__", auth.tenant_id.clone())],
+                )
+                .await?;
+                return Ok(Json(ApiEnvelope::ok(data)));
+            }
+            if segs.len() == 3 && action.chars().all(|c| c.is_ascii_digit()) && !action.is_empty() {
+                return match method {
+                    "GET" => {
+                        let row = fetch_pk(conn, table, pk, &cols, action, &auth.tenant_id)
+                            .await?
+                            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                        Ok(Json(ApiEnvelope::ok(row)))
+                    }
+                    "DELETE" => Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, action).await?))),
+                    _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+                };
+            }
+            if segs.len() == 2 {
+                return match method {
+                    "POST" => {
+                        let mut b = body.as_object().cloned().unwrap_or_default();
+                        if obj_str(body, &["routeName", "route_name"]).is_none() {
+                            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing routeName"));
+                        }
+                        if obj_str(body, &["status"]).is_none() {
+                            b.insert("status".into(), json!("ACTIVE"));
+                        }
+                        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+                        Ok(Json(ApiEnvelope::ok(row)))
+                    }
+                    "PUT" => {
+                        let id = obj_i64(body, &["routeId", "route_id", "id"])
+                            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing routeId"))?;
+                        Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)))
+                    }
+                    _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+                };
+            }
+            Err(util::not_found(Locale::Zh, "bill.not_found"))
+        }
+        "task" => {
+            let table = "eq_patrol_task";
+            let pk = "task_id";
+            let cols = load_cols(conn, table).await?;
+            if method == "GET" && action == "list" {
+                let data = list_rows(
+                    conn,
+                    table,
+                    pk,
+                    &cols,
+                    query,
+                    &["route_name", "assigned_to_name", "status"],
+                    &[("__tenant__", auth.tenant_id.clone())],
+                )
+                .await?;
+                return Ok(Json(ApiEnvelope::ok(data)));
+            }
+            if method == "PUT" && action == "complete" && segs.len() == 4 {
+                let id = segs[3];
+                let task = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id)
+                    .await?
+                    .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                if task.get("status").and_then(Value::as_str) == Some("COMPLETED") {
+                    return Ok(Json(ApiEnvelope::ok(task)));
+                }
+                let mut patch = Map::new();
+                patch.insert("status".into(), json!("COMPLETED"));
+                if let Some(v) = body.get("remark") {
+                    patch.insert("remark".into(), v.clone());
+                }
+                let row = update_row(conn, auth, table, pk, &cols, id, &Value::Object(patch)).await?;
+                util::exec(
+                    conn,
+                    "UPDATE eq_patrol_task SET actual_date = now() WHERE task_id = CAST($1 AS bigint) AND tenant_id = $2",
+                    &[util::opt(id), util::opt(&auth.tenant_id)],
+                )
+                .await?;
+                let row = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.unwrap_or(row);
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if segs.len() == 3 && action.chars().all(|c| c.is_ascii_digit()) && !action.is_empty() {
+                return match method {
+                    "GET" => {
+                        let row = fetch_pk(conn, table, pk, &cols, action, &auth.tenant_id)
+                            .await?
+                            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                        Ok(Json(ApiEnvelope::ok(row)))
+                    }
+                    "DELETE" => Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, action).await?))),
+                    _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+                };
+            }
+            if segs.len() == 2 {
+                return match method {
+                    "POST" => {
+                        let mut b = body.as_object().cloned().unwrap_or_default();
+                        let rid = obj_i64(body, &["routeId", "route_id"])
+                            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing routeId"))?;
+                        if obj_str(body, &["planDate", "plan_date"]).is_none() {
+                            b.insert("planDate".into(), json!("__TODAY__"));
+                        }
+                        if obj_str(body, &["routeName", "route_name"]).is_none() {
+                            let r = util::scalar(
+                                conn,
+                                "SELECT route_name FROM eq_patrol_route WHERE route_id=CAST($1 AS bigint) AND tenant_id=$2",
+                                &[util::opt(rid), util::opt(&auth.tenant_id)],
+                            )
+                            .await
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default();
+                            b.insert("routeName".into(), json!(r));
+                        }
+                        if obj_str(body, &["status"]).is_none() {
+                            b.insert("status".into(), json!("PENDING"));
+                        }
+                        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+                        Ok(Json(ApiEnvelope::ok(row)))
+                    }
+                    "PUT" => {
+                        let id = obj_i64(body, &["taskId", "task_id", "id"])
+                            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing taskId"))?;
+                        Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)))
+                    }
+                    _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+                };
+            }
+            Err(util::not_found(Locale::Zh, "bill.not_found"))
+        }
+        "record" => {
+            let table = "eq_patrol_record";
+            let pk = "record_id";
+            let cols = load_cols(conn, table).await?;
+            if method == "GET" && action == "list" {
+                let data = list_rows(
+                    conn,
+                    table,
+                    pk,
+                    &cols,
+                    query,
+                    &["equipment_code", "equipment_name", "check_item", "actual_value", "executor_name"],
+                    &[("__tenant__", auth.tenant_id.clone())],
+                )
+                .await?;
+                return Ok(Json(ApiEnvelope::ok(data)));
+            }
+            if method == "GET" && action == "task" && segs.len() == 4 {
+                let data = list_rows(
+                    conn,
+                    table,
+                    pk,
+                    &cols,
+                    query,
+                    &["equipment_code", "equipment_name", "check_item"],
+                    &[("__tenant__", auth.tenant_id.clone()), ("task_id", segs[3].to_string())],
+                )
+                .await?;
+                return Ok(Json(ApiEnvelope::ok(data)));
+            }
+            if method == "POST" && action == "batch" && segs.len() == 3 {
+                let items = body
+                    .get("records")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .or_else(|| body.as_array().cloned())
+                    .unwrap_or_default();
+                if items.is_empty() {
+                    return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "empty records"));
+                }
+                let mut saved = Vec::new();
+                for item in items {
+                    let mut b = item.as_object().cloned().unwrap_or_default();
+                    let eid = obj_i64(&item, &["equipmentId", "equipment_id"])
+                        .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentId"))?;
+                    if obj_str(&item, &["equipmentCode", "equipment_code"]).is_none() {
+                        let eq = util::one(
+                            conn,
+                            "SELECT row_to_json(t)::text FROM (SELECT equipment_code, equipment_name FROM eq_equipment WHERE equipment_id=CAST($1 AS bigint) AND tenant_id=$2) t",
+                            &[util::opt(eid), util::opt(&auth.tenant_id)],
+                        )
+                        .await?;
+                        if let Some(e) = eq {
+                            if let Some(c)=e.get("equipment_code") { b.entry("equipmentCode".to_string()).or_insert(c.clone()); }
+                            if let Some(n)=e.get("equipment_name") { b.entry("equipmentName".to_string()).or_insert(n.clone()); }
+                        }
+                    }
+                    b.entry("executorId".to_string()).or_insert(json!(auth.user_id));
+                    b.entry("executorName".to_string()).or_insert(json!(auth.user_name));
+                    b.entry("executeTime".to_string()).or_insert(json!("__NOW__"));
+                    saved.push(insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?);
+                }
+                return Ok(Json(ApiEnvelope::ok(json!({ "saved": saved.len(), "items": saved }))));
+            }
+            if method == "POST" && action == "export" && segs.len() == 3 {
+                let data = list_rows(
+                    conn,
+                    table,
+                    pk,
+                    &cols,
+                    "pageSize=500",
+                    &["equipment_code", "equipment_name", "check_item"],
+                    &[("__tenant__", auth.tenant_id.clone())],
+                )
+                .await?;
+                let total = data.get("total").and_then(Value::as_i64).unwrap_or(0);
+                return Ok(Json(ApiEnvelope::ok(json!({
+                    "fileName": "patrol-record.csv",
+                    "total": total,
+                    "items": data.get("items").cloned().unwrap_or_else(|| json!([]))
+                }))));
+            }
+            if segs.len() == 3 && action.chars().all(|c| c.is_ascii_digit()) && !action.is_empty() {
+                return match method {
+                    "GET" => {
+                        let row = fetch_pk(conn, table, pk, &cols, action, &auth.tenant_id)
+                            .await?
+                            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                        Ok(Json(ApiEnvelope::ok(row)))
+                    }
+                    "DELETE" => Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, action).await?))),
+                    _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+                };
+            }
+            if method == "POST" && segs.len() == 2 {
+                let mut b = body.as_object().cloned().unwrap_or_default();
+                let eid = obj_i64(body, &["equipmentId", "equipment_id"])
+                    .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentId"))?;
+                if obj_str(body, &["equipmentCode", "equipment_code"]).is_none() {
+                    let eq = util::one(
+                        conn,
+                        "SELECT row_to_json(t)::text FROM (SELECT equipment_code, equipment_name FROM eq_equipment WHERE equipment_id=CAST($1 AS bigint) AND tenant_id=$2) t",
+                        &[util::opt(eid), util::opt(&auth.tenant_id)],
+                    )
+                    .await?;
+                    if let Some(e) = eq {
+                        if let Some(c)=e.get("equipment_code") { b.insert("equipmentCode".into(), c.clone()); }
+                        if let Some(n)=e.get("equipment_name") { b.insert("equipmentName".into(), n.clone()); }
+                    }
+                }
+                b.entry("executorId".to_string()).or_insert(json!(auth.user_id));
+                b.entry("executorName".to_string()).or_insert(json!(auth.user_name));
+                b.entry("executeTime".to_string()).or_insert(json!("__NOW__"));
+                b.entry("result".to_string()).or_insert(json!("NORMAL"));
+                return Ok(Json(ApiEnvelope::ok(insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?)));
+            }
+            Err(util::not_found(Locale::Zh, "bill.not_found"))
+        }
+        _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
+    }
 }

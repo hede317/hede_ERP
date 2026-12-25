@@ -1288,6 +1288,10 @@ fn generic_write_perm(method: &Method, path: &str) -> Option<String> {
 }
 
 fn requirement(method: &Method, path: &str) -> Requirement {
+    // 个人中心：任意登录用户均可读写自己的资料/密码/头像
+    if path == "/api/v1/system/user/profile" || path.starts_with("/api/v1/system/user/profile/") {
+        return Requirement::Any;
+    }
     let is_write = method == Method::POST || method == Method::PUT || method == Method::DELETE || method == Method::PATCH;
     if is_write {
         if let Some(perm) = write_perm(method, path) {

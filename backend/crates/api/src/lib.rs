@@ -43,6 +43,7 @@ pub mod sys_core;
 pub mod workflow_core;
 pub mod system;
 pub mod system_day9;
+pub mod system_core;
 pub mod table_core;
 pub mod xlsx;
 

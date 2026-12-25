@@ -5775,6 +5775,8 @@ async fn pro_handle(
         "parameter-limits" => pro_limits_handle(conn, auth, method, &segs[1..], query, body).await,
         "step-check-rule" => pro_check_rule_handle(conn, auth, method, &segs[1..], query, body).await,
         "step-guide" => pro_guide_handle(conn, auth, method, &segs[1..], query, body).await,
+        "flow-card" => pro_flow_handle(conn, auth, method, &segs[1..], query, body).await,
+        "sn" => pro_sn_handle(conn, auth, method, &segs[1..], query, body).await,
         _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
     }
 }
@@ -6400,6 +6402,398 @@ async fn pro_guide_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, met
         let id = obj_i64(body, &["guideId","guide_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing guideId"))?;
         let _ = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
         return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+// ================= Day 156: PRO flow-card & SN =================
+
+async fn pro_flow_steps(conn: &mut sqlx::PgConnection, tenant: &str, card_id: i64) -> Result<Vec<Value>, ApiError> {
+    util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card_step WHERE tenant_id=$1 AND card_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sequence_num, step_record_id) t", &[util::opt(tenant), util::opt(&card_id.to_string())]).await.map_err(ApiError::from)
+}
+
+async fn pro_flow_card_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, cols: &[Col], card_id: i64) -> Result<Value, ApiError> {
+    fetch_pk(conn, "pro_flow_card", "card_id", cols, &card_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_flow_step_get(conn: &mut sqlx::PgConnection, tenant: &str, card_id: i64, step_id: i64) -> Result<Value, ApiError> {
+    util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card_step WHERE tenant_id=$1 AND card_id=CAST($2 AS bigint) AND step_record_id=CAST($3 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(tenant), util::opt(&card_id.to_string()), util::opt(&step_id.to_string())]).await?.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_flow_card_detail(conn: &mut sqlx::PgConnection, auth: &AuthContext, cols: &[Col], card_id: i64) -> Result<Value, ApiError> {
+    let mut card = pro_flow_card_get(conn, auth, cols, card_id).await?;
+    let steps = pro_flow_steps(conn, &auth.tenant_id, card_id).await?;
+    let n = steps.len();
+    if let Some(o) = card.as_object_mut() { o.insert("steps".into(), json!(steps)); o.insert("stepCount".into(), json!(n)); }
+    Ok(card)
+}
+
+async fn pro_flow_recount(conn: &mut sqlx::PgConnection, tenant: &str, card_id: i64) -> Result<(f64, f64), ApiError> {
+    let row = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT COALESCE(SUM(good_qty),0)::text AS g, COALESCE(SUM(scrap_qty),0)::text AS s FROM pro_flow_card_step WHERE tenant_id=$1 AND card_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0') t", &[util::opt(tenant), util::opt(&card_id.to_string())]).await?.into_iter().next().unwrap_or_else(|| json!({}));
+    let g = jf(row.get("g")).unwrap_or(0.0);
+    let s = jf(row.get("s")).unwrap_or(0.0);
+    Ok((round4(g), round4(s)))
+}
+
+async fn pro_flow_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let table = "pro_flow_card"; let pk = "card_id";
+    let cols = load_cols(conn, table).await?;
+    let scols = load_cols(conn, "pro_flow_card_step").await?;
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    let third = segs.get(2).copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["card_no", "wo_no", "material_name", "barcode"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && first == "export" {
+        let mut q = String::from("page=1&pageSize=1000");
+        if let Some(v) = obj_i64(body, &["mesWoId","mes_wo_id"]) { q.push_str(&format!("&mesWoId={}", v)); }
+        if let Some(v) = obj_str(body, &["cardStatus","card_status"]) { if !v.is_empty() { q.push_str(&format!("&cardStatus={}", v)); } }
+        if let Some(v) = obj_str(body, &["keyword"]) { if !v.is_empty() { q.push_str(&format!("&keyword={}", v.replace('&', "%26").replace(' ', "+"))); } }
+        let data = list_rows(conn, table, pk, &cols, &q, &["card_no", "wo_no", "material_name", "barcode"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        let mut out = data.as_object().cloned().unwrap_or_default();
+        out.insert("exported".into(), json!(true));
+        return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+    }
+    if method == "GET" && first == "by-wo" && is_num(second) {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY card_id DESC LIMIT 500) t", &[util::opt(&auth.tenant_id), util::opt(second)]).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if method == "GET" && first == "by-barcode" && !second.is_empty() {
+        let row = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card WHERE tenant_id=$1 AND (barcode=$2 OR card_no=$2) AND COALESCE(del_flag,'0')='0' ORDER BY card_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(second)]).await?.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let cid = row.get("card_id").and_then(util::value_as_i64).unwrap_or(0);
+        let steps = pro_flow_steps(conn, &auth.tenant_id, cid).await?;
+        let mut out = row.as_object().cloned().unwrap_or_default();
+        out.insert("steps".into(), json!(steps));
+        return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+    }
+    if is_num(first) {
+        let card_id: i64 = first.parse().unwrap_or(0);
+        if segs.len() == 1 && method == "GET" {
+            return Ok(Json(ApiEnvelope::ok(pro_flow_card_detail(conn, auth, &cols, card_id).await?)));
+        }
+        if segs.len() == 2 && second == "label" && method == "GET" {
+            let mut card = pro_flow_card_detail(conn, auth, &cols, card_id).await?;
+            let code = card.get("barcode").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from)
+                .or_else(|| card.get("card_no").and_then(Value::as_str).map(String::from)).unwrap_or_else(|| format!("FC-{}", card_id));
+            let qr = format!("CARD:{}|WO:{}|QTY:{}", card.get("card_no").and_then(Value::as_str).unwrap_or(""), card.get("mes_wo_id").and_then(util::value_as_i64).unwrap_or(0), jf(card.get("planned_qty")).unwrap_or(0.0));
+            if let Some(o) = card.as_object_mut() { o.insert("barcode".into(), json!(code)); o.insert("qrText".into(), json!(qr)); o.insert("labelTitle".into(), json!("流转卡")); }
+            return Ok(Json(ApiEnvelope::ok(card)));
+        }
+        if segs.len() == 4 && second == "steps" && is_num(third) && segs[3] == "operators" && method == "GET" {
+            let _card = pro_flow_card_get(conn, auth, &cols, card_id).await?;
+            let step_id: i64 = third.parse().unwrap_or(0);
+            let step = pro_flow_step_get(conn, &auth.tenant_id, card_id, step_id).await?;
+            let pid = step.get("process_id").and_then(util::value_as_i64);
+            let items = if let Some(pid) = pid {
+                util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT w.worker_id, w.worker_code, w.user_name, w.skill_level, w.work_status, s.skill_level AS process_skill_level, s.skill_score, s.certified FROM sch_worker_skill s JOIN sch_worker w ON w.worker_id=s.worker_id AND w.tenant_id=s.tenant_id WHERE s.tenant_id=$1 AND s.process_id=CAST($2 AS bigint) AND COALESCE(s.del_flag,'0')='0' AND COALESCE(w.del_flag,'0')='0' ORDER BY w.worker_id) t", &[util::opt(&auth.tenant_id), util::opt(&pid.to_string())]).await?
+            } else {
+                util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT worker_id, worker_code, user_name, skill_level, work_status FROM sch_worker WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' ORDER BY worker_id LIMIT 500) t", &[util::opt(&auth.tenant_id)]).await?
+            };
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "cardId": card_id, "stepId": step_id, "processId": pid, "items": items, "total": n }))));
+        }
+        if segs.len() == 2 && second == "stage-release" {
+            let _card = pro_flow_card_get(conn, auth, &cols, card_id).await?;
+            if method == "GET" {
+                let row = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT tenant_id, card_id, mes_wo_id, trim(content_hash) AS content_hash, payload, event_id, created_at FROM pro_stage_release WHERE tenant_id=$1 AND card_id=CAST($2 AS bigint) LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(first)]).await?.into_iter().next().unwrap_or(Value::Null);
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "POST" {
+                let card = pro_flow_card_get(conn, auth, &cols, card_id).await?;
+                let mes_wo_id = obj_i64(body, &["mesWoId","mes_wo_id"]).or_else(|| card.get("mes_wo_id").and_then(util::value_as_i64)).unwrap_or(0);
+                let payload_val = body.get("payload").cloned().unwrap_or_else(|| body.clone());
+                let payload = payload_val.to_string();
+                let hash = match obj_str(body, &["contentHash","content_hash"]) { Some(h) if !h.is_empty() => h, _ => md5_of(conn, &payload).await };
+                let ev: i64 = psql_count(conn, "SELECT COALESCE(MAX(CAST(event_id AS bigint)),0)+1 FROM pro_stage_release WHERE tenant_id=$1 AND event_id ~ '^[0-9]+$'", &[util::opt(&auth.tenant_id)]).await;
+                let event_id = ev.to_string();
+                sqlx::query("INSERT INTO pro_stage_release (tenant_id, card_id, mes_wo_id, content_hash, payload, event_id, created_at) VALUES ($1, CAST($2 AS bigint), CAST($3 AS bigint), $4, CAST($5 AS jsonb), $6, now()) ON CONFLICT (tenant_id, card_id) DO UPDATE SET mes_wo_id=EXCLUDED.mes_wo_id, content_hash=EXCLUDED.content_hash, payload=EXCLUDED.payload, event_id=EXCLUDED.event_id, created_at=now()")
+                    .bind(&auth.tenant_id).bind(first).bind(mes_wo_id.to_string()).bind(&hash).bind(&payload).bind(&event_id).execute(&mut *conn).await.map_err(ApiError::from)?;
+                let row = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT tenant_id, card_id, mes_wo_id, trim(content_hash) AS content_hash, payload, event_id, created_at FROM pro_stage_release WHERE tenant_id=$1 AND card_id=CAST($2 AS bigint) LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(first)]).await?.into_iter().next().unwrap_or(Value::Null);
+                let mut out = row.as_object().cloned().unwrap_or_default();
+                out.insert("released".into(), json!(true));
+                return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+            }
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        let wo_id = obj_i64(body, &["mesWoId","mes_wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing mesWoId"))?;
+        let wo = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_work_order WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())]).await?.into_iter().next();
+        let cid = match obj_i64(body, &["cardId","card_id"]) { Some(v) => v, None => util::next_id(&mut *conn, table, pk).await? };
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        b.insert("cardId".into(), json!(cid));
+        b.insert("mesWoId".into(), json!(wo_id));
+        let card_no = obj_str(body, &["cardNo","card_no"]).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("FC-{:06}", cid));
+        b.insert("cardNo".into(), json!(card_no.clone()));
+        if obj_str(body, &["barcode"]).filter(|s| !s.is_empty()).is_none() { b.insert("barcode".into(), json!(card_no)); }
+        if obj_i64(body, &["aggregatedFlag","aggregated_flag"]).is_none() { b.insert("aggregatedFlag".into(), json!(0)); }
+        if obj_str(body, &["cardStatus","card_status"]).is_none() { b.insert("cardStatus".into(), json!("CREATED")); }
+        if let Some(w) = &wo {
+            let fill_str = |b: &mut serde_json::Map<String, Value>, key: &str, wkey: &str| {
+                if obj_str(body, &[key]).is_none() { if let Some(v) = w.get(wkey) { if !v.is_null() { b.insert(key.into(), v.clone()); } } }
+            };
+            fill_str(&mut b, "woNo", "wo_no");
+            fill_str(&mut b, "materialCode", "material_code");
+            fill_str(&mut b, "materialName", "material_name");
+            if obj_i64(body, &["materialId","material_id"]).is_none() { if let Some(v) = w.get("material_id") { if !v.is_null() { b.insert("materialId".into(), v.clone()); } } }
+            if jf(body.get("plannedQty").or_else(|| body.get("planned_qty"))).is_none() { if let Some(v) = w.get("planned_qty") { b.insert("plannedQty".into(), v.clone()); } }
+        }
+        let card = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        let mut step_specs: Vec<Value> = body.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
+        if step_specs.is_empty() {
+            let w_steps = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_work_order_step WHERE tenant_id=$1 AND mes_wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sequence_num, step_id) t", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())]).await?;
+            for ws in w_steps {
+                step_specs.push(json!({
+                    "woStepId": ws.get("step_id"), "sequenceNum": ws.get("sequence_num"), "processId": ws.get("process_id"),
+                    "processCode": ws.get("process_code"), "processName": ws.get("process_name"), "workcenterId": ws.get("workcenter_id"),
+                    "workcenterCode": ws.get("workcenter_code"), "isKeyProcess": ws.get("is_key_process"), "qualityRequired": ws.get("quality_required"),
+                    "toolingRequired": ws.get("tooling_required"), "plannedQty": ws.get("planned_qty")
+                }));
+            }
+        }
+        let default_qty = jf(card.get("planned_qty")).unwrap_or(0.0);
+        for (i, sp) in step_specs.iter().enumerate() {
+            let seq = obj_i64(sp, &["sequenceNum","sequence_num"]).unwrap_or((i + 1) as i64);
+            let pq = jf(sp.get("plannedQty").or_else(|| sp.get("planned_qty"))).unwrap_or(default_qty);
+            let mut sb = sp.as_object().cloned().unwrap_or_default();
+            sb.insert("cardId".into(), json!(cid));
+            sb.insert("cardNo".into(), json!(card_no));
+            sb.insert("mesWoId".into(), json!(wo_id));
+            sb.insert("sequenceNum".into(), json!(seq));
+            if obj_i64(sp, &["stepStatus","step_status"]).is_none() && obj_str(sp, &["stepStatus","step_status"]).is_none() { sb.insert("stepStatus".into(), json!("PENDING")); }
+            if jf(sp.get("plannedQty").or_else(|| sp.get("planned_qty"))).is_none() { sb.insert("plannedQty".into(), json!(pq)); }
+            sb.insert("stepRecordId".into(), sp.get("stepRecordId").cloned().unwrap_or(Value::Null));
+            let mut sbj = Value::Object(sb);
+            if let Some(o) = sbj.as_object_mut() { o.remove("stepRecordId"); }
+            insert_row(conn, auth, "pro_flow_card_step", "step_record_id", &scols, &sbj).await?;
+        }
+        return Ok(Json(ApiEnvelope::ok(pro_flow_card_detail(conn, auth, &cols, cid).await?)));
+    }
+    if method == "PUT" && first == "release" && is_num(second) {
+        let card = pro_flow_card_get(conn, auth, &cols, second.parse().unwrap_or(0)).await?;
+        let st = card.get("card_status").and_then(Value::as_str).unwrap_or("");
+        if st != "CREATED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only CREATED card can be released")); }
+        let upd = update_row(conn, auth, table, pk, &cols, second, &json!({ "cardStatus": "RELEASED" })).await?;
+        return Ok(Json(ApiEnvelope::ok(upd)));
+    }
+    if (method == "PUT" && (first == "start-step" || first == "complete-step")) || (method == "POST" && first == "skip") {
+        let cid = obj_i64(body, &["cardId","card_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing cardId"))?;
+        let sid = obj_i64(body, &["stepId","stepId","stepRecordId","step_record_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing stepId"))?;
+        let card = pro_flow_card_get(conn, auth, &cols, cid).await?;
+        let step = pro_flow_step_get(conn, &auth.tenant_id, cid, sid).await?;
+        let st = step.get("step_status").and_then(Value::as_str).unwrap_or("");
+        let cst = card.get("card_status").and_then(Value::as_str).unwrap_or("");
+        if first == "start-step" {
+            if st != "PENDING" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only PENDING step can start")); }
+            if matches!(cst, "CLOSED" | "CANCELLED" | "COMPLETED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "card is not startable")); }
+            let mut patch = json!({ "stepStatus": "IN_PROGRESS", "actualStartTime": "__NOW__" });
+            if let Some(v) = obj_i64(body, &["operatorId","operator_id"]) { patch["operatorId"] = json!(v); }
+            if let Some(v) = obj_str(body, &["operatorName","operator_name"]) { patch["operatorName"] = json!(v); }
+            let upd_step = update_row(conn, auth, "pro_flow_card_step", "step_record_id", &scols, sid.to_string().as_str(), &patch).await?;
+            let upd_card = update_row(conn, auth, table, pk, &cols, &cid.to_string(), &json!({ "currentStepId": sid, "currentStepSeq": step.get("sequence_num").cloned().unwrap_or(json!(0)), "cardStatus": "IN_PROGRESS" })).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "step": upd_step, "card": upd_card }))));
+        }
+        if first == "skip" {
+            if st != "PENDING" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only PENDING step can skip")); }
+            let reason = obj_str(body, &["skipReason","skip_reason","reason"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing skipReason"))?;
+            let upd_step = update_row(conn, auth, "pro_flow_card_step", "step_record_id", &scols, sid.to_string().as_str(), &json!({ "stepStatus": "SKIPPED", "skipReason": reason, "actualEndTime": "__NOW__" })).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "step": upd_step, "card": card }))));
+        }
+        if st != "IN_PROGRESS" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only IN_PROGRESS step can complete")); }
+        let good = match jf(body.get("goodQty").or_else(|| body.get("good_qty"))) { Some(v) => v, None => jf(step.get("planned_qty")).unwrap_or(0.0) };
+        let defect = jf(body.get("defectQty").or_else(|| body.get("defect_qty"))).unwrap_or(0.0);
+        let scrap = jf(body.get("scrapQty").or_else(|| body.get("scrap_qty"))).unwrap_or(0.0);
+        if good < 0.0 || defect < 0.0 || scrap < 0.0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "negative quantity")); }
+        let mut patch = json!({ "stepStatus": "COMPLETED", "actualEndTime": "__NOW__", "goodQty": good, "defectQty": defect, "scrapQty": scrap });
+        if let Some(v) = obj_i64(body, &["operatorId","operator_id"]) { patch["operatorId"] = json!(v); }
+        if let Some(v) = obj_str(body, &["operatorName","operator_name"]) { patch["operatorName"] = json!(v); }
+        let upd_step = update_row(conn, auth, "pro_flow_card_step", "step_record_id", &scols, sid.to_string().as_str(), &patch).await?;
+        let (g, s) = pro_flow_recount(conn, &auth.tenant_id, cid).await?;
+        let upd_card = update_row(conn, auth, table, pk, &cols, &cid.to_string(), &json!({ "completedQty": g, "scrapQty": s })).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "step": upd_step, "card": upd_card }))));
+    }
+    if method == "POST" && (first == "entry" || first == "exit") {
+        let cid = obj_i64(body, &["cardId","card_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing cardId"))?;
+        let sid = obj_i64(body, &["stepId","stepId","stepRecordId","step_record_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing stepId"))?;
+        let _card = pro_flow_card_get(conn, auth, &cols, cid).await?;
+        let _step = pro_flow_step_get(conn, &auth.tenant_id, cid, sid).await?;
+        let result = obj_str(body, &["result"]).unwrap_or_else(|| "PASS".into()).to_uppercase();
+        if result != "PASS" && result != "FAIL" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "result must be PASS/FAIL")); }
+        let remark = obj_str(body, &["remark","checkRemark","check_remark"]);
+        let patch = if first == "entry" { json!({ "entryCheckResult": result, "entryCheckRemark": remark }) } else { json!({ "exitCheckResult": result, "exitCheckRemark": remark }) };
+        let upd_step = update_row(conn, auth, "pro_flow_card_step", "step_record_id", &scols, sid.to_string().as_str(), &patch).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "step": upd_step, "action": first, "result": result }))));
+    }
+    if method == "PUT" && first == "complete" && is_num(second) {
+        let cid: i64 = second.parse().unwrap_or(0);
+        let _card = pro_flow_card_get(conn, auth, &cols, cid).await?;
+        let steps = pro_flow_steps(conn, &auth.tenant_id, cid).await?;
+        if steps.is_empty() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "card has no steps")); }
+        let mut done = 0;
+        for s in &steps {
+            match s.get("step_status").and_then(Value::as_str).unwrap_or("") {
+                "COMPLETED" => done += 1,
+                "SKIPPED" => {}
+                _ => return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "step not finished")),
+            }
+        }
+        if done == 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "no completed step")); }
+        let (g, sc) = pro_flow_recount(conn, &auth.tenant_id, cid).await?;
+        let upd = update_row(conn, auth, table, pk, &cols, second, &json!({ "cardStatus": "COMPLETED", "completedQty": g, "scrapQty": sc })).await?;
+        let steps = pro_flow_steps(conn, &auth.tenant_id, cid).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "card": upd, "steps": steps, "stepCount": steps.len() }))));
+    }
+    if method == "PUT" && first == "close" && is_num(second) {
+        let card = pro_flow_card_get(conn, auth, &cols, second.parse().unwrap_or(0)).await?;
+        if card.get("card_status").and_then(Value::as_str) == Some("CLOSED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "card already closed")); }
+        let upd = update_row(conn, auth, table, pk, &cols, second, &json!({ "cardStatus": "CLOSED" })).await?;
+        return Ok(Json(ApiEnvelope::ok(upd)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_sn_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, cols: &[Col], sn_id: i64) -> Result<Value, ApiError> {
+    fetch_pk(conn, "pro_sn", "sn_id", cols, &sn_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pro_sn_handle(conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value) -> ApiResult<Value> {
+    let table = "pro_sn"; let pk = "sn_id";
+    let cols = load_cols(conn, table).await?;
+    let fcols = load_cols(conn, "pro_flow_card").await?;
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["sn_code", "material_name", "wo_no", "card_no", "material_code"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && first == "export" {
+        let mut q = String::from("page=1&pageSize=1000");
+        if let Some(v) = obj_str(body, &["snStatus","sn_status"]) { if !v.is_empty() { q.push_str(&format!("&snStatus={}", v)); } }
+        if let Some(v) = obj_i64(body, &["mesWoId","mes_wo_id"]) { q.push_str(&format!("&mesWoId={}", v)); }
+        if let Some(v) = obj_i64(body, &["cardId","card_id"]) { q.push_str(&format!("&cardId={}", v)); }
+        if let Some(v) = obj_str(body, &["keyword"]) { if !v.is_empty() { q.push_str(&format!("&keyword={}", v.replace('&', "%26").replace(' ', "+"))); } }
+        let data = list_rows(conn, table, pk, &cols, &q, &["sn_code", "material_name", "wo_no", "card_no", "material_code"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        let mut out = data.as_object().cloned().unwrap_or_default();
+        out.insert("exported".into(), json!(true));
+        return Ok(Json(ApiEnvelope::ok(Value::Object(out))));
+    }
+    if method == "GET" && first == "by-code" && !second.is_empty() {
+        let row = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_sn WHERE tenant_id=$1 AND sn_code=$2 AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(second)]).await?.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "GET" && first == "generate-options" && is_num(second) {
+        let cid: i64 = second.parse().unwrap_or(0);
+        let card = pro_flow_card_get(conn, auth, &&fcols, cid).await?;
+        let generated = psql_count(conn, "SELECT COUNT(*) FROM pro_sn WHERE tenant_id=$1 AND card_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0'", &[util::opt(&auth.tenant_id), util::opt(second)]).await;
+        let planned = jf(card.get("planned_qty")).unwrap_or(0.0);
+        let remaining = (planned - generated as f64).max(0.0);
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "cardId": cid, "cardNo": card.get("card_no"), "mesWoId": card.get("mes_wo_id"), "woNo": card.get("wo_no"),
+            "materialId": card.get("material_id"), "materialCode": card.get("material_code"), "materialName": card.get("material_name"),
+            "plannedQty": planned, "generatedCount": generated, "remainingQty": remaining, "suggestedCount": remaining, "canGenerate": remaining > 0.0
+        }))));
+    }
+    if method == "GET" && first == "trace" && is_num(second) {
+        let sn_id: i64 = second.parse().unwrap_or(0);
+        let sn = pro_sn_get(conn, auth, &cols, sn_id).await?;
+        let card_id = sn.get("card_id").and_then(util::value_as_i64).unwrap_or(0);
+        let wo_id = sn.get("mes_wo_id").and_then(util::value_as_i64).unwrap_or(0);
+        let card = if card_id > 0 { fetch_pk(conn, "pro_flow_card", "card_id", &&fcols, &card_id.to_string(), &auth.tenant_id).await?.unwrap_or(Value::Null) } else { Value::Null };
+        let steps = if card_id > 0 { json!(pro_flow_steps(conn, &auth.tenant_id, card_id).await?) } else { json!([]) };
+        let consumptions = if wo_id > 0 { json!(util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_wo_consumption WHERE tenant_id=$1 AND wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY consumption_id LIMIT 500) t", &[util::opt(&auth.tenant_id), util::opt(&wo_id.to_string())]).await?) } else { json!([]) };
+        let children = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT sn_id, sn_code, material_id, sn_status FROM pro_sn WHERE tenant_id=$1 AND parent_sn_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sn_id) t", &[util::opt(&auth.tenant_id), util::opt(second)]).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "sn": sn, "card": card, "steps": steps, "consumptions": consumptions, "children": children }))));
+    }
+    if method == "POST" && first == "generate" {
+        let cid = obj_i64(body, &["cardId","card_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing cardId"))?;
+        let card = pro_flow_card_get(conn, auth, &&fcols, cid).await?;
+        let generated = psql_count(conn, "SELECT COUNT(*) FROM pro_sn WHERE tenant_id=$1 AND card_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0'", &[util::opt(&auth.tenant_id), util::opt(&cid.to_string())]).await;
+        let planned = jf(card.get("planned_qty")).unwrap_or(0.0);
+        let remaining = (planned - generated as f64).max(0.0);
+        let count = obj_i64(body, &["count","quantity","qty"]).unwrap_or(remaining.round() as i64);
+        if count <= 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "count must be > 0")); }
+        if (count as f64) > remaining { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "count exceeds remaining planned qty")); }
+        if obj_i64(body, &["materialId","material_id"]).is_none() && card.get("material_id").and_then(util::value_as_i64).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing materialId")); }
+        let prefix = obj_str(body, &["snPrefix","sn_prefix"]).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{}-", card.get("card_no").and_then(Value::as_str).unwrap_or("SN")));
+        let mut seq = generated + 1;
+        let mut items: Vec<Value> = Vec::new();
+        for _ in 0..count {
+            let mut code = format!("{}{:05}", prefix, seq);
+            loop {
+                let exists = psql_count(conn, "SELECT COUNT(*) FROM pro_sn WHERE tenant_id=$1 AND sn_code=$2", &[util::opt(&auth.tenant_id), util::opt(&code)]).await;
+                if exists == 0 { break; }
+                seq += 1; code = format!("{}{:05}", prefix, seq);
+            }
+            seq += 1;
+            let mut sb = json!({
+                "snCode": code, "mesWoId": card.get("mes_wo_id"), "woNo": card.get("wo_no"), "cardId": cid, "cardNo": card.get("card_no"),
+                "materialId": card.get("material_id"), "materialCode": card.get("material_code"), "materialName": card.get("material_name"),
+                "currentStepSeq": 0, "snStatus": "IN_PRODUCTION", "source": obj_str(body, &["source"]).unwrap_or_else(|| "GENERATE".into()),
+                "productionDate": obj_str(body, &["productionDate","production_date"]).unwrap_or_else(|| "__TODAY__".into()),
+                "identityVersion": 1, "handoffStatus": "NONE"
+            });
+            if let Some(v) = obj_i64(body, &["materialId","material_id"]) { sb["materialId"] = json!(v); }
+            if let Some(v) = obj_str(body, &["materialCode","material_code"]) { sb["materialCode"] = json!(v); }
+            if let Some(v) = obj_str(body, &["materialName","material_name"]) { sb["materialName"] = json!(v); }
+            if let Some(v) = obj_i64(body, &["parentSnId","parent_sn_id"]) { sb["parentSnId"] = json!(v); }
+            if let Some(v) = obj_str(body, &["parentSnCode","parent_sn_code"]) { sb["parentSnCode"] = json!(v); }
+            let row = insert_row(conn, auth, table, pk, &cols, &sb).await?;
+            items.push(row);
+        }
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "cardId": cid, "generated": n, "items": items }))));
+    }
+    if method == "POST" && segs.is_empty() {
+        let sn_code = obj_str(body, &["snCode","sn_code"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing snCode"))?;
+        let dup = psql_count(conn, "SELECT COUNT(*) FROM pro_sn WHERE tenant_id=$1 AND sn_code=$2 AND COALESCE(del_flag,'0')='0'", &[util::opt(&auth.tenant_id), util::opt(&sn_code)]).await;
+        if dup > 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "snCode already exists")); }
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        b.insert("snCode".into(), json!(sn_code));
+        if obj_i64(body, &["cardId","card_id"]).is_some() {
+            let cid = obj_i64(body, &["cardId","card_id"]).unwrap_or(0);
+            let card = pro_flow_card_get(conn, auth, &&fcols, cid).await?;
+            if obj_i64(body, &["mesWoId","mes_wo_id"]).is_none() { b.insert("mesWoId".into(), card.get("mes_wo_id").cloned().unwrap_or(Value::Null)); }
+            if obj_str(body, &["woNo","wo_no"]).is_none() { b.insert("woNo".into(), card.get("wo_no").cloned().unwrap_or(Value::Null)); }
+            if obj_str(body, &["cardNo","card_no"]).is_none() { b.insert("cardNo".into(), card.get("card_no").cloned().unwrap_or(Value::Null)); }
+            if obj_i64(body, &["materialId","material_id"]).is_none() { b.insert("materialId".into(), card.get("material_id").cloned().unwrap_or(Value::Null)); }
+            if obj_str(body, &["materialCode","material_code"]).is_none() { b.insert("materialCode".into(), card.get("material_code").cloned().unwrap_or(Value::Null)); }
+            if obj_str(body, &["materialName","material_name"]).is_none() { b.insert("materialName".into(), card.get("material_name").cloned().unwrap_or(Value::Null)); }
+        }
+        if b.get("materialId").map(|v| v.is_null()).unwrap_or(true) { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing materialId")); }
+        if obj_str(body, &["snStatus","sn_status"]).is_none() { b.insert("snStatus".into(), json!("IN_PRODUCTION")); }
+        if obj_str(body, &["source"]).is_none() { b.insert("source".into(), json!("MANUAL")); }
+        if obj_i64(body, &["currentStepSeq","current_step_seq"]).is_none() { b.insert("currentStepSeq".into(), json!(0)); }
+        if obj_str(body, &["productionDate","production_date"]).is_none() { b.insert("productionDate".into(), json!("__TODAY__")); }
+        if obj_i64(body, &["identityVersion","identity_version"]).is_none() { b.insert("identityVersion".into(), json!(1)); }
+        if obj_str(body, &["handoffStatus","handoff_status"]).is_none() { b.insert("handoffStatus".into(), json!("NONE")); }
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if is_num(first) && segs.len() == 1 && method == "GET" {
+        return Ok(Json(ApiEnvelope::ok(pro_sn_get(conn, auth, &cols, first.parse().unwrap_or(0)).await?)));
+    }
+    if method == "PUT" && is_num(second) {
+        let sid: i64 = second.parse().unwrap_or(0);
+        let sn = pro_sn_get(conn, auth, &cols, sid).await?;
+        let st = sn.get("sn_status").and_then(Value::as_str).unwrap_or("");
+        let (next, allowed): (&str, bool) = match first {
+            "complete" => ("COMPLETED", st == "IN_PRODUCTION"),
+            "scrap" => ("SCRAPPED", st == "IN_PRODUCTION" || st == "COMPLETED"),
+            "ship" => ("SHIPPED", st == "COMPLETED"),
+            _ => ("", false),
+        };
+        if next.is_empty() { return Err(util::not_found(Locale::Zh, "bill.not_found")); }
+        if !allowed { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("invalid sn status transition from {}", st))); }
+        let mut patch = json!({ "snStatus": next });
+        if let Some(v) = obj_i64(body, &["currentStepSeq","current_step_seq"]) { patch["currentStepSeq"] = json!(v); }
+        if let Some(v) = obj_str(body, &["remark"]) { patch["remark"] = json!(v); }
+        if let Some(v) = obj_str(body, &["handoffStatus","handoff_status"]) { patch["handoffStatus"] = json!(v); }
+        let upd = update_row(conn, auth, table, pk, &cols, second, &patch).await?;
+        return Ok(Json(ApiEnvelope::ok(upd)));
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

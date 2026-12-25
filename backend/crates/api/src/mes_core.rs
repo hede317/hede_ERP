@@ -582,6 +582,8 @@ async fn eq_handle(
         "patrol" => Some(patrol_handle(conn, auth, method, segs, query, body).await),
         "repair" => Some(repair_handle(conn, auth, method, segs, query, body).await),
         "repair-spare" => Some(repair_spare_handle(conn, auth, method, segs, query, body).await),
+        "spare-part" => Some(spare_part_handle(conn, auth, method, segs, query, body).await),
+        "spare-return" => Some(spare_return_handle(conn, auth, method, segs, query, body).await),
         _ => None,
     }
 }
@@ -1917,6 +1919,545 @@ async fn repair_spare_handle(
             }
         }
         return Ok(Json(ApiEnvelope::ok(json!({ "deleted": deleted, "missing": missing }))));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+fn num_json(v: f64) -> Value {
+    serde_json::Number::from_f64(v).map(Value::Number).unwrap_or_else(|| json!(0))
+}
+
+async fn spare_stock_move(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    spare_id: i64,
+    delta: f64,
+    tx_type: &str,
+    ref_type: &str,
+    ref_id: Option<i64>,
+    remark: &str,
+) -> Result<Value, ApiError> {
+    let pcols = load_cols(conn, "eq_spare_part").await?;
+    let spare = fetch_pk(conn, "eq_spare_part", "spare_id", &pcols, &spare_id.to_string(), &auth.tenant_id)
+        .await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let before = spare.get("current_stock").and_then(Value::as_f64).unwrap_or(0.0);
+    let after = before + delta;
+    if after < -0.000001 {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "insufficient spare stock"));
+    }
+    let updated = update_row(
+        conn,
+        auth,
+        "eq_spare_part",
+        "spare_id",
+        &pcols,
+        &spare_id.to_string(),
+        &json!({ "currentStock": num_json(after) }),
+    )
+    .await?;
+    let lcols = load_cols(conn, "eq_spare_stock_log").await?;
+    let log = insert_row(
+        conn,
+        auth,
+        "eq_spare_stock_log",
+        "log_id",
+        &lcols,
+        &json!({
+            "spareId": spare_id,
+            "spareCode": spare.get("spare_code"),
+            "spareName": spare.get("spare_name"),
+            "transactionType": tx_type,
+            "quantity": num_json(delta.abs()),
+            "beforeQty": num_json(before),
+            "afterQty": num_json(after),
+            "refType": ref_type,
+            "refId": ref_id,
+            "operatorId": auth.user_id,
+            "operatorName": auth.user_name,
+            "operateTime": "__NOW__",
+            "remark": remark
+        }),
+    )
+    .await?;
+    let log_id = log.get("log_id").and_then(util::value_as_i64).unwrap_or(0);
+    let scols = load_cols(conn, "eq_spare_erp_sync").await?;
+    let sync = insert_row(
+        conn,
+        auth,
+        "eq_spare_erp_sync",
+        "sync_id",
+        &scols,
+        &json!({
+            "bizKey": format!("SP-{}-{}", spare_id, log_id),
+            "spareId": spare_id,
+            "spareCode": spare.get("spare_code"),
+            "transactionType": tx_type,
+            "quantity": num_json(delta),
+            "refType": ref_type,
+            "refId": ref_id,
+            "logId": log_id,
+            "syncStatus": "PENDING",
+            "retryCount": 0,
+            "remark": remark
+        }),
+    )
+    .await?;
+    Ok(json!({ "spare": updated, "log": log, "erpSync": sync }))
+}
+
+async fn spare_part_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "eq_spare_part";
+    let pk = "spare_id";
+    let cols = load_cols(conn, table).await?;
+    let action = segs.get(1).copied().unwrap_or("");
+    if segs.len() == 2 && action == "list" && method == "GET" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            query,
+            &["spare_code", "spare_name", "spec", "model", "category"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if segs.len() == 2 && action == "export" && method == "POST" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            "pageSize=500",
+            &["spare_code", "spare_name", "spec", "category"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        let total = data.get("total").and_then(Value::as_i64).unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "fileName": "spare-part.csv",
+            "total": total,
+            "items": data.get("items").cloned().unwrap_or_else(|| json!([]))
+        }))));
+    }
+    if method == "GET" && action == "lowStock" && segs.len() == 2 {
+        let items = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_spare_part              WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND COALESCE(safety_stock,0) > 0              AND COALESCE(current_stock,0) <= COALESCE(safety_stock,0) ORDER BY spare_id) t",
+            &[util::opt(&auth.tenant_id)],
+        )
+        .await?;
+        let total = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": total }))));
+    }
+    if method == "GET" && action == "stock-log" && segs.len() == 2 {
+        let lcols = load_cols(conn, "eq_spare_stock_log").await?;
+        let data = list_rows(
+            conn,
+            "eq_spare_stock_log",
+            "log_id",
+            &lcols,
+            query,
+            &["spare_code", "spare_name", "transaction_type", "operator_name"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && action == "stock-log" && segs.len() == 3 && segs[2] == "export" {
+        let lcols = load_cols(conn, "eq_spare_stock_log").await?;
+        let data = list_rows(
+            conn,
+            "eq_spare_stock_log",
+            "log_id",
+            &lcols,
+            "pageSize=500",
+            &["spare_code", "spare_name", "transaction_type"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        let total = data.get("total").and_then(Value::as_i64).unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "fileName": "spare-stock-log.csv",
+            "total": total,
+            "items": data.get("items").cloned().unwrap_or_else(|| json!([]))
+        }))));
+    }
+    if method == "POST" && action == "stock" && segs.len() == 2 {
+        let sid = obj_i64(body, &["spareId", "spare_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing spareId"))?;
+        let qty = body.get("quantity").and_then(Value::as_f64).unwrap_or(0.0);
+        if qty == 0.0 {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "quantity must be non-zero"));
+        }
+        let tt = obj_str(body, &["transactionType", "transaction_type"]).unwrap_or_else(|| "IN".into()).to_uppercase();
+        let delta = match tt.as_str() {
+            "IN" | "RETURN_IN" => qty.abs(),
+            "OUT" | "ISSUE" | "REPAIR_OUT" => -qty.abs(),
+            "ADJUST" => qty,
+            _ => return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "invalid transactionType")),
+        };
+        let ref_id = obj_i64(body, &["refId", "ref_id"]);
+        let res = spare_stock_move(
+            conn,
+            auth,
+            sid,
+            delta,
+            &tt,
+            &obj_str(body, &["refType", "ref_type"]).unwrap_or_else(|| "MANUAL".into()),
+            ref_id,
+            &obj_str(body, &["remark"]).unwrap_or_default(),
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(res)));
+    }
+    if method == "GET" && action == "erp-sync" && segs.len() == 2 {
+        let scols = load_cols(conn, "eq_spare_erp_sync").await?;
+        let data = list_rows(
+            conn,
+            "eq_spare_erp_sync",
+            "sync_id",
+            &scols,
+            query,
+            &["spare_code", "biz_key", "sync_status"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && action == "erp-sync" && segs.len() == 4 && segs[3] == "retry" {
+        let id = segs[2];
+        let scols = load_cols(conn, "eq_spare_erp_sync").await?;
+        let row = fetch_pk(conn, "eq_spare_erp_sync", "sync_id", &scols, id, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let retry = row.get("retry_count").and_then(util::value_as_i64).unwrap_or(0) + 1;
+        let updated = update_row(
+            conn,
+            auth,
+            "eq_spare_erp_sync",
+            "sync_id",
+            &scols,
+            id,
+            &json!({
+                "syncStatus": "SYNCED",
+                "retryCount": retry,
+                "lastPublishTime": "__NOW__",
+                "lastError": null
+            }),
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(updated)));
+    }
+    if method == "POST" && action == "backfill-warehouse" && segs.len() == 2 {
+        let wid = obj_i64(body, &["warehouseId", "warehouse_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing warehouseId"))?;
+        let n = util::exec(
+            conn,
+            "UPDATE eq_spare_part SET warehouse_id=CAST($1 AS bigint), update_by=CAST($2 AS bigint), update_time=now()              WHERE tenant_id=$3 AND COALESCE(del_flag,'0')='0' AND warehouse_id IS NULL",
+            &[util::opt(wid), util::opt(auth.user_id), util::opt(&auth.tenant_id)],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "updated": n, "warehouseId": wid }))));
+    }
+    if method == "POST" && action == "purchase-request" && segs.len() == 2 {
+        let mut rows = Vec::new();
+        if let Some(arr) = body.get("spareIds").and_then(Value::as_array) {
+            for sid in arr {
+                if let Some(id) = util::value_as_i64(sid) {
+                    if let Some(s) = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await? { rows.push(s); }
+                }
+            }
+        } else if let Some(id) = obj_i64(body, &["spareId", "spare_id"]) {
+            if let Some(s) = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await? { rows.push(s); }
+        }
+        if rows.is_empty() {
+            let low = util::rows(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_spare_part                  WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND COALESCE(safety_stock,0) > 0                  AND COALESCE(current_stock,0) <= COALESCE(safety_stock,0) ORDER BY spare_id LIMIT 100) t",
+                &[util::opt(&auth.tenant_id)],
+            )
+            .await?;
+            rows = low;
+        }
+        if rows.is_empty() {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "no low stock spare parts"));
+        }
+        let rcols = load_cols(conn, "pu_purchase_requisition").await?;
+        let req_id = util::next_id(conn, "pu_purchase_requisition", "requisition_id").await?;
+        let req_no = format!("PR-SP-{:06}", req_id);
+        let req = insert_row(
+            conn,
+            auth,
+            "pu_purchase_requisition",
+            "requisition_id",
+            &rcols,
+            &json!({
+                "requisitionId": req_id,
+                "requisitionNo": req_no,
+                "requisitionName": obj_str(body, &["requisitionName", "requisition_name"]).unwrap_or_else(|| "备件补货申请".into()),
+                "applicantId": auth.user_id,
+                "applicantName": auth.user_name,
+                "requisitionDate": "__NOW__",
+                "sourceType": "SPARE_PART",
+                "status": "DRAFT",
+                "remark": obj_str(body, &["remark"]).unwrap_or_default(),
+                "version": 0
+            }),
+        )
+        .await?;
+        let lcols = load_cols(conn, "pu_purchase_requisition_line").await?;
+        let mut lines = Vec::new();
+        for s in rows {
+            let stock = s.get("current_stock").and_then(Value::as_f64).unwrap_or(0.0);
+            let safety = s.get("safety_stock").and_then(Value::as_f64).unwrap_or(0.0);
+            let shortage = (safety - stock).max(1.0);
+            let line_id = util::next_id(&mut *conn, "pu_purchase_requisition_line", "line_id").await?;
+            let line = insert_row(
+                conn,
+                auth,
+                "pu_purchase_requisition_line",
+                "line_id",
+                &lcols,
+                &json!({
+                    "lineId": line_id,
+                    "requisitionId": req_id,
+                    "materialId": s.get("material_id"),
+                    "materialCode": s.get("spare_code"),
+                    "materialName": s.get("spare_name"),
+                    "materialSpec": s.get("spec"),
+                    "unit": s.get("unit"),
+                    "applyQuantity": num_json(shortage),
+                    "shortageQuantity": num_json(shortage),
+                    "sourceType": "SPARE_PART",
+                    "sourceId": s.get("spare_id"),
+                    "attr3": s.get("spare_id")
+                }),
+            )
+            .await?;
+            lines.push(line);
+        }
+        return Ok(Json(ApiEnvelope::ok(json!({ "requisition": req, "lines": lines, "lineCount": lines.len() }))));
+    }
+    if method == "PUT" && segs.len() == 3 && segs[2] == "regenerate-code" {
+        let sid = segs[1];
+        let row = fetch_pk(conn, table, pk, &cols, sid, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let new_code = format!("SP-{:05}", row.get("spare_id").and_then(util::value_as_i64).unwrap_or(0));
+        let updated = update_row(conn, auth, table, pk, &cols, sid, &json!({ "spareCode": new_code })).await?;
+        return Ok(Json(ApiEnvelope::ok(updated)));
+    }
+    if method == "PUT" && segs.len() == 3 && segs[2] == "synchronize-code-snapshots" {
+        let sid = segs[1];
+        let _ = fetch_pk(conn, table, pk, &cols, sid, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let repair_n = util::exec(
+            conn,
+            "UPDATE eq_repair_spare rs SET spare_code=p.spare_code, spare_name=p.spare_name, spec=p.spec, unit=p.unit, update_time=now() FROM eq_spare_part p WHERE rs.spare_id=p.spare_id AND rs.spare_id=CAST($2 AS bigint) AND rs.tenant_id=$1 AND p.tenant_id=$1 AND COALESCE(rs.del_flag,'0')='0'",
+            &[util::opt(&auth.tenant_id), util::opt(sid)],
+        )
+        .await?;
+        let return_n = util::exec(
+            conn,
+            "UPDATE eq_spare_return_line rl SET spare_code=p.spare_code, spare_name=p.spare_name, update_time=now() FROM eq_spare_part p WHERE rl.spare_id=p.spare_id AND rl.spare_id=CAST($2 AS bigint) AND rl.tenant_id=$1 AND p.tenant_id=$1 AND COALESCE(rl.del_flag,'0')='0'",
+            &[util::opt(&auth.tenant_id), util::opt(sid)],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "spareId": sid, "repairSpareUpdated": repair_n, "returnLineUpdated": return_n }))));
+    }
+    if segs.len() == 2 && action.chars().all(|c| c.is_ascii_digit()) && !action.is_empty() {
+        return match method {
+            "GET" => {
+                let row = fetch_pk(conn, table, pk, &cols, action, &auth.tenant_id)
+                    .await?
+                    .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                Ok(Json(ApiEnvelope::ok(row)))
+            }
+            "DELETE" => Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, action).await?))),
+            _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+        };
+    }
+    if segs.len() == 1 {
+        return match method {
+            "POST" => {
+                let mut b = body.as_object().cloned().unwrap_or_default();
+                if obj_str(body, &["spareName", "spare_name"]).is_none() {
+                    return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing spareName"));
+                }
+                if obj_str(body, &["spareCode", "spare_code"]).is_none() {
+                    let nid = util::next_id(conn, table, pk).await?;
+                    b.insert("spareCode".into(), json!(format!("SP-{:05}", nid)));
+                }
+                for (k, v) in [("currentStock", 0.0), ("safetyStock", 0.0), ("unitCost", 0.0)] {
+                    if body.get(k).is_none() {
+                        b.insert(k.into(), num_json(v));
+                    }
+                }
+                let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+                Ok(Json(ApiEnvelope::ok(row)))
+            }
+            "PUT" => {
+                let id = obj_i64(body, &["spareId", "spare_id", "id"])
+                    .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing spareId"))?;
+                Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)))
+            }
+            _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+        };
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn spare_return_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "eq_spare_return";
+    let pk = "return_id";
+    let cols = load_cols(conn, table).await?;
+    let action = segs.get(1).copied().unwrap_or("");
+    if segs.len() == 2 && action == "list" && method == "GET" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            query,
+            &["return_no", "return_type", "status", "remark"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "PUT" && segs.len() == 3 && segs[2] == "confirm" {
+        let id = segs[1];
+        let ret = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if ret.get("status").and_then(Value::as_str) == Some("CONFIRMED") {
+            return Ok(Json(ApiEnvelope::ok(ret)));
+        }
+        if ret.get("status").and_then(Value::as_str).unwrap_or("DRAFT") != "DRAFT" {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "return not DRAFT"));
+        }
+        let lcols = load_cols(conn, "eq_spare_return_line").await?;
+        let lines = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_spare_return_line              WHERE tenant_id=$1 AND return_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY line_id) t",
+            &[util::opt(&auth.tenant_id), util::opt(id)],
+        )
+        .await?;
+        if lines.is_empty() {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "return has no lines"));
+        }
+        let rid_i = id.parse::<i64>().unwrap_or(0);
+        let mut moves = Vec::new();
+        for line in lines {
+            let sid = line.get("spare_id").and_then(util::value_as_i64).unwrap_or(0);
+            let qty = line.get("return_qty").and_then(Value::as_f64).unwrap_or(0.0);
+            if sid <= 0 || qty <= 0.0 {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "invalid return line"));
+            }
+            let mv = spare_stock_move(conn, auth, sid, qty, "RETURN_IN", "SPARE_RETURN", Some(rid_i), &format!("return {}", rid_i)).await?;
+            moves.push(mv);
+        }
+        let version = ret.get("version").and_then(util::value_as_i64).unwrap_or(0) + 1;
+        let updated = update_row(
+            conn,
+            auth,
+            table,
+            pk,
+            &cols,
+            id,
+            &json!({
+                "status": "CONFIRMED",
+                "confirmBy": auth.user_id,
+                "confirmTime": "__NOW__",
+                "version": version
+            }),
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "return": updated, "moves": moves, "lineCount": moves.len() }))));
+    }
+    if segs.len() == 2 && action.chars().all(|c| c.is_ascii_digit()) && !action.is_empty() {
+        return match method {
+            "GET" => {
+                let ret = fetch_pk(conn, table, pk, &cols, action, &auth.tenant_id)
+                    .await?
+                    .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                let lines = util::rows(
+                    conn,
+                    "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_spare_return_line                      WHERE tenant_id=$1 AND return_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY line_id) t",
+                    &[util::opt(&auth.tenant_id), util::opt(action)],
+                )
+                .await?;
+                let n = lines.len();
+                let mut obj = ret.as_object().cloned().unwrap_or_default();
+                obj.insert("lines".into(), Value::Array(lines));
+                obj.insert("lineCount".into(), json!(n));
+                Ok(Json(ApiEnvelope::ok(Value::Object(obj))))
+            }
+            "DELETE" => Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, action).await?))),
+            _ => Err(util::bad(Locale::Zh, "sys.bad_request")),
+        };
+    }
+    if segs.len() == 1 && method == "POST" {
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        let nid = util::next_id(conn, table, pk).await?;
+        if obj_str(body, &["returnNo", "return_no"]).is_none() {
+            b.insert("returnNo".into(), json!(format!("SR-{:06}", nid)));
+        }
+        if obj_str(body, &["returnType", "return_type"]).is_none() {
+            b.insert("returnType".into(), json!("NORMAL"));
+        }
+        if obj_str(body, &["status"]).is_none() {
+            b.insert("status".into(), json!("DRAFT"));
+        }
+        if body.get("version").is_none() {
+            b.insert("version".into(), json!(0));
+        }
+        let items = body.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut total = 0.0;
+        for it in &items {
+            total += it.get("returnQty").or_else(|| it.get("return_qty")).and_then(Value::as_f64).unwrap_or(0.0);
+        }
+        b.insert("totalQty".into(), num_json(total));
+        let ret = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        let rid = ret.get("return_id").and_then(util::value_as_i64).unwrap_or(0);
+        let lcols = load_cols(conn, "eq_spare_return_line").await?;
+        let mut lines = Vec::new();
+        for it in items {
+            let sid = obj_i64(&it, &["spareId", "spare_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing spareId"))?;
+            let qty = it.get("returnQty").or_else(|| it.get("return_qty")).and_then(Value::as_f64).unwrap_or(0.0);
+            if qty <= 0.0 {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "returnQty must be > 0"));
+            }
+            let mut lb = it.as_object().cloned().unwrap_or_default();
+            lb.insert("returnId".into(), json!(rid));
+            lb.insert("spareId".into(), json!(sid));
+            lb.insert("returnQty".into(), num_json(qty));
+            lines.push(insert_row(conn, auth, "eq_spare_return_line", "line_id", &lcols, &Value::Object(lb)).await?);
+        }
+        return Ok(Json(ApiEnvelope::ok(json!({ "return": ret, "lines": lines, "lineCount": lines.len() }))));
+    }
+    if segs.len() == 1 && method == "PUT" {
+        let id = obj_i64(body, &["returnId", "return_id", "id"])
+            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing returnId"))?;
+        let row = update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

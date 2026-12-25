@@ -3360,6 +3360,21 @@ async fn flash_handle(
     if res == "content" {
         return flash_asset_handle(conn, auth, method, rest, query, body, false).await;
     }
+    if res == "test-item" {
+        return flash_test_item_handle(conn, auth, method, rest, query, body).await;
+    }
+    if res == "test-record" {
+        return flash_test_record_handle(conn, auth, method, rest, query, body).await;
+    }
+    if res == "flash" {
+        return flash_exec_handle(conn, auth, method, rest, query, body).await;
+    }
+    if res == "pool" {
+        return flash_pool_handle(conn, auth, method, rest, query, body).await;
+    }
+    if res == "report" {
+        return flash_report_handle(conn, auth, method, rest, query, body).await;
+    }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
 }
 
@@ -3518,4 +3533,339 @@ async fn flash_asset_create(
     b.insert("isDefault".into(), json!("f"));
     let row = insert_row(conn, auth, table, pk, cols, &Value::Object(b)).await?;
     Ok(Json(ApiEnvelope::ok(row)))
+}
+
+
+async fn flash_test_item_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let table = "mes_test_item";
+    let pk = "test_item_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["item_code", "item_name", "data_type"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "by-material" {
+        let mid = qp(query, "materialId");
+        let items = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM mes_test_item WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND ($2 = '' OR material_id=CAST($2 AS bigint)) ORDER BY COALESCE(sort_order,0), test_item_id) t",
+            &[util::opt(&auth.tenant_id), util::opt(&mid)],
+        ).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if segs.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        for (k, ks) in [("item_code", vec!["itemCode","item_code"]), ("item_name", vec!["itemName","item_name"]), ("data_type", vec!["dataType","data_type"])] {
+            if obj_str(body, &ks).filter(|s| !s.is_empty()).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("missing {}", k))); }
+        }
+        if obj_i64(body, &["materialId","material_id"]).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing materialId")); }
+        if obj_i64(body, &["contentRefId","content_ref_id"]).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing contentRefId")); }
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        if obj_str(body, &["isRequired","is_required"]).is_none() { b.insert("isRequired".into(), json!("1")); }
+        if obj_i64(body, &["sortOrder","sort_order"]).is_none() { b.insert("sortOrder".into(), json!(0)); }
+        return Ok(Json(ApiEnvelope::ok(insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?)));
+    }
+    if method == "PUT" && segs.is_empty() {
+        let id = obj_i64(body, &["testItemId","test_item_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing testItemId"))?;
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn flash_create_test_record(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value, default_mode: &str,
+) -> Result<Value, ApiError> {
+    let table = "mes_test_record";
+    let pk = "test_record_id";
+    let cols = load_cols(conn, table).await?;
+    let sn_id = obj_i64(body, &["snId","sn_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing snId"))?;
+    let wo = obj_i64(body, &["mesWoId","mes_wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing mesWoId"))?;
+    let sn = obj_str(body, &["snCode","sn_code"]).unwrap_or_else(|| format!("SN-{}", sn_id));
+    let item_id = obj_i64(body, &["testItemId","test_item_id"]).unwrap_or(0);
+    let (mut code, mut name, mut dtype) = (
+        obj_str(body, &["itemCode","item_code"]),
+        obj_str(body, &["itemName","item_name"]),
+        obj_str(body, &["dataType","data_type"]),
+    );
+    let mut item_row: Option<Value> = None;
+    if item_id > 0 {
+        let icols = load_cols(conn, "mes_test_item").await?;
+        item_row = fetch_pk(conn, "mes_test_item", "test_item_id", &icols, &item_id.to_string(), &auth.tenant_id).await?;
+        if let Some(item) = &item_row {
+            if code.is_none() { code = item.get("item_code").and_then(Value::as_str).map(String::from); }
+            if name.is_none() { name = item.get("item_name").and_then(Value::as_str).map(String::from); }
+            if dtype.is_none() { dtype = item.get("data_type").and_then(Value::as_str).map(String::from); }
+        }
+    }
+    let item_unit = item_row.as_ref().and_then(|x| x.get("unit")).and_then(Value::as_str).map(String::from);
+    let item_lo = item_row.as_ref().and_then(|x| x.get("lower_limit")).filter(|v| !v.is_null()).cloned();
+    let item_hi = item_row.as_ref().and_then(|x| x.get("upper_limit")).filter(|v| !v.is_null()).cloned();
+    let item_target = item_row.as_ref().and_then(|x| x.get("target_value")).filter(|v| !v.is_null()).cloned();
+    let code = code.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing testItemId or itemCode"))?;
+    let name = name.unwrap_or_else(|| code.clone());
+    let dtype = dtype.unwrap_or_else(|| "NUMBER".into());
+    let nid = match obj_i64(body, &["testRecordId","test_record_id"]) { Some(v) => v, None => util::next_id(&mut *conn, table, pk).await? };
+    let test_no = obj_str(body, &["testNo","test_no"]).unwrap_or_else(|| format!("TR-{:06}", nid));
+    let result = obj_str(body, &["result"]).unwrap_or_else(|| "PENDING".into());
+    let row = insert_row(conn, auth, table, pk, &cols, &json!({
+        "testRecordId": nid, "testNo": test_no, "snId": sn_id, "snCode": sn, "mesWoId": wo,
+        "woNo": obj_str(body, &["woNo","wo_no"]), "cardId": obj_i64(body, &["cardId","card_id"]),
+        "stepRecordId": obj_i64(body, &["stepRecordId","step_record_id"]), "processId": obj_i64(body, &["processId","process_id"]),
+        "processCode": obj_str(body, &["processCode","process_code"]), "processName": obj_str(body, &["processName","process_name"]),
+        "contentRefId": obj_i64(body, &["contentRefId","content_ref_id"]), "contentVersion": obj_str(body, &["contentVersion","content_version"]),
+        "testItemId": item_id, "itemCode": code, "itemName": name, "dataType": dtype,
+        "unit": obj_str(body, &["unit"]).or(item_unit), "numericValue": body.get("numericValue"), "textValue": obj_str(body, &["textValue","text_value"]),
+        "upperLimit": body.get("upperLimit").or_else(|| body.get("upper_limit")).cloned().or(item_hi), "lowerLimit": body.get("lowerLimit").or_else(|| body.get("lower_limit")).cloned().or(item_lo),
+        "targetValue": body.get("targetValue").or_else(|| body.get("target_value")).cloned().or(item_target), "passEnum": obj_str(body, &["passEnum","pass_enum"]),
+        "result": result, "testerId": auth.user_id, "testerName": auth.user_name,
+        "equipmentId": obj_i64(body, &["equipmentId","equipment_id"]), "equipmentCode": obj_str(body, &["equipmentCode","equipment_code"]),
+        "testMode": obj_str(body, &["testMode","test_mode"]).unwrap_or_else(|| default_mode.into()), "testTime": "__NOW__", "remark": obj_str(body, &["remark"])
+    })).await?;
+    Ok(row)
+}
+
+async fn flash_test_record_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let table = "mes_test_record";
+    let pk = "test_record_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["test_no", "sn_code", "item_code", "item_name", "result"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "summary" {
+        let items = util::rows(
+            conn, "SELECT row_to_json(t)::text FROM (SELECT COALESCE(NULLIF(result,''),'PENDING') AS result, COUNT(*)::bigint AS cnt FROM mes_test_record WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' GROUP BY 1) t",
+            &[util::opt(&auth.tenant_id)],
+        ).await?;
+        let mut total = 0i64; let mut passed = 0i64; let mut failed = 0i64; let mut pending = 0i64;
+        for x in &items {
+            let c = x.get("cnt").and_then(util::value_as_i64).unwrap_or(0); let r = x.get("result").and_then(Value::as_str).unwrap_or("");
+            total += c; if r == "PASS" { passed += c; } else if r == "FAIL" { failed += c; } else if r == "PENDING" { pending += c; }
+        }
+        let rate = if total > 0 { round4(passed as f64 * 100.0 / total as f64) } else { 0.0 };
+        return Ok(Json(ApiEnvelope::ok(json!({ "total": total, "passed": passed, "failed": failed, "pending": pending, "passRate": rate, "byResult": items }))));
+    }
+    if method == "GET" && first == "test-no" && segs.len() == 2 {
+        let items = util::rows(
+            conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM mes_test_record WHERE tenant_id=$1 AND test_no=$2 AND COALESCE(del_flag,'0')='0' ORDER BY test_record_id LIMIT 100) t",
+            &[util::opt(&auth.tenant_id), util::opt(segs[1])],
+        ).await?;
+        let n = items.len();
+        if n == 0 { return Err(util::not_found(Locale::Zh, "bill.not_found")); }
+        return Ok(Json(ApiEnvelope::ok(json!({ "testNo": segs[1], "items": items, "total": n }))));
+    }
+    if method == "POST" && first == "begin" {
+        let row = flash_create_test_record(conn, auth, body, "MANUAL").await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "POST" && first == "report" {
+        let rid = obj_i64(body, &["testRecordId","test_record_id"]);
+        let row = if let Some(id) = rid {
+            let cur = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let result = obj_str(body, &["result"]).unwrap_or_else(|| {
+                let nv = body.get("numericValue").and_then(Value::as_f64).or_else(|| cur.get("numeric_value").and_then(Value::as_f64));
+                let lo = cur.get("lower_limit").and_then(Value::as_f64); let hi = cur.get("upper_limit").and_then(Value::as_f64);
+                match nv { Some(v) => { if lo.map(|l| v < l).unwrap_or(false) || hi.map(|h| v > h).unwrap_or(false) { "FAIL".into() } else { "PASS".into() } } None => "PASS".into() }
+            });
+            let mut patch = json!({ "result": result, "testTime": "__NOW__", "testerId": auth.user_id, "testerName": auth.user_name });
+            if let Some(o) = patch.as_object_mut() {
+                if let Some(v) = body.get("numericValue").or_else(|| body.get("numeric_value")) { o.insert("numericValue".into(), v.clone()); }
+                if let Some(v) = obj_str(body, &["textValue","text_value"]) { o.insert("textValue".into(), json!(v)); }
+                if let Some(v) = obj_str(body, &["remark"]) { o.insert("remark".into(), json!(v)); }
+            }
+            update_row(conn, auth, table, pk, &cols, &id.to_string(), &patch).await?
+        } else {
+            let mut b = body.as_object().cloned().unwrap_or_default();
+            if obj_str(body, &["result"]).is_none() { b.insert("result".into(), json!("PASS")); }
+            flash_create_test_record(conn, auth, &Value::Object(b), "MANUAL").await?
+        };
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if segs.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn flash_create_flash_record(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value, default_mode: &str,
+) -> Result<Value, ApiError> {
+    let table = "mes_flash_record";
+    let pk = "flash_record_id";
+    let cols = load_cols(conn, table).await?;
+    let sn_id = obj_i64(body, &["snId","sn_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing snId"))?;
+    let wo = obj_i64(body, &["mesWoId","mes_wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing mesWoId"))?;
+    let sn = obj_str(body, &["snCode","sn_code"]).unwrap_or_else(|| format!("SN-{}", sn_id));
+    let result = obj_str(body, &["result"]).unwrap_or_else(|| "PENDING".into());
+    let nid = match obj_i64(body, &["flashRecordId","flash_record_id"]) { Some(v) => v, None => util::next_id(&mut *conn, table, pk).await? };
+    let row = insert_row(conn, auth, table, pk, &cols, &json!({
+        "flashRecordId": nid, "flashNo": obj_str(body, &["flashNo","flash_no"]).unwrap_or_else(|| format!("FL-{:06}", nid)),
+        "flashTypeId": obj_i64(body, &["flashTypeId","flash_type_id"]), "flashTypeCode": obj_str(body, &["flashTypeCode","flash_type_code"]),
+        "snId": sn_id, "snCode": sn, "mesWoId": wo, "woNo": obj_str(body, &["woNo","wo_no"]),
+        "cardId": obj_i64(body, &["cardId","card_id"]), "stepRecordId": obj_i64(body, &["stepRecordId","step_record_id"]),
+        "processId": obj_i64(body, &["processId","process_id"]), "processCode": obj_str(body, &["processCode","process_code"]), "processName": obj_str(body, &["processName","process_name"]),
+        "contentRefType": obj_str(body, &["contentRefType","content_ref_type"]), "contentRefId": obj_i64(body, &["contentRefId","content_ref_id"]),
+        "contentVersion": obj_str(body, &["contentVersion","content_version"]), "contentPayload": obj_str(body, &["contentPayload","content_payload"]),
+        "contentChecksum": obj_str(body, &["contentChecksum","content_checksum"]), "equipmentId": obj_i64(body, &["equipmentId","equipment_id"]),
+        "equipmentCode": obj_str(body, &["equipmentCode","equipment_code"]), "operatorId": auth.user_id, "operatorName": auth.user_name,
+        "flashTime": "__NOW__", "result": result, "failReason": obj_str(body, &["failReason","fail_reason"]),
+        "retryCount": obj_i64(body, &["retryCount","retry_count"]).unwrap_or(0),
+        "flashMode": obj_str(body, &["flashMode","flash_mode"]).unwrap_or_else(|| default_mode.into()), "remark": obj_str(body, &["remark"])
+    })).await?;
+    Ok(row)
+}
+
+async fn flash_exec_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let table = "mes_flash_record";
+    let pk = "flash_record_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["flash_no", "sn_code", "wo_no", "result", "equipment_code"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "pending" {
+        let data = list_rows(conn, table, pk, &cols, "pageSize=500", &[], &[("result", "PENDING".into()), ("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "sn-options" {
+        let items = util::rows(
+            conn, "SELECT row_to_json(t)::text FROM (SELECT DISTINCT sn_id, sn_code FROM mes_flash_record WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' ORDER BY sn_id LIMIT 500) t",
+            &[util::opt(&auth.tenant_id)],
+        ).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if method == "POST" && first == "confirm" {
+        let rid = obj_i64(body, &["flashRecordId","flash_record_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing flashRecordId"))?;
+        let cur = fetch_pk(conn, table, pk, &cols, &rid.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let result = obj_str(body, &["result"]).unwrap_or_else(|| cur.get("result").and_then(Value::as_str).unwrap_or("PASS").to_string());
+        let patch = json!({ "result": result, "failReason": obj_str(body, &["failReason","fail_reason"]), "flashTime": "__NOW__", "operatorId": auth.user_id, "operatorName": auth.user_name });
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &rid.to_string(), &patch).await?)));
+    }
+    if method == "POST" && segs.is_empty() {
+        let row = flash_create_flash_record(conn, auth, body, "MANUAL").await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "PUT" && segs.is_empty() {
+        let id = obj_i64(body, &["flashRecordId","flash_record_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing flashRecordId"))?;
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+    }
+    if segs.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn flash_pool_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let table = "mes_resource_pool";
+    let pk = "pool_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["pool_code", "pool_name", "resource_type", "source"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && first == "allocate" {
+        let pid = obj_i64(body, &["poolId","pool_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing poolId"))?;
+        let count = obj_i64(body, &["count","quantity"]).unwrap_or(1).max(1);
+        let cur = fetch_pk(conn, table, pk, &cols, &pid.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let total = cur.get("total_count").and_then(util::value_as_i64).unwrap_or(0);
+        let used = cur.get("used_count").and_then(util::value_as_i64).unwrap_or(0);
+        if total - used < count { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "insufficient pool resources")); }
+        let row = update_row(conn, auth, table, pk, &cols, &pid.to_string(), &json!({ "usedCount": used + count })).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "pool": row, "allocated": count, "remaining": total - used - count }))));
+    }
+    if segs.len() == 2 && first == "import" && method == "POST" {
+        let pid = segs[1];
+        let cur = fetch_pk(conn, table, pk, &cols, pid, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let add = obj_i64(body, &["count","quantity"]).unwrap_or(1).max(1);
+        let total = cur.get("total_count").and_then(util::value_as_i64).unwrap_or(0) + add;
+        let row = update_row(conn, auth, table, pk, &cols, pid, &json!({ "totalCount": total })).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "pool": row, "imported": add, "totalCount": total }))));
+    }
+    if segs.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        for (k, ks) in [("pool_code", vec!["poolCode","pool_code"]), ("pool_name", vec!["poolName","pool_name"]), ("resource_type", vec!["resourceType","resource_type"])] {
+            if obj_str(body, &ks).filter(|s| !s.is_empty()).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("missing {}", k))); }
+        }
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        if obj_str(body, &["allocStrategy","alloc_strategy"]).is_none() { b.insert("allocStrategy".into(), json!("FIFO")); }
+        if obj_str(body, &["status"]).is_none() { b.insert("status".into(), json!("ENABLED")); }
+        if obj_i64(body, &["usedCount","used_count"]).is_none() { b.insert("usedCount".into(), json!(0)); }
+        if obj_i64(body, &["totalCount","total_count"]).is_none() { b.insert("totalCount".into(), json!(0)); }
+        return Ok(Json(ApiEnvelope::ok(insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?)));
+    }
+    if method == "PUT" && segs.is_empty() {
+        let id = obj_i64(body, &["poolId","pool_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing poolId"))?;
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn flash_report_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    if method == "POST" && first == "flash" && second == "auto" {
+        let row = flash_create_flash_record(conn, auth, body, "AUTO").await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "generated": true, "record": row }))));
+    }
+    if method == "POST" && first == "test" && second == "auto" {
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        if obj_str(body, &["result"]).is_none() { b.insert("result".into(), json!("PASS")); }
+        let row = flash_create_test_record(conn, auth, &Value::Object(b), "AUTO").await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "generated": true, "record": row }))));
+    }
+    if method == "GET" && first == "station" && second == "pending" {
+        let cols = load_cols(conn, "mes_flash_record").await?;
+        let data = list_rows(conn, "mes_flash_record", "flash_record_id", &cols, "pageSize=500", &[], &[("result", "PENDING".into()), ("__tenant__", auth.tenant_id.clone())]).await?;
+        let mut stations: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+        for x in data.get("items").and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or(&[]) {
+            let k = x.get("equipment_code").and_then(Value::as_str).unwrap_or("UNASSIGNED").to_string();
+            *stations.entry(k).or_insert(0) += 1;
+        }
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": data.get("items").cloned().unwrap_or_else(|| json!([])), "total": data.get("total"), "stations": stations }))));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

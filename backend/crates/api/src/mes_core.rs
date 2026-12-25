@@ -563,6 +563,7 @@ pub async fn maybe(
     match segs[0] {
         "eq" => eq_handle(&mut conn, auth, method, &segs[1..], query, body).await,
         "dhr" => Some(dhr_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "dc" => Some(dc_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         _ => None,
     }
 }
@@ -3146,6 +3147,197 @@ async fn dhr_handle(
             let row = update_row(conn, auth, table, pk, &cols, first, &patch).await?;
             return Ok(Json(ApiEnvelope::ok(row)));
         }
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+async fn dc_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    if first == "collection-point" {
+        let table = "dc_collection_point";
+        let pk = "point_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && second == "list" && segs.len() == 2 {
+            let data = list_rows(conn, table, pk, &cols, query, &["point_code", "point_name", "point_type", "unit"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if segs.len() == 2 && second.chars().all(|c| c.is_ascii_digit()) && !second.is_empty() {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, second, &auth.tenant_id).await?
+                    .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                let d = delete_row(conn, auth, table, pk, &cols, second).await?;
+                return Ok(Json(ApiEnvelope::ok(d)));
+            }
+        }
+        if segs.len() == 1 && method == "POST" {
+            let code = obj_str(body, &["pointCode", "point_code"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing pointCode"))?;
+            let name = obj_str(body, &["pointName", "point_name"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing pointName"))?;
+            let ptype = obj_str(body, &["pointType", "point_type"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing pointType"))?;
+            let mut b = body.as_object().cloned().unwrap_or_default();
+            b.insert("pointCode".into(), json!(code));
+            b.insert("pointName".into(), json!(name));
+            b.insert("pointType".into(), json!(ptype));
+            if obj_str(body, &["status"]).is_none() { b.insert("status".into(), json!("ACTIVE")); }
+            if obj_str(body, &["dataType", "data_type"]).is_none() { b.insert("dataType".into(), json!("NUMBER")); }
+            let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if segs.len() == 1 && method == "PUT" {
+            let id = obj_i64(body, &["pointId", "point_id", "id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing pointId"))?;
+            let row = update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if first == "data-record" {
+        let table = "dc_data_record";
+        let pk = "record_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && second == "list" && segs.len() == 2 {
+            let data = list_rows(conn, table, pk, &cols, query, &["point_code", "property_code", "batch_code", "sn_code"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "GET" && segs.len() == 2 && second.chars().all(|c| c.is_ascii_digit()) && !second.is_empty() {
+            let row = fetch_pk(conn, table, pk, &cols, second, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "POST" && segs.len() == 1 {
+            let pid = obj_i64(body, &["pointId", "point_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing pointId"))?;
+            let pcols = load_cols(conn, "dc_collection_point").await?;
+            let point = fetch_pk(conn, "dc_collection_point", "point_id", &pcols, &pid.to_string(), &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let mut b = body.as_object().cloned().unwrap_or_default();
+            b.insert("pointId".into(), json!(pid));
+            if obj_str(body, &["pointCode", "point_code"]).is_none() {
+                b.insert("pointCode".into(), point.get("point_code").cloned().unwrap_or(Value::Null));
+            }
+            if obj_str(body, &["propertyCode", "property_code"]).is_none() {
+                b.insert("propertyCode".into(), point.get("iot_property_code").cloned().unwrap_or(Value::Null));
+            }
+            if body.get("equipmentId").is_none() && body.get("equipment_id").is_none() && point.get("equipment_id").map(|v| !v.is_null()).unwrap_or(false) {
+                b.insert("equipmentId".into(), point.get("equipment_id").cloned().unwrap_or(Value::Null));
+            }
+            if obj_str(body, &["collectTime", "collect_time"]).is_none() {
+                b.insert("collectTime".into(), json!("__NOW__"));
+            }
+            if obj_str(body, &["source"]).is_none() { b.insert("source".into(), json!("MANUAL")); }
+            if obj_str(body, &["dataQuality", "data_quality"]).is_none() { b.insert("dataQuality".into(), json!("GOOD")); }
+            if let Some(bid) = obj_i64(body, &["contextBindingId", "context_binding_id"]) {
+                let ccols = load_cols(conn, "dc_execution_context").await?;
+                let bind = fetch_pk(conn, "dc_execution_context", "binding_id", &ccols, &bid.to_string(), &auth.tenant_id).await?
+                    .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                if bind.get("valid_to").map(|v| !v.is_null()).unwrap_or(false) {
+                    return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "execution context binding already closed"));
+                }
+                b.insert("contextState".into(), json!("BOUND"));
+                b.insert("contextBindingId".into(), json!(bid));
+                for (k, sk) in [("batchCode","batch_code"),("snCode","sn_code")] {
+                    if obj_str(body, &[k, sk]).is_none() {
+                        if let Some(v) = bind.get(sk) { if !v.is_null() { b.insert(k.into(), v.clone()); } }
+                    }
+                }
+            }
+            let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if first == "execution-context" {
+        if method == "GET" && segs.len() == 1 {
+            let ccols = load_cols(conn, "dc_execution_context").await?;
+            let mut q = query.to_string();
+            if !q.contains("pageSize") && !q.is_empty() { q.push('&'); }
+            if !q.contains("pageSize") { q.push_str("pageSize=500"); }
+            let data = list_rows(conn, "dc_execution_context", "binding_id", &ccols, &q, &["command_id"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            let include_closed = qp(query, "includeClosed") == "true";
+            let bid = qp(query, "bindingId");
+            let pid = qp(query, "pointId");
+            let eid = qp(query, "equipmentId");
+            let mut items = data.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+            items.retain(|x| {
+                (include_closed || x.get("valid_to").map(|v| v.is_null()).unwrap_or(true))
+                    && (bid.is_empty() || x.get("binding_id").map(|v| v.to_string().trim_matches('"') == bid).unwrap_or(false))
+                    && (pid.is_empty() || x.get("point_id").and_then(util::value_as_i64).map(|v| v.to_string() == pid).unwrap_or(false))
+                    && (eid.is_empty() || x.get("equipment_id").and_then(util::value_as_i64).map(|v| v.to_string() == eid).unwrap_or(false))
+            });
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+        }
+        if method == "POST" && segs.len() == 1 {
+            let pid = obj_i64(body, &["pointId", "point_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing pointId"))?;
+            let eid = obj_i64(body, &["equipmentId", "equipment_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentId"))?;
+            let wo = obj_i64(body, &["mesWoId", "mes_wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing mesWoId"))?;
+            let card = obj_i64(body, &["cardId", "card_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing cardId"))?;
+            let step = obj_i64(body, &["stepRecordId", "step_record_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing stepRecordId"))?;
+            let pcols = load_cols(conn, "dc_collection_point").await?;
+            let point = fetch_pk(conn, "dc_collection_point", "point_id", &pcols, &pid.to_string(), &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if point.get("equipment_id").and_then(util::value_as_i64).map(|v| v != eid).unwrap_or(false) {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "point equipment mismatch"));
+            }
+            let bid = obj_i64(body, &["bindingId", "binding_id"]).unwrap_or(util::next_id(&mut *conn, "dc_execution_context", "binding_id").await?);
+            util::exec(conn, "UPDATE dc_execution_context SET valid_to=now() WHERE tenant_id=$1 AND point_id=CAST($2 AS bigint) AND valid_to IS NULL", &[util::opt(&auth.tenant_id), util::opt(pid)]).await?;
+            let ccols = load_cols(conn, "dc_execution_context").await?;
+            let payload = obj_str(body, &["commandPayload", "command_payload"]).unwrap_or_else(|| body.to_string());
+            let row = insert_row(
+                conn, auth, "dc_execution_context", "binding_id", &ccols,
+                &json!({
+                    "bindingId": bid,
+                    "commandId": obj_str(body, &["commandId", "command_id"]).unwrap_or_else(|| format!("CTX-{}", bid)),
+                    "commandPayload": payload,
+                    "pointId": pid,
+                    "equipmentId": eid,
+                    "mesWoId": wo,
+                    "cardId": card,
+                    "stepRecordId": step,
+                    "validFrom": "__NOW__",
+                    "validTo": null,
+                    "batchCode": obj_str(body, &["batchCode", "batch_code"]),
+                    "snCode": obj_str(body, &["snCode", "sn_code"])
+                }),
+            ).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "POST" && segs.len() == 3 && segs[2] == "close" {
+            let bid = segs[1];
+            let ccols = load_cols(conn, "dc_execution_context").await?;
+            let cur = fetch_pk(conn, "dc_execution_context", "binding_id", &ccols, bid, &auth.tenant_id).await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if cur.get("valid_to").map(|v| !v.is_null()).unwrap_or(false) {
+                return Ok(Json(ApiEnvelope::ok(json!({ "binding": cur, "closed": false, "alreadyClosed": true }))));
+            }
+            let updated = update_row(conn, auth, "dc_execution_context", "binding_id", &ccols, bid, &json!({ "validTo": "__NOW__" })).await?;
+            let clcols = load_cols(conn, "dc_execution_context_close").await?;
+            let cid = util::next_id(&mut *conn, "dc_execution_context_close", "close_id").await?;
+            let reason = obj_str(body, &["reason"]).unwrap_or_else(|| "CLOSED".into());
+            let close = insert_row(
+                conn, auth, "dc_execution_context_close", "close_id", &clcols,
+                &json!({
+                    "closeId": cid,
+                    "commandId": format!("CLOSE-{}", cid),
+                    "commandPayload": json!({"bindingId": bid, "reason": reason}).to_string(),
+                    "bindingId": bid.parse::<i64>().unwrap_or(0),
+                    "closedAt": "__NOW__",
+                    "reason": reason,
+                    "createdAt": "__NOW__"
+                }),
+            ).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "binding": updated, "close": close, "closed": true }))));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

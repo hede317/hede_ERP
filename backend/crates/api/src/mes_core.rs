@@ -77,6 +77,7 @@ fn cast_type(dt: &str) -> &str {
     match dt {
         "ARRAY" => "text[]",
         "USER-DEFINED" => "text",
+        "character" => "text",
         other => other,
     }
 }
@@ -565,6 +566,8 @@ pub async fn maybe(
         "dhr" => Some(dhr_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "dc" => Some(dc_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "flash" => Some(flash_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "label" => Some(label_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "lt" => Some(lt_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         _ => None,
     }
 }
@@ -3868,4 +3871,511 @@ async fn flash_report_handle(
         return Ok(Json(ApiEnvelope::ok(json!({ "items": data.get("items").cloned().unwrap_or_else(|| json!([])), "total": data.get("total"), "stations": stations }))));
     }
     Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+async fn md5_of(conn: &mut sqlx::PgConnection, s: &str) -> String {
+    util::rows(conn, "SELECT to_json(md5($1::text))::text", &[util::opt(s)]).await.ok()
+        .and_then(|v| v.first().and_then(Value::as_str).map(String::from)).unwrap_or_default()
+}
+
+async fn label_create_print(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, template: &Value, subject: &Value,
+    print_source: &str, original_log_id: Option<i64>, reprint_reason: Option<String>,
+) -> Result<Value, ApiError> {
+    let tcols = load_cols(conn, "mes_label_template").await?;
+    let lcols = load_cols(conn, "mes_label_print_log").await?;
+    let kcols = load_cols(conn, "mes_label_print_task").await?;
+    let tid = template.get("template_id").and_then(util::value_as_i64).unwrap_or(0);
+    let tcode = template.get("template_code").and_then(Value::as_str).unwrap_or("").to_string();
+    let tcontent = template.get("content").and_then(Value::as_str).unwrap_or("").to_string();
+    let host = template.get("printer_host").and_then(Value::as_str).map(String::from);
+    let port = template.get("printer_port").and_then(util::value_as_i64).unwrap_or(9100) as i32;
+    let rev = template.get("template_revision").and_then(util::value_as_i64).unwrap_or(1);
+    let stype = obj_str(subject, &["subjectType","subject_type"]).unwrap_or_else(|| "SN".into());
+    let sid = obj_i64(subject, &["subjectId","subject_id"]).unwrap_or(0);
+    let scode = obj_str(subject, &["subjectCode","subject_code"]).unwrap_or_default();
+    let payload = tcontent.replace("{sn}", &scode).replace("{SN}", &scode).replace("{lot}", &scode).replace("{subject}", &scode);
+    let fingerprint = md5_of(conn, &format!("{}|{}|{}|{}|{}", tid, stype, scode, print_source, original_log_id.unwrap_or(0))).await;
+    let log_id = util::next_id(&mut *conn, "mes_label_print_log", "log_id").await?;
+    let task_id = util::next_id(&mut *conn, "mes_label_print_task", "task_id").await?;
+    let snapshot = json!({ "templateId": tid, "templateCode": tcode, "templateRevision": rev, "content": tcontent, "subjectType": stype, "subjectId": sid, "subjectCode": scode }).to_string();
+    let content_hash = md5_of(conn, &tcontent).await;
+    let payload_hash = md5_of(conn, &payload).await;
+    let snapshot_hash = md5_of(conn, &snapshot).await;
+    let log = insert_row(conn, auth, "mes_label_print_log", "log_id", &lcols, &json!({
+        "logId": log_id, "snId": if stype == "SN" { Some(sid) } else { None }, "snCode": if stype == "SN" { Some(scode.clone()) } else { None },
+        "templateId": tid, "templateCode": tcode, "printerHost": host, "printerPort": port, "printTime": "__NOW__", "result": "SUCCESS",
+        "printSource": print_source, "operatorId": auth.user_id, "operatorName": auth.user_name, "templateRevision": rev,
+        "originalPrintLogId": original_log_id, "templateSnapshot": tcontent.clone(), "fieldSnapshot": json!({ "subjectCode": scode, "subjectType": stype }).to_string(),
+        "renderedPayload": payload.clone(), "contentHash": content_hash, "payloadHash": payload_hash,
+        "payloadCharset": "UTF-8", "snapshotMode": "FROZEN", "reprintReason": reprint_reason, "subjectType": stype,
+        "subjectId": sid, "subjectCode": scode, "remark": obj_str(subject, &["remark"])
+    })).await?;
+    let task = insert_row(conn, auth, "mes_label_print_task", "task_id", &kcols, &json!({
+        "taskId": task_id, "taskKey": fingerprint.clone(), "requestFingerprint": fingerprint, "snId": if stype == "SN" { Some(sid) } else { None },
+        "templateId": tid, "templateRevision": rev, "printSource": print_source, "originalPrintLogId": original_log_id,
+        "reprintReason": reprint_reason, "frozenRecord": snapshot.clone(), "recordHash": snapshot_hash,
+        "status": "SUCCESS", "attemptCount": 1, "completedAt": "__NOW__", "subjectType": stype, "subjectId": sid, "subjectCode": scode
+    })).await?;
+    Ok(json!({ "task": task, "log": log }))
+}
+
+async fn label_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let sub = segs.first().copied().unwrap_or("");
+    let rest = if segs.is_empty() { &segs[..] } else { &segs[1..] };
+    let ttable = "mes_label_template";
+    let tpk = "template_id";
+    let tcols = load_cols(conn, ttable).await?;
+    if sub != "template" {
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    let first = rest.first().copied().unwrap_or("");
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, ttable, tpk, &tcols, query, &["template_code", "template_name", "label_type"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "subject-history" {
+        let cols = load_cols(conn, "mes_label_print_log").await?;
+        let data = list_rows(conn, "mes_label_print_log", "log_id", &cols, query, &["subject_code", "sn_code", "template_code"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && first == "print-subject" {
+        let tid = obj_i64(body, &["templateId","template_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing templateId"))?;
+        let t = fetch_pk(conn, ttable, tpk, &tcols, &tid.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if t.get("enabled").and_then(Value::as_str) == Some("N") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "template disabled")); }
+        let out = label_create_print(conn, auth, &t, body, "MANUAL", None, None).await?;
+        return Ok(Json(ApiEnvelope::ok(out)));
+    }
+    if method == "POST" && first == "subject-reprint" {
+        let tid = obj_i64(body, &["templateId","template_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing templateId"))?;
+        let t = fetch_pk(conn, ttable, tpk, &tcols, &tid.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let orig = obj_i64(body, &["originalPrintLogId","original_print_log_id"]);
+        let out = label_create_print(conn, auth, &t, body, "REPRINT", orig, obj_str(body, &["reprintReason","reprint_reason","reason"])).await?;
+        return Ok(Json(ApiEnvelope::ok(out)));
+    }
+    if method == "POST" && first == "reprint" {
+        let lid = obj_i64(body, &["logId","log_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing logId"))?;
+        let lcols = load_cols(conn, "mes_label_print_log").await?;
+        let orig = fetch_pk(conn, "mes_label_print_log", "log_id", &lcols, &lid.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let tid = orig.get("template_id").and_then(util::value_as_i64).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing templateId"))?;
+        let t = fetch_pk(conn, ttable, tpk, &tcols, &tid.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let subj = json!({ "subjectType": orig.get("subject_type").and_then(Value::as_str).unwrap_or("SN"), "subjectId": orig.get("subject_id").and_then(util::value_as_i64).unwrap_or(0), "subjectCode": orig.get("subject_code").or_else(|| orig.get("sn_code")).and_then(Value::as_str).unwrap_or(""), "remark": obj_str(body, &["remark"]) });
+        let out = label_create_print(conn, auth, &t, &subj, "REPRINT", Some(lid), obj_str(body, &["reason","reprintReason","reprint_reason"])).await?;
+        return Ok(Json(ApiEnvelope::ok(out)));
+    }
+    if method == "GET" && first == "print-task" && rest.len() == 2 {
+        let cols = load_cols(conn, "mes_label_print_task").await?;
+        let row = fetch_pk(conn, "mes_label_print_task", "task_id", &cols, rest[1], &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if rest.len() == 2 && rest[1] == "preview" && method == "GET" {
+        let t = fetch_pk(conn, ttable, tpk, &tcols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let content = t.get("content").and_then(Value::as_str).unwrap_or("");
+        let sample = "SN-DEMO-0001";
+        let preview = content.replace("{sn}", sample).replace("{SN}", sample).replace("{lot}", sample).replace("{subject}", sample);
+        return Ok(Json(ApiEnvelope::ok(json!({ "template": t, "preview": preview, "subjectCode": sample }))));
+    }
+    if rest.len() == 2 && rest[1] == "test-print" && method == "POST" {
+        let t = fetch_pk(conn, ttable, tpk, &tcols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let subj = json!({ "subjectType": "SN", "subjectId": 0, "subjectCode": obj_str(body, &["subjectCode","subject_code"]).unwrap_or_else(|| "TEST-PRINT".into()) });
+        let out = label_create_print(conn, auth, &t, &subj, "TEST", None, None).await?;
+        return Ok(Json(ApiEnvelope::ok(out)));
+    }
+    if rest.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+        if method == "GET" {
+            let row = fetch_pk(conn, ttable, tpk, &tcols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, ttable, tpk, &tcols, first).await?)));
+        }
+    }
+    if method == "POST" && rest.is_empty() {
+        for (k, ks) in [("template_code", vec!["templateCode","template_code"]), ("template_name", vec!["templateName","template_name"])] {
+            if obj_str(body, &ks).filter(|s| !s.is_empty()).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("missing {}", k))); }
+        }
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        for (k, v) in [("labelType","SN"),("labelLang","TSPL")] {
+            if obj_str(body, &[k, &snake_case(k)]).is_none() { b.insert(k.into(), json!(v)); }
+        }
+        if obj_i64(body, &["widthMm","width_mm"]).is_none() { b.insert("widthMm".into(), json!(60)); }
+        if obj_i64(body, &["heightMm","height_mm"]).is_none() { b.insert("heightMm".into(), json!(40)); }
+        if obj_i64(body, &["printerPort","printer_port"]).is_none() { b.insert("printerPort".into(), json!(9100)); }
+        if obj_str(body, &["enabled"]).is_none() { b.insert("enabled".into(), json!("Y")); }
+        return Ok(Json(ApiEnvelope::ok(insert_row(conn, auth, ttable, tpk, &tcols, &Value::Object(b)).await?)));
+    }
+    if method == "PUT" && rest.is_empty() {
+        let id = obj_i64(body, &["templateId","template_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing templateId"))?;
+        let cur = fetch_pk(conn, ttable, tpk, &tcols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        if obj_i64(body, &["templateRevision","template_revision"]).is_none() {
+            b.insert("templateRevision".into(), json!(cur.get("template_revision").and_then(util::value_as_i64).unwrap_or(1) + 1));
+        }
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, ttable, tpk, &tcols, &id.to_string(), &Value::Object(b)).await?)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+async fn lt_lot_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let table = "lt_lot"; let pk = "lot_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["lot_code", "material_code", "material_name", "supplier_lot"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "by-code" && segs.len() == 2 {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_lot WHERE tenant_id=$1 AND lot_code=$2 AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(segs[1])]).await?;
+        let row = items.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "GET" && first == "fefo" && segs.len() == 2 {
+        let mid = segs[1];
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT *, (quantity - COALESCE(consumed_qty,0)) AS available_qty FROM lt_lot WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND material_id=CAST($2 AS bigint) AND COALESCE(status,'IN_STOCK')='IN_STOCK' AND COALESCE(qc_status,'PENDING') NOT IN ('FAIL','HOLD','QUARANTINE') AND (quantity - COALESCE(consumed_qty,0)) > 0 ORDER BY expiry_date NULLS LAST, produced_date NULLS LAST, lot_id) t", &[util::opt(&auth.tenant_id), util::opt(mid)]).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if method == "GET" && first == "trace" && segs.len() == 2 {
+        let lot = fetch_pk(conn, table, pk, &cols, segs[1], &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let p = util::opt(&auth.tenant_id); let lid = util::opt(segs[1]);
+        let bindings = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_sn_binding WHERE tenant_id=$1 AND lot_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY binding_id) t", &[p.clone(), lid.clone()]).await?;
+        let consumptions = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_wo_consumption WHERE tenant_id=$1 AND lot_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY consumption_id) t", &[p.clone(), lid.clone()]).await?;
+        let allocations = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_lot_allocation WHERE tenant_id=$1 AND lot_id=CAST($2 AS bigint) ORDER BY allocation_id) t", &[p.clone(), lid.clone()]).await?;
+        let outputs = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_product_lot_output WHERE tenant_id=$1 AND lot_id=CAST($2 AS bigint) ORDER BY output_id) t", &[p, lid]).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "lot": lot, "bindings": bindings, "consumptions": consumptions, "allocations": allocations, "outputs": outputs }))));
+    }
+    if method == "PUT" && segs.len() == 2 && !first.chars().all(|c| c.is_ascii_digit()) {
+        let id = segs[1];
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) { return Err(util::not_found(Locale::Zh, "bill.not_found")); }
+        let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let patch = match first {
+            "quarantine" => json!({ "status": "QUARANTINE", "qcStatus": "HOLD", "remark": obj_str(body, &["remark","reason"]).or_else(|| cur.get("remark").and_then(Value::as_str).map(String::from)) }),
+            "scrap" => json!({ "status": "SCRAPPED", "qcStatus": "FAIL", "remark": obj_str(body, &["remark","reason"]).or_else(|| cur.get("remark").and_then(Value::as_str).map(String::from)) }),
+            "release" => json!({ "status": "IN_STOCK", "qcStatus": "PASS", "remark": obj_str(body, &["remark","reason"]).or_else(|| cur.get("remark").and_then(Value::as_str).map(String::from)) }),
+            "qc-status" => {
+                let q = obj_str(body, &["qcStatus","qc_status"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing qcStatus"))?;
+                json!({ "qcStatus": q, "remark": obj_str(body, &["remark","reason"]).or_else(|| cur.get("remark").and_then(Value::as_str).map(String::from)) })
+            }
+            _ => return Err(util::not_found(Locale::Zh, "bill.not_found")),
+        };
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &patch).await?)));
+    }
+    if segs.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        if obj_str(body, &["lotCode","lot_code"]).filter(|s| !s.is_empty()).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing lotCode")); }
+        if obj_i64(body, &["materialId","material_id"]).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing materialId")); }
+        if body.get("quantity").and_then(Value::as_f64).map(|v| v > 0.0).unwrap_or(false) == false { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "quantity must be > 0")); }
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        if obj_str(body, &["status"]).is_none() { b.insert("status".into(), json!("IN_STOCK")); }
+        if obj_str(body, &["qcStatus","qc_status"]).is_none() { b.insert("qcStatus".into(), json!("PENDING")); }
+        if body.get("consumedQty").is_none() && body.get("consumed_qty").is_none() { b.insert("consumedQty".into(), json!(0)); }
+        return Ok(Json(ApiEnvelope::ok(insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?)));
+    }
+    if method == "PUT" && segs.is_empty() {
+        let id = obj_i64(body, &["lotId","lot_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing lotId"))?;
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn lt_binding_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let table = "lt_sn_binding"; let pk = "binding_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["sn_code", "lot_code"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "by-sn" && segs.len() == 2 {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_sn_binding WHERE tenant_id=$1 AND sn_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY binding_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(segs[1])]).await?;
+        let row = items.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "GET" && first == "by-lot" && segs.len() == 2 {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_sn_binding WHERE tenant_id=$1 AND lot_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY binding_id) t", &[util::opt(&auth.tenant_id), util::opt(segs[1])]).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if segs.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        let sn_id = obj_i64(body, &["snId","sn_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing snId"))?;
+        let lot_id = obj_i64(body, &["lotId","lot_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing lotId"))?;
+        let scols = load_cols(conn, "pro_sn").await?;
+        let sn = fetch_pk(conn, "pro_sn", "sn_id", &scols, &sn_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "sn not found"))?;
+        let lcols = load_cols(conn, "lt_lot").await?;
+        let lot = fetch_pk(conn, "lt_lot", "lot_id", &lcols, &lot_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "lot not found"))?;
+        let dup = util::rows(conn, "SELECT to_json(binding_id)::text FROM lt_sn_binding WHERE tenant_id=$1 AND sn_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1", &[util::opt(&auth.tenant_id), util::opt(&sn_id.to_string())]).await?;
+        if !dup.is_empty() && body.get("allowRebind").and_then(Value::as_bool) != Some(true) { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "sn already bound")); }
+        let material_id = obj_i64(body, &["materialId","material_id"]).or_else(|| lot.get("material_id").and_then(util::value_as_i64)).unwrap_or(0);
+        let sn_code = sn.get("sn_code").and_then(Value::as_str).map(String::from);
+        let lot_code = lot.get("lot_code").and_then(Value::as_str).map(String::from);
+        let row = insert_row(conn, auth, table, pk, &cols, &json!({
+            "bindingId": obj_i64(body, &["bindingId","binding_id"]), "snId": sn_id, "snCode": sn_code, "lotId": lot_id, "lotCode": lot_code,
+            "materialId": material_id, "boundTime": "__NOW__", "boundBy": auth.user_id
+        })).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn lt_lot_available(conn: &mut sqlx::PgConnection, tenant: &str, material_id: i64) -> Result<Vec<Value>, ApiError> {
+    util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT *, (quantity - COALESCE(consumed_qty,0)) AS available_qty FROM lt_lot WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND material_id=CAST($2 AS bigint) AND COALESCE(status,'IN_STOCK')='IN_STOCK' AND COALESCE(qc_status,'PENDING') NOT IN ('FAIL','HOLD','QUARANTINE') AND (quantity - COALESCE(consumed_qty,0)) > 0 ORDER BY expiry_date NULLS LAST, produced_date NULLS LAST, lot_id) t", &[util::opt(tenant), util::opt(&material_id.to_string())]).await.map_err(ApiError::from)
+}
+
+async fn lt_consume_from_lot(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, lot: &Value, wo_id: i64, wo_no: Option<String>, qty: f64,
+    remark: Option<String>, source_type: &str, command_id: &str, line_no: i64, process_id: Option<i64>,
+) -> Result<Value, ApiError> {
+    let ccols = load_cols(conn, "lt_wo_consumption").await?;
+    let lot_id = lot.get("lot_id").and_then(util::value_as_i64).unwrap_or(0);
+    let lot_code = lot.get("lot_code").and_then(Value::as_str).unwrap_or("").to_string();
+    let material_id = lot.get("material_id").and_then(util::value_as_i64).unwrap_or(0);
+    let material_code = lot.get("material_code").and_then(Value::as_str).unwrap_or("").to_string();
+    let cur_consumed = lot.get("consumed_qty").and_then(Value::as_f64).unwrap_or(0.0);
+    let lcols2 = load_cols(conn, "lt_lot").await?;
+    update_row(conn, auth, "lt_lot", "lot_id", &lcols2, &lot_id.to_string(), &json!({ "consumedQty": cur_consumed + qty })).await?;
+    let cid = util::next_id(&mut *conn, "lt_wo_consumption", "consumption_id").await?;
+    let cons = insert_row(conn, auth, "lt_wo_consumption", "consumption_id", &ccols, &json!({
+        "consumptionId": cid, "woId": wo_id, "woNo": wo_no, "lotId": lot_id, "lotCode": lot_code, "materialId": material_id,
+        "materialCode": material_code, "consumedQty": qty, "consumedTime": "__NOW__", "operatorId": auth.user_id,
+        "operatorName": auth.user_name, "remark": remark
+    })).await?;
+    let acols = load_cols(conn, "lt_lot_allocation").await?;
+    let aid = util::next_id(&mut *conn, "lt_lot_allocation", "allocation_id").await?;
+    let evidence = json!({ "consumptionId": cid, "woId": wo_id, "lotId": lot_id, "quantity": qty }).to_string();
+    let ev_hash = md5_of(conn, &evidence).await;
+    let alloc = insert_row(conn, auth, "lt_lot_allocation", "allocation_id", &acols, &json!({
+        "allocationId": aid, "commandId": command_id, "lineNo": line_no, "lotId": lot_id,
+        "materialId": material_id, "quantity": qty, "sourceType": source_type, "sourceId": wo_id, "sourceLineId": 0,
+        "allocationVersion": lot.get("allocation_version").and_then(util::value_as_i64).unwrap_or(1),
+        "evidenceJson": evidence, "evidenceHash": ev_hash, "processId": process_id
+    })).await?;
+    let _ = alloc;
+    let _ = aid;
+    Ok(cons)
+}
+
+async fn lt_consumption_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let table = "lt_wo_consumption"; let pk = "consumption_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["wo_no", "lot_code", "material_code"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "by-wo" && segs.len() == 2 {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_wo_consumption WHERE tenant_id=$1 AND wo_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY consumption_id) t", &[util::opt(&auth.tenant_id), util::opt(segs[1])]).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if method == "GET" && first == "by-lot" && segs.len() == 2 {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM lt_wo_consumption WHERE tenant_id=$1 AND lot_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY consumption_id) t", &[util::opt(&auth.tenant_id), util::opt(segs[1])]).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if method == "GET" && first == "fefo" && segs.len() == 3 {
+        let items = lt_lot_available(conn, &auth.tenant_id, segs[2].parse().unwrap_or(0)).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "woId": segs[1], "materialId": segs[2], "items": items, "total": n }))));
+    }
+    if method == "GET" && first == "pick-sources" && segs.len() == 4 {
+        let items = lt_lot_available(conn, &auth.tenant_id, segs[2].parse().unwrap_or(0)).await?;
+        let total: f64 = items.iter().filter_map(|x| x.get("available_qty").and_then(Value::as_f64)).sum();
+        return Ok(Json(ApiEnvelope::ok(json!({ "woId": segs[1], "materialId": segs[2], "processId": segs[3], "items": items, "total": items.len(), "totalAvailable": total }))));
+    }
+    if method == "POST" && first == "pick" {
+        let wo_id = obj_i64(body, &["woId","wo_id","mesWoId","mes_wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing woId"))?;
+        let material_id = obj_i64(body, &["materialId","material_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing materialId"))?;
+        let qty = body.get("quantity").or_else(|| body.get("qty")).and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "quantity must be > 0"))?;
+        let process_id = obj_i64(body, &["processId","process_id"]);
+        let lots = lt_lot_available(conn, &auth.tenant_id, material_id).await?;
+        let total: f64 = lots.iter().filter_map(|x| x.get("available_qty").and_then(Value::as_f64)).sum();
+        if total + 1e-9 < qty { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "insufficient lot quantity")); }
+        let cmd = obj_str(body, &["commandId","command_id"]).unwrap_or_else(|| format!("PICK-{}-{}-{}", wo_id, material_id, qty));
+        let mut remain = qty; let mut picked = Vec::new(); let mut line_no = 1i64;
+        for lot in &lots {
+            if remain <= 1e-9 { break; }
+            let avail = lot.get("available_qty").and_then(Value::as_f64).unwrap_or(0.0);
+            let take = remain.min(avail);
+            let cons = lt_consume_from_lot(conn, auth, lot, wo_id, obj_str(body, &["woNo","wo_no"]), take, obj_str(body, &["remark"]), "FEFO_PICK", &cmd, line_no, process_id).await?;
+            picked.push(json!({ "lotId": lot.get("lot_id"), "lotCode": lot.get("lot_code"), "quantity": take, "consumptionId": cons.get("consumption_id") }));
+            remain -= take; line_no += 1;
+        }
+        return Ok(Json(ApiEnvelope::ok(json!({ "woId": wo_id, "materialId": material_id, "requested": qty, "pickedTotal": qty - remain, "shortfall": remain.max(0.0), "picked": picked }))));
+    }
+    if segs.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        let wo_id = obj_i64(body, &["woId","wo_id","mesWoId","mes_wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing woId"))?;
+        let lot_id = obj_i64(body, &["lotId","lot_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing lotId"))?;
+        let qty = body.get("consumedQty").or_else(|| body.get("consumed_qty")).or_else(|| body.get("quantity")).and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "consumedQty must be > 0"))?;
+        let lcols = load_cols(conn, "lt_lot").await?;
+        let lot = fetch_pk(conn, "lt_lot", "lot_id", &lcols, &lot_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "lot not found"))?;
+        let qty_total = lot.get("quantity").and_then(Value::as_f64).unwrap_or(0.0);
+        let consumed = lot.get("consumed_qty").and_then(Value::as_f64).unwrap_or(0.0);
+        if qty > qty_total - consumed + 1e-9 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "insufficient lot quantity")); }
+        let cmd = obj_str(body, &["commandId","command_id"]).unwrap_or_else(|| format!("CONSUME-{}-{}", wo_id, lot_id));
+        let cons = lt_consume_from_lot(conn, auth, &lot, wo_id, obj_str(body, &["woNo","wo_no"]), qty, obj_str(body, &["remark"]), "MANUAL", &cmd, 1, obj_i64(body, &["processId","process_id"])).await?;
+        return Ok(Json(ApiEnvelope::ok(cons)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn lt_trace_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], body: &Value,
+) -> ApiResult<Value> {
+    let first = segs.first().copied().unwrap_or(""); let second = segs.get(1).copied().unwrap_or("");
+    if method != "POST" { return Err(util::not_found(Locale::Zh, "bill.not_found")); }
+    if first == "product-output" {
+        let lot_id = obj_i64(body, &["lotId","lot_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing lotId"))?;
+        let lcols = load_cols(conn, "lt_lot").await?;
+        let lot = fetch_pk(conn, "lt_lot", "lot_id", &lcols, &lot_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "lot not found"))?;
+        let cols = load_cols(conn, "pro_product_lot_output").await?;
+        let oid = obj_i64(body, &["outputId","output_id"]).unwrap_or(util::next_id(&mut *conn, "pro_product_lot_output", "output_id").await?);
+        let qty = body.get("quantity").and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "quantity must be > 0"))?;
+        let row = insert_row(conn, auth, "pro_product_lot_output", "output_id", &cols, &json!({
+            "outputId": oid, "commandId": obj_str(body, &["commandId","command_id"]).unwrap_or_else(|| format!("OUT-{}-{}", lot_id, oid)),
+            "lineNo": obj_i64(body, &["lineNo","line_no"]).unwrap_or(1), "mesWoId": obj_i64(body, &["mesWoId","mes_wo_id","woId","wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing mesWoId"))?,
+            "cardId": obj_i64(body, &["cardId","card_id"]).unwrap_or(0), "stepRecordId": obj_i64(body, &["stepRecordId","step_record_id"]).unwrap_or(0),
+            "lotId": lot_id, "sourceAllocationId": obj_i64(body, &["sourceAllocationId","source_allocation_id"]).unwrap_or(0),
+            "materialId": obj_i64(body, &["materialId","material_id"]).or_else(|| lot.get("material_id").and_then(util::value_as_i64)).unwrap_or(0),
+            "quantity": qty, "result": obj_str(body, &["result"]).unwrap_or_else(|| "OK".into()),
+            "sourceVersion": obj_i64(body, &["sourceVersion","source_version"]).unwrap_or(1), "createdBy": auth.user_id
+        })).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if first == "lot-allocation" {
+        let lot_id = obj_i64(body, &["lotId","lot_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing lotId"))?;
+        let lcols = load_cols(conn, "lt_lot").await?;
+        let lot = fetch_pk(conn, "lt_lot", "lot_id", &lcols, &lot_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "lot not found"))?;
+        let cols = load_cols(conn, "lt_lot_allocation").await?;
+        let qty = body.get("quantity").and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "quantity must be > 0"))?;
+        let aid = obj_i64(body, &["allocationId","allocation_id"]).unwrap_or(util::next_id(&mut *conn, "lt_lot_allocation", "allocation_id").await?);
+        let evidence = body.get("evidenceJson").or_else(|| body.get("evidence_json")).and_then(Value::as_str).map(String::from).unwrap_or_else(|| json!({ "source": "lot-allocation" }).to_string());
+        let ev_hash = body.get("evidenceHash").or_else(|| body.get("evidence_hash")).and_then(Value::as_str).map(String::from).unwrap_or(md5_of(conn, &evidence).await);
+        let row = insert_row(conn, auth, "lt_lot_allocation", "allocation_id", &cols, &json!({
+            "allocationId": aid, "commandId": obj_str(body, &["commandId","command_id"]).unwrap_or_else(|| format!("ALLOC-{}-{}", lot_id, aid)),
+            "lineNo": obj_i64(body, &["lineNo","line_no"]).unwrap_or(1), "lotId": lot_id, "erpBatchId": obj_i64(body, &["erpBatchId","erp_batch_id"]),
+            "materialId": obj_i64(body, &["materialId","material_id"]).or_else(|| lot.get("material_id").and_then(util::value_as_i64)).unwrap_or(0),
+            "quantity": qty, "sourceType": obj_str(body, &["sourceType","source_type"]).unwrap_or_else(|| "TRACE".into()),
+            "sourceId": obj_i64(body, &["sourceId","source_id"]).unwrap_or(0), "sourceLineId": obj_i64(body, &["sourceLineId","source_line_id"]).unwrap_or(0),
+            "allocationVersion": obj_i64(body, &["allocationVersion","allocation_version"]).or_else(|| lot.get("allocation_version").and_then(util::value_as_i64)).unwrap_or(1),
+            "evidenceJson": evidence, "evidenceHash": ev_hash
+        })).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if first == "sn-consumption" && second.is_empty() {
+        let local_sn = obj_i64(body, &["localSnId","local_sn_id","snId","sn_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing localSnId"))?;
+        let lot_id = obj_i64(body, &["componentLotId","component_lot_id","lotId","lot_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing componentLotId"))?;
+        let lcols = load_cols(conn, "lt_lot").await?;
+        let lot = fetch_pk(conn, "lt_lot", "lot_id", &lcols, &lot_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "lot not found"))?;
+        let qty = body.get("quantity").and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "quantity must be > 0"))?;
+        let cols = load_cols(conn, "lt_sn_consumption").await?;
+        let eid = obj_i64(body, &["entryId","entry_id"]).unwrap_or(util::next_id(&mut *conn, "lt_sn_consumption", "entry_id").await?);
+        let row = insert_row(conn, auth, "lt_sn_consumption", "entry_id", &cols, &json!({
+            "entryId": eid, "commandId": obj_str(body, &["commandId","command_id"]).unwrap_or_else(|| format!("SNC-{}-{}", local_sn, eid)),
+            "lineNo": obj_i64(body, &["lineNo","line_no"]).unwrap_or(1), "identityId": obj_i64(body, &["identityId","identity_id"]).unwrap_or(local_sn),
+            "localSnId": local_sn, "componentMaterialId": obj_i64(body, &["componentMaterialId","component_material_id"]).or_else(|| lot.get("material_id").and_then(util::value_as_i64)).unwrap_or(0),
+            "componentLotId": lot_id, "quantity": qty, "woConsumptionId": obj_i64(body, &["woConsumptionId","wo_consumption_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing woConsumptionId"))?,
+            "processId": obj_i64(body, &["processId","process_id"]), "operationRef": obj_str(body, &["operationRef","operation_ref"]).unwrap_or_else(|| "SN_CONSUME".into()),
+            "entryType": obj_str(body, &["entryType","entry_type"]).unwrap_or_else(|| "CONSUME".into()), "originalEntryId": obj_i64(body, &["originalEntryId","original_entry_id"]),
+            "policyVersion": obj_i64(body, &["policyVersion","policy_version"]).unwrap_or(1), "createdBy": auth.user_id
+        })).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if first == "sn-consumption" && (second == "reverse" || second == "correct") {
+        let entry_id = obj_i64(body, &["entryId","entry_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing entryId"))?;
+        let cols = load_cols(conn, "lt_sn_consumption").await?;
+        let orig = fetch_pk(conn, "lt_sn_consumption", "entry_id", &cols, &entry_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let dup = util::rows(conn, "SELECT to_json(entry_id)::text FROM lt_sn_consumption WHERE tenant_id=$1 AND original_entry_id=CAST($2 AS bigint) AND entry_type IN ('REVERSE','CORRECT') LIMIT 1", &[util::opt(&auth.tenant_id), util::opt(&entry_id.to_string())]).await?;
+        if !dup.is_empty() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "entry already adjusted")); }
+        let oq = orig.get("quantity").and_then(Value::as_f64).unwrap_or(0.0);
+        let (delta, etype) = if second == "reverse" { (-oq, "REVERSE") } else {
+            let newq = body.get("quantity").or_else(|| body.get("newQuantity")).and_then(Value::as_f64).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing quantity"))?;
+            let d = newq - oq;
+            if d.abs() < 1e-9 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "quantity unchanged")); }
+            (d, "CORRECT")
+        };
+        let eid = util::next_id(&mut *conn, "lt_sn_consumption", "entry_id").await?;
+        let row = insert_row(conn, auth, "lt_sn_consumption", "entry_id", &cols, &json!({
+            "entryId": eid, "commandId": obj_str(body, &["commandId","command_id"]).unwrap_or_else(|| format!("{}-{}", etype, entry_id)),
+            "lineNo": 1, "identityId": orig.get("identity_id").and_then(util::value_as_i64).unwrap_or(0), "localSnId": orig.get("local_sn_id").and_then(util::value_as_i64).unwrap_or(0),
+            "componentMaterialId": orig.get("component_material_id").and_then(util::value_as_i64).unwrap_or(0),
+            "componentLotId": obj_i64(body, &["componentLotId","component_lot_id"]).or_else(|| orig.get("component_lot_id").and_then(util::value_as_i64)).unwrap_or(0),
+            "quantity": delta, "woConsumptionId": orig.get("wo_consumption_id").and_then(util::value_as_i64).unwrap_or(0),
+            "processId": orig.get("process_id").and_then(util::value_as_i64), "operationRef": obj_str(body, &["operationRef","operation_ref"]).or_else(|| orig.get("operation_ref").and_then(Value::as_str).map(String::from)).unwrap_or_else(|| "SN_CONSUME".into()),
+            "entryType": etype, "originalEntryId": entry_id, "policyVersion": orig.get("policy_version").and_then(util::value_as_i64).unwrap_or(1), "createdBy": auth.user_id
+        })).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if first == "split-production-lot" {
+        let src_id = obj_i64(body, &["sourceLotId","source_lot_id","lotId","lot_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing sourceLotId"))?;
+        let qty = body.get("quantity").and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "quantity must be > 0"))?;
+        let lcols = load_cols(conn, "lt_lot").await?;
+        let src = fetch_pk(conn, "lt_lot", "lot_id", &lcols, &src_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let total = src.get("quantity").and_then(Value::as_f64).unwrap_or(0.0);
+        let consumed = src.get("consumed_qty").and_then(Value::as_f64).unwrap_or(0.0);
+        if qty > total - consumed + 1e-9 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "insufficient lot quantity")); }
+        let src_ver = src.get("allocation_version").and_then(util::value_as_i64).unwrap_or(1);
+        let source_lot = update_row(conn, auth, "lt_lot", "lot_id", &lcols, &src_id.to_string(), &json!({ "quantity": total - qty, "allocationVersion": src_ver + 1 })).await?;
+        let nid = util::next_id(&mut *conn, "lt_lot", "lot_id").await?;
+        let new_code = obj_str(body, &["newLotCode","new_lot_code"]).unwrap_or_else(|| format!("{}-S{}", src.get("lot_code").and_then(Value::as_str).unwrap_or("LOT"), nid));
+        let new_lot = insert_row(conn, auth, "lt_lot", "lot_id", &lcols, &json!({
+            "lotId": nid, "lotCode": new_code,
+            "materialId": src.get("material_id").and_then(util::value_as_i64).unwrap_or(0),
+            "materialCode": src.get("material_code").and_then(Value::as_str), "materialName": src.get("material_name").and_then(Value::as_str),
+            "supplierId": src.get("supplier_id").and_then(util::value_as_i64), "supplierName": src.get("supplier_name").and_then(Value::as_str),
+            "supplierLot": src.get("supplier_lot").and_then(Value::as_str), "quantity": qty, "consumedQty": 0,
+            "producedDate": src.get("produced_date").and_then(Value::as_str), "expiryDate": src.get("expiry_date").and_then(Value::as_str),
+            "status": src.get("status").and_then(Value::as_str).unwrap_or("IN_STOCK"), "qcStatus": src.get("qc_status").and_then(Value::as_str).unwrap_or("PENDING"),
+            "remark": obj_str(body, &["remark"]).or_else(|| Some(format!("split from lot {}", src_id))), "allocationVersion": 1
+        })).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "sourceLot": source_lot, "newLot": new_lot }))));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn lt_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    match segs.first().copied().unwrap_or("") {
+        "lot" => lt_lot_handle(conn, auth, method, &segs[1..], query, body).await,
+        "binding" => lt_binding_handle(conn, auth, method, &segs[1..], query, body).await,
+        "consumption" => lt_consumption_handle(conn, auth, method, &segs[1..], query, body).await,
+        "trace" => lt_trace_handle(conn, auth, method, &segs[1..], body).await,
+        _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
+    }
 }

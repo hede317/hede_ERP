@@ -1,5 +1,7 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 160 / PDA 设备点检（2026-12-25）：PDA 设备待办、点检模板/上次结果、提交写记录与 last_inspection、不合格置 FAULT+安灯、合格结束保养真实落库，`phase161_test.py` 16/0。
+
 > Day 159 / IQC/OQC、PDA 三检与 AQL（2026-12-25）：IQC/OQC 建单/快照/明细判定/人工检验、PDA 三检与幂等回执、AQL 抽样表真实落库，`phase160_test.py` 54/0。
 
 > Day 158 / QC 模板、IPQC 与证据复核（2026-12-25）：模板生命周期、IPQC 建单/快照/判定/完成/证据/复核全链路真实落库，`phase159_test.py` 56/0。

@@ -552,14 +552,20 @@ pub async fn maybe(
     query: &str,
     body: &Value,
 ) -> Option<ApiResult<Value>> {
-    if path.starts_with("/api/v1/app/pda/mes/qc/") {
-        let rel = path.trim_start_matches("/api/v1/app/pda/mes/qc/");
+    if path.starts_with("/api/v1/app/pda/mes/") {
+        let rel = path.trim_start_matches("/api/v1/app/pda/mes/");
         let segs: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
         if segs.is_empty() {
             return None;
         }
         let mut conn = state.pool.acquire().await.ok()?;
-        return Some(pda_qc_handle(&mut conn, auth, method, &segs, query, body).await);
+        if segs[0] == "qc" {
+            if segs.len() < 2 {
+                return None;
+            }
+            return Some(pda_qc_handle(&mut conn, auth, method, &segs[1..], query, body).await);
+        }
+        return Some(pda_mes_handle(&mut conn, auth, method, &segs, query, body).await);
     }
     if !path.starts_with("/api/v1/mes/") {
         return None;
@@ -8713,4 +8719,186 @@ fn qc_b64(data: &[u8]) -> String {
         out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
     }
     out
+}
+
+
+// ===================== Day 160: PDA 设备点检（/api/v1/app/pda/mes/eq/*） =====================
+
+fn pda_json_obj(v: Option<&Value>) -> Option<Value> {
+    match v {
+        Some(Value::Object(_)) => v.cloned(),
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok().filter(|x| x.is_object()),
+        _ => None,
+    }
+}
+
+fn pda_json_arr(v: Option<&Value>) -> Vec<Value> {
+    match v {
+        Some(Value::Array(a)) => a.clone(),
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok().and_then(|x| x.as_array().cloned()).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+fn pda_bool(v: Option<&Value>) -> Option<bool> {
+    match v {
+        Some(Value::Bool(b)) => Some(*b),
+        Some(Value::String(s)) => match s.trim() {
+            "true" | "1" | "Y" | "y" => Some(true),
+            "false" | "0" | "N" | "n" => Some(false),
+            _ => None,
+        },
+        Some(Value::Number(n)) => Some(n.as_i64().unwrap_or(0) != 0),
+        _ => None,
+    }
+}
+
+async fn pda_eq_todo(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kw = qp(query, "keyword");
+    let (page, size) = qc_page(query);
+    let offset = (page - 1) * size;
+    let like = if kw.is_empty() { None } else { Some(format!("%{}%", kw)) };
+    let rows = util::rows(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT equipment_id, equipment_code, equipment_name, status, last_inspection, workcenter_code \
+         FROM eq_equipment WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' \
+         AND ($2::text IS NULL OR equipment_code ILIKE $2 OR equipment_name ILIKE $2) \
+         ORDER BY equipment_code NULLS LAST, equipment_id LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t",
+        &[util::opt(&auth.tenant_id), like.clone(), util::opt(&size.to_string()), util::opt(&offset.to_string())],
+    ).await?;
+    let total = psql_count(conn,
+        "SELECT COUNT(*) FROM eq_equipment WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND ($2::text IS NULL OR equipment_code ILIKE $2 OR equipment_name ILIKE $2)",
+        &[util::opt(&auth.tenant_id), like.clone()]).await;
+    let items: Vec<Value> = rows.iter().map(|r| {
+        let li = pda_json_obj(r.get("last_inspection"));
+        let inspect_time = li.as_ref().and_then(|x| x.get("inspectTime")).cloned().unwrap_or(Value::Null);
+        let overall = li.as_ref().and_then(|x| pda_bool(x.get("overallPass"))).map(|b| json!(b)).unwrap_or(Value::Null);
+        json!({
+            "equipmentId": r.get("equipment_id"),
+            "equipmentCode": r.get("equipment_code"),
+            "equipmentName": r.get("equipment_name"),
+            "status": r.get("status"),
+            "lastInspectionTime": inspect_time,
+            "overallPass": overall
+        })
+    }).collect();
+    Ok(json!({ "items": items, "total": total, "pageNum": page, "pageSize": size }))
+}
+
+async fn pda_eq_fetch(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Value, ApiError> {
+    util::one(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_equipment WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(&id.to_string())],
+    ).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pda_eq_detail(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Value, ApiError> {
+    let eq = pda_eq_fetch(conn, auth, id).await?;
+    Ok(json!({
+        "equipmentId": eq.get("equipment_id"),
+        "equipmentCode": eq.get("equipment_code"),
+        "equipmentName": eq.get("equipment_name"),
+        "status": eq.get("status"),
+        "workcenterCode": eq.get("workcenter_code"),
+        "items": pda_json_arr(eq.get("inspection_items")),
+        "lastInspection": pda_json_obj(eq.get("last_inspection")).unwrap_or(Value::Null)
+    }))
+}
+
+async fn pda_eq_submit(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64, body: &Value) -> Result<Value, ApiError> {
+    let eq = pda_eq_fetch(conn, auth, id).await?;
+    let results = match body.get("results") {
+        Some(Value::Array(a)) => a.clone(),
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(),
+        _ => return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "点检结果明细不能为空")),
+    };
+    if body.get("results").map(|v| v.is_null()).unwrap_or(true) {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "点检结果明细不能为空"));
+    }
+    let passed = pda_bool(body.get("overallPass"))
+        .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "总体合格性不能为空"))?;
+    let remark = obj_str(body, &["remark"]).unwrap_or_default();
+    let now = chrono::Utc::now().to_rfc3339();
+    // 1) 更新设备 last_inspection 快照
+    let mut snapshot = body.as_object().cloned().unwrap_or_default();
+    snapshot.insert("inspectTime".into(), json!(now));
+    snapshot.insert("inspectorId".into(), json!(auth.user_id));
+    snapshot.insert("inspectorName".into(), json!(auth.user_name));
+    snapshot.insert("overallPass".into(), json!(passed));
+    let cols = load_cols(conn, "eq_equipment").await?;
+    let _ = update_row(conn, auth, "eq_equipment", "equipment_id", &cols, &id.to_string(), &json!({ "lastInspection": Value::Object(snapshot) })).await?;
+    // 2) 写点检历史
+    let icols = load_cols(conn, "eq_inspection_record").await?;
+    let rec = insert_row(conn, auth, "eq_inspection_record", "record_id", &icols, &json!({
+        "equipmentId": id,
+        "stationCode": eq.get("workcenter_code").cloned().unwrap_or(Value::Null),
+        "inspectorId": auth.user_id,
+        "inspectorName": auth.user_name,
+        "operatorCode": auth.user_name,
+        "inspectTime": "__NOW__",
+        "results": Value::Array(results.clone()).to_string(),
+        "overallPass": if passed { "Y" } else { "N" },
+        "remark": remark
+    })).await?;
+    let mut out = json!({ "ok": true, "message": "点检已提交", "record": rec });
+    if !passed {
+        // 3) 点检不合格：设备置 FAULT + 触发设备安灯
+        let _ = update_row(conn, auth, "eq_equipment", "equipment_id", &cols, &id.to_string(), &json!({ "status": "FAULT" })).await?;
+        let bad = results.iter().filter(|r| pda_bool(r.get("pass")) == Some(false)).count();
+        let reason = format!("点检不合格: 设备[{}({})] 不合格项[{}]项",
+            eq.get("equipment_name").and_then(Value::as_str).unwrap_or(""),
+            eq.get("equipment_code").and_then(Value::as_str).unwrap_or(""), bad);
+        let aid = util::next_id(conn, "pro_andon", "andon_id").await?;
+        let acols = load_cols(conn, "pro_andon").await?;
+        let andon = insert_row(conn, auth, "pro_andon", "andon_id", &acols, &json!({
+            "andonId": aid, "andonNo": format!("AND-{:06}", aid), "stationCode": eq.get("workcenter_code").cloned().unwrap_or(Value::Null),
+            "callType": "EQUIPMENT", "callReason": reason, "andonStatus": "CALLED",
+            "callerId": auth.user_id, "callerName": auth.user_name, "callTime": "__NOW__",
+            "source": "MANUAL", "equipmentId": id
+        })).await?;
+        out["equipmentStatus"] = json!("FAULT");
+        out["andon"] = andon;
+    } else {
+        // 点检合格：若设备处于 MAINTENANCE，则结束保养回到 NORMAL（存在活跃报修则保持 FAULT）
+        let st = eq.get("status").and_then(Value::as_str).unwrap_or("");
+        if st == "MAINTENANCE" {
+            let active_repair = psql_count(conn,
+                "SELECT COUNT(*) FROM eq_repair WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND COALESCE(status,'') NOT IN ('COMPLETED','CLOSED','CANCELLED','SCRAPPED')",
+                &[util::opt(&auth.tenant_id), util::opt(&id.to_string())]).await;
+            let new_st = if active_repair > 0 { "FAULT" } else { "NORMAL" };
+            let _ = update_row(conn, auth, "eq_equipment", "equipment_id", &cols, &id.to_string(), &json!({ "status": new_st })).await?;
+            out["equipmentStatus"] = json!(new_st);
+        } else {
+            out["equipmentStatus"] = json!(st);
+        }
+    }
+    Ok(out)
+}
+
+async fn pda_mes_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let first = segs.first().copied().unwrap_or("");
+    match first {
+        "eq" => {
+            let rest = &segs[1..];
+            match (method, rest) {
+                ("GET", ["todo"]) => Ok(Json(ApiEnvelope::ok(pda_eq_todo(conn, auth, query).await?))),
+                ("GET", [id, "inspection"]) if qc_is_num(id) => {
+                    let eid: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_eq_detail(conn, auth, eid).await?)))
+                }
+                ("POST", [id, "inspection", "submit"]) if qc_is_num(id) => {
+                    let eid: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_eq_submit(conn, auth, eid, body).await?)))
+                }
+                _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
+            }
+        }
+        _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
+    }
 }

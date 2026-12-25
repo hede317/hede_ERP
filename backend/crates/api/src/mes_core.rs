@@ -445,6 +445,10 @@ async fn update_row(
         let dt = dt_of(cols, &sn);
         if v.is_null() {
             sets.push(format!("{} = NULL", sn));
+        } else if v.as_str() == Some("__NOW__") {
+            sets.push(format!("{} = now()", sn));
+        } else if v.as_str() == Some("__TODAY__") {
+            sets.push(format!("{} = CURRENT_DATE", sn));
         } else if let Some(s) = sql_value(v, dt) {
             binds.push(s);
             sets.push(format!("{} = CAST(${} AS {})", sn, binds.len(), cast_type(dt)));
@@ -576,6 +580,8 @@ async fn eq_handle(
         "maintenance-plan" => Some(maintenance_plan_handle(conn, auth, method, segs, query, body).await),
         "maintenance-record" => Some(maintenance_record_handle(conn, auth, method, segs, query, body).await),
         "patrol" => Some(patrol_handle(conn, auth, method, segs, query, body).await),
+        "repair" => Some(repair_handle(conn, auth, method, segs, query, body).await),
+        "repair-spare" => Some(repair_spare_handle(conn, auth, method, segs, query, body).await),
         _ => None,
     }
 }
@@ -1670,4 +1676,247 @@ async fn patrol_handle(
         }
         _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
     }
+}
+
+
+async fn repair_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "eq_repair";
+    let pk = "repair_id";
+    let cols = load_cols(conn, table).await?;
+    let action = segs.get(1).copied().unwrap_or("");
+    if segs.len() == 2 && action == "list" && method == "GET" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            query,
+            &["repair_no", "fault_type", "fault_desc", "repairer_name", "status"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if segs.len() == 2 && action == "export" && method == "POST" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            "pageSize=500",
+            &["repair_no", "fault_type", "fault_desc", "repairer_name"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        let total = data.get("total").and_then(Value::as_i64).unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "fileName": "repair.csv",
+            "total": total,
+            "items": data.get("items").cloned().unwrap_or_else(|| json!([]))
+        }))));
+    }
+    if segs.len() == 2 && action == "statistics" && method == "GET" {
+        let by_status = util::rows(
+            conn,
+            "SELECT json_build_object('status', COALESCE(status,'UNKNOWN'), 'count', COUNT(*))::text              FROM eq_repair WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' GROUP BY status ORDER BY status",
+            &[util::opt(&auth.tenant_id)],
+        )
+        .await?;
+        let by_fault = util::rows(
+            conn,
+            "SELECT json_build_object('faultType', COALESCE(fault_type,'UNKNOWN'), 'count', COUNT(*))::text              FROM eq_repair WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' GROUP BY fault_type ORDER BY fault_type",
+            &[util::opt(&auth.tenant_id)],
+        )
+        .await?;
+        let totals = util::one(
+            conn,
+            "SELECT json_build_object('total', COUNT(*), 'totalCost', COALESCE(SUM(repair_cost),0),              'totalDowntimeHours', COALESCE(SUM(downtime_hours),0))::text              FROM eq_repair WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0'",
+            &[util::opt(&auth.tenant_id)],
+        )
+        .await?
+        .unwrap_or_else(|| json!({}));
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "total": totals.get("total"),
+            "totalCost": totals.get("totalCost"),
+            "totalDowntimeHours": totals.get("totalDowntimeHours"),
+            "byStatus": by_status,
+            "byFaultType": by_fault
+        }))));
+    }
+    if segs.len() == 2 && action == "summary" && method == "GET" {
+        let row = util::one(
+            conn,
+            "SELECT json_build_object('total', COUNT(*),              'reported', COUNT(*) FILTER (WHERE status='REPORTED'),              'repairing', COUNT(*) FILTER (WHERE status='REPAIRING'),              'completed', COUNT(*) FILTER (WHERE status='COMPLETED'),              'cancelled', COUNT(*) FILTER (WHERE status='CANCELLED'),              'open', COUNT(*) FILTER (WHERE status IN ('REPORTED','REPAIRING')))::text              FROM eq_repair WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0'",
+            &[util::opt(&auth.tenant_id)],
+        )
+        .await?
+        .unwrap_or_else(|| json!({}));
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "PUT" && segs.len() == 3 && ["start", "complete", "cancel"].contains(&action) {
+        let id = segs[2];
+        let repair = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let status = repair.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+        if action == "start" {
+            if status == "REPAIRING" {
+                return Ok(Json(ApiEnvelope::ok(repair)));
+            }
+            if status != "REPORTED" {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "repair not REPORTED"));
+            }
+            let row = update_row(
+                conn,
+                auth,
+                table,
+                pk,
+                &cols,
+                id,
+                &json!({
+                    "status": "REPAIRING",
+                    "repairStart": "__NOW__",
+                    "repairerId": obj_i64(body, &["repairerId", "repairer_id"]).unwrap_or(auth.user_id),
+                    "repairerName": obj_str(body, &["repairerName", "repairer_name"]).unwrap_or_else(|| auth.user_name.clone())
+                }),
+            )
+            .await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if action == "complete" {
+            if status == "COMPLETED" {
+                return Ok(Json(ApiEnvelope::ok(repair)));
+            }
+            if status != "REPAIRING" {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "repair not REPAIRING"));
+            }
+            let mut patch = Map::new();
+            patch.insert("status".into(), json!("COMPLETED"));
+            patch.insert("repairEnd".into(), json!("__NOW__"));
+            for k in ["downtimeHours", "repairCost", "remark", "repairerName"] {
+                if let Some(v) = body.get(k) {
+                    patch.insert(k.into(), v.clone());
+                }
+            }
+            let row = update_row(conn, auth, table, pk, &cols, id, &Value::Object(patch)).await?;
+            if let Some(eid) = repair.get("equipment_id").and_then(util::value_as_i64) {
+                let ecols = load_cols(conn, "eq_equipment").await?;
+                let _ = update_row(conn, auth, "eq_equipment", "equipment_id", &ecols, &eid.to_string(), &json!({ "status": "ACTIVE" })).await?;
+            }
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if status == "COMPLETED" {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "repair already completed"));
+        }
+        let mut patch = Map::new();
+        patch.insert("status".into(), json!("CANCELLED"));
+        if let Some(v) = body.get("remark") {
+            patch.insert("remark".into(), v.clone());
+        }
+        let row = update_row(conn, auth, table, pk, &cols, id, &Value::Object(patch)).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if segs.len() == 2 && action.chars().all(|c| c.is_ascii_digit()) && !action.is_empty() && method == "GET" {
+        let row = fetch_pk(conn, table, pk, &cols, action, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if segs.len() == 1 && method == "POST" {
+        let mut b = body.as_object().cloned().unwrap_or_default();
+        if obj_i64(body, &["equipmentId", "equipment_id"]).is_none() {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentId"));
+        }
+        if obj_str(body, &["repairNo", "repair_no"]).is_none() {
+            let nid = util::next_id(conn, table, pk).await?;
+            b.insert("repairNo".into(), json!(format!("REP-{:06}", nid)));
+        }
+        if obj_str(body, &["status"]).is_none() {
+            b.insert("status".into(), json!("REPORTED"));
+        }
+        if obj_i64(body, &["reporterId", "reporter_id"]).is_none() {
+            b.insert("reporterId".into(), json!(auth.user_id));
+        }
+        if obj_str(body, &["reporterName", "reporter_name"]).is_none() {
+            b.insert("reporterName".into(), json!(auth.user_name));
+        }
+        let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn repair_spare_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "eq_repair_spare";
+    let pk = "id";
+    let cols = load_cols(conn, table).await?;
+    let action = segs.get(1).copied().unwrap_or("");
+    if method == "GET" && action == "repair" && segs.len() == 3 {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            query,
+            &["spare_code", "spare_name", "spec"],
+            &[("__tenant__", auth.tenant_id.clone()), ("repair_id", segs[2].to_string())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "POST" && action == "batch" && segs.len() == 2 {
+        let repair_id = obj_i64(body, &["repairId", "repair_id"])
+            .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing repairId"))?;
+        let rcols = load_cols(conn, "eq_repair").await?;
+        let _ = fetch_pk(conn, "eq_repair", "repair_id", &rcols, &repair_id.to_string(), &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let items = body.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+        if items.is_empty() {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "empty items"));
+        }
+        let mut saved = Vec::new();
+        for item in items {
+            let mut b = item.as_object().cloned().unwrap_or_default();
+            if obj_i64(&item, &["spareId", "spare_id"]).is_none() {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing spareId"));
+            }
+            if item.get("quantity").and_then(Value::as_f64).unwrap_or(0.0) <= 0.0 {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "quantity must be > 0"));
+            }
+            b.insert("repairId".into(), json!(repair_id));
+            saved.push(insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?);
+        }
+        return Ok(Json(ApiEnvelope::ok(json!({ "saved": saved.len(), "items": saved }))));
+    }
+    if method == "DELETE" && action.chars().all(|c| c.is_ascii_digit()) && !action.is_empty() {
+        let ids: Vec<&str> = action.split(',').filter(|s| !s.is_empty()).collect();
+        let mut deleted = 0;
+        let mut missing = Vec::new();
+        for id in ids {
+            match fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await? {
+                Some(_) => {
+                    delete_row(conn, auth, table, pk, &cols, id).await?;
+                    deleted += 1;
+                }
+                None => missing.push(id.to_string()),
+            }
+        }
+        return Ok(Json(ApiEnvelope::ok(json!({ "deleted": deleted, "missing": missing }))));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

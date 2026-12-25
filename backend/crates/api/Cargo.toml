@@ -24,3 +24,4 @@ base64.workspace = true
 futures-util.workspace = true
 tokio.workspace = true
 rust_decimal.workspace = true
+sha2 = "0.11"

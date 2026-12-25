@@ -1,5 +1,8 @@
 //! 系统域（/api/v1/system/*、/api/v1/resource/*、/api/v1/monitor/*、/api/v1/app/notice|agreement）真实业务接口。
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+use sqlx::Row;
 
 use axum::Json;
 use serde_json::{json, Value};
@@ -352,6 +355,7 @@ pub async fn maybe(
         ("GET", ["monitor", "logininfor", "list"]) => logininfor_list(&mut conn, auth, query).await,
         ("POST", ["monitor", "logininfor", "export"]) | ("GET", ["monitor", "logininfor", "export"]) => logininfor_export(&mut conn, auth, query, body).await,
         ("GET", ["social", "list"]) => social_list(&mut conn, auth).await,
+        ("GET", ["runtime", "attestation"]) => runtime_attestation(state, auth, query).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -3231,4 +3235,143 @@ async fn social_list(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Resul
     let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT id, user_id, tenant_id, auth_id, source, access_token, expire_in, refresh_token, open_id, user_name, nick_name, email, avatar, access_code, union_id, scope, token_type, id_token, mac_algorithm, mac_key, code, oauth_token, oauth_token_secret, create_time FROM sys_social WHERE tenant_id=$1 AND user_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY id) t",
         &[util::opt(&auth.tenant_id), util::opt(auth.user_id.to_string())]).await?;
     Ok(Value::Array(list.iter().map(social_json).collect()))
+}
+
+
+// ==================== Day 179 运行时只读观测（runtime attestation） ====================
+
+fn sha256_hex(input: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(input.as_bytes());
+    let out = hasher.finalize();
+    let mut s = String::with_capacity(out.len() * 2);
+    for b in out.iter() { s.push_str(&format!("{:02x}", b)); }
+    s
+}
+
+struct RuntimeInstance {
+    started_at: String,
+    instance_sha256: String,
+}
+
+static RUNTIME_INSTANCE: OnceLock<RuntimeInstance> = OnceLock::new();
+
+fn runtime_instance() -> &'static RuntimeInstance {
+    RUNTIME_INSTANCE.get_or_init(|| {
+        let pid = std::process::id();
+        let started_at = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+        let nonce = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+        let random_digest = sha256_hex(&nonce);
+        let instance_sha256 = sha256_hex(&format!("{}:{}:{}", pid, started_at, random_digest));
+        RuntimeInstance { started_at, instance_sha256 }
+    })
+}
+
+fn attest_profiles() -> Vec<String> {
+    for key in ["HEDE_ERP_PROFILE", "APP_ENV"] {
+        if let Ok(v) = std::env::var(key) {
+            let v = v.trim();
+            if !v.is_empty() {
+                return v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+            }
+        }
+    }
+    vec!["dev".to_string()]
+}
+
+struct AttestDatasource {
+    status: &'static str,
+    category: Option<&'static str>,
+    identities: Value,
+}
+
+async fn attest_datasource(state: &AppState) -> AttestDatasource {
+    let failed = |cat: &'static str| AttestDatasource { status: "UNPROVEN", category: Some(cat), identities: json!({}) };
+    let mut tx = match state.pool.begin().await { Ok(t) => t, Err(_) => return failed("ATTESTATION_DATASOURCE_READ_FAILED") };
+    if sqlx::query("SET TRANSACTION READ ONLY").execute(&mut *tx).await.is_err() {
+        return failed("ATTESTATION_DATASOURCE_READ_FAILED");
+    }
+    let row = sqlx::query("SELECT current_database() AS db, inet_server_port() AS port, system_identifier::text AS sysid FROM pg_control_system()")
+        .fetch_optional(&mut *tx)
+        .await;
+    let row = match row {
+        Ok(Some(r)) => r,
+        Ok(None) => return failed("ATTESTATION_DATASOURCE_TARGET_UNPROVEN"),
+        Err(_) => return failed("ATTESTATION_DATASOURCE_READ_FAILED"),
+    };
+    let db: Option<String> = row.try_get("db").ok();
+    let port: Option<i32> = row.try_get("port").ok().flatten();
+    let sysid: Option<String> = row.try_get("sysid").ok().flatten();
+    let expected_db = std::env::var("HEDE_ERP_ATTEST_SCHEMA").unwrap_or_else(|_| "hede_ERP".to_string());
+    let expected_port: i32 = std::env::var("HEDE_ERP_ATTEST_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(5432);
+    let valid_sysid = sysid.as_deref().map(|v| { let n = v.len(); n >= 10 && n <= 25 && v.chars().all(|c| c.is_ascii_digit()) }).unwrap_or(false);
+    if db.as_deref() != Some(expected_db.as_str()) || port != Some(expected_port) || !valid_sysid {
+        return failed("ATTESTATION_DATASOURCE_TARGET_UNPROVEN");
+    }
+    let observed_at = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+    let identity = json!({
+        "port": port,
+        "schema": db,
+        "serverUuidSha256": sha256_hex(sysid.as_deref().unwrap_or("")),
+        "identitySource": "LIVE_SQL_METADATA_SELECT",
+        "observedAt": observed_at
+    });
+    AttestDatasource { status: "OBSERVED", category: None, identities: json!({ "master": identity }) }
+}
+
+async fn runtime_attestation(state: &AppState, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let challenge = {
+        let parts: Vec<&str> = query.split('&').filter(|s| !s.is_empty()).collect();
+        if parts.len() != 1 { return Err(bad("ATTESTATION_CHALLENGE_INVALID")); }
+        let Some((k, v)) = parts[0].split_once('=') else { return Err(bad("ATTESTATION_CHALLENGE_INVALID")); };
+        if percent_decode(k) != "challenge" { return Err(bad("ATTESTATION_CHALLENGE_INVALID")); }
+        let val = percent_decode(&v.replace('+', " "));
+        if val.len() != 64 || !val.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
+            return Err(bad("ATTESTATION_CHALLENGE_INVALID"));
+        }
+        val
+    };
+    if !auth.has_perm("system:runtime:attest") {
+        return Err(crate::error::ApiError(hede_ERP_common::AppError::Forbidden("ATTESTATION_PERMISSION_DENIED".into())));
+    }
+    let challenge_hash = sha256_hex(&challenge);
+    let principal_hash = sha256_hex(&auth.user_id.to_string());
+    let tenant_hash = sha256_hex(&auth.tenant_id);
+    let profiles = attest_profiles();
+    let inst = runtime_instance();
+    let pid = std::process::id();
+    let observed_at = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+    let server_nonce = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    let server_nonce_hash = sha256_hex(&server_nonce);
+
+    let profile_ok = profiles.len() == 1 && profiles[0] == "dev";
+    let (status, category, ds) = if !profile_ok {
+        ("BLOCKED", "ATTESTATION_PROFILE_UNSUPPORTED", AttestDatasource { status: "UNPROVEN", category: Some("ATTESTATION_PROFILE_UNSUPPORTED"), identities: json!({}) })
+    } else {
+        let ds = attest_datasource(state).await;
+        match ds.category {
+            Some(cat) => ("BLOCKED", cat, ds),
+            None => ("OBSERVED", "LOCAL_RUNTIME_OBSERVED", ds),
+        }
+    };
+    Ok(json!({
+        "schemaVersion": 3,
+        "status": status,
+        "diagnosticCategory": category,
+        "businessWriteAuthorized": false,
+        "observedAt": observed_at,
+        "challengeSha256": challenge_hash,
+        "serverNonceSha256": server_nonce_hash,
+        "principalSha256": principal_hash,
+        "tenantSha256": tenant_hash,
+        "runtime": {
+            "pid": pid,
+            "startedAt": inst.started_at,
+            "instanceSha256": inst.instance_sha256,
+            "activeProfiles": profiles
+        },
+        "datasourceObservationStatus": ds.status,
+        "datasources": ds.identities
+    }))
 }

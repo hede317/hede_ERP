@@ -1,5 +1,7 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 179 / 运行时只读观测（2026-12-25）：runtime attestation 真实化并完成 Day 164–179 收尾，`phase180_test.py` 21/0。
+
 > Day 178 / 社交绑定（2026-12-25）：社交绑定列表与取消授权真实化，`phase179_test.py` 19/0。
 
 > Day 177 / 系统监控（2026-12-25）：在线用户真实会话/强退，操作日志与登录日志查询/导出/删除/清空真实化，`phase178_test.py` 51/0。

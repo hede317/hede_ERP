@@ -8887,6 +8887,15 @@ async fn pda_mes_handle(
         "eq" => {
             let rest = &segs[1..];
             match (method, rest) {
+                ("GET", ["maint", "todo"]) => Ok(Json(ApiEnvelope::ok(pda_maint_todo(conn, auth, query).await?))),
+                ("GET", ["maint", id]) if qc_is_num(id) => {
+                    let pid: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_maint_detail(conn, auth, pid).await?)))
+                }
+                ("POST", ["maint", id, "execute"]) if qc_is_num(id) => {
+                    let pid: i64 = id.parse().unwrap_or(0);
+                    Ok(Json(ApiEnvelope::ok(pda_maint_execute(conn, auth, pid, body).await?)))
+                }
                 ("GET", ["todo"]) => Ok(Json(ApiEnvelope::ok(pda_eq_todo(conn, auth, query).await?))),
                 ("GET", [id, "inspection"]) if qc_is_num(id) => {
                     let eid: i64 = id.parse().unwrap_or(0);
@@ -8901,4 +8910,116 @@ async fn pda_mes_handle(
         }
         _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
     }
+}
+
+
+// ===================== Day 161: PDA 保养维保（/api/v1/app/pda/mes/eq/maint/*） =====================
+
+async fn pda_maint_todo(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kw = qp(query, "keyword");
+    let (page, size) = qc_page(query);
+    let offset = (page - 1) * size;
+    let like = if kw.is_empty() { None } else { Some(format!("%{}%", kw)) };
+    let rows = util::rows(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT p.plan_id, p.plan_name, p.maintenance_type, p.next_date, p.content, p.responsible_name, \
+         e.equipment_code, e.equipment_name, e.status AS equipment_status, (CURRENT_DATE - p.next_date) AS overdue_days \
+         FROM eq_maintenance_plan p LEFT JOIN eq_equipment e ON e.tenant_id=p.tenant_id AND e.equipment_id=p.equipment_id \
+         WHERE p.tenant_id=$1 AND COALESCE(p.del_flag,'0')='0' AND p.status='ACTIVE' AND p.next_date <= CURRENT_DATE \
+         AND ($2::text IS NULL OR p.plan_name ILIKE $2 OR e.equipment_code ILIKE $2 OR e.equipment_name ILIKE $2) \
+         ORDER BY p.next_date ASC, p.plan_id LIMIT CAST($3 AS bigint) OFFSET CAST($4 AS bigint)) t",
+        &[util::opt(&auth.tenant_id), like.clone(), util::opt(&size.to_string()), util::opt(&offset.to_string())],
+    ).await?;
+    let total = psql_count(conn,
+        "SELECT COUNT(*) FROM eq_maintenance_plan p LEFT JOIN eq_equipment e ON e.tenant_id=p.tenant_id AND e.equipment_id=p.equipment_id \
+         WHERE p.tenant_id=$1 AND COALESCE(p.del_flag,'0')='0' AND p.status='ACTIVE' AND p.next_date <= CURRENT_DATE \
+         AND ($2::text IS NULL OR p.plan_name ILIKE $2 OR e.equipment_code ILIKE $2 OR e.equipment_name ILIKE $2)",
+        &[util::opt(&auth.tenant_id), like.clone()]).await;
+    let items: Vec<Value> = rows.iter().map(|r| json!({
+        "id": r.get("plan_id"), "planName": r.get("plan_name"), "maintenanceType": r.get("maintenance_type"),
+        "nextDate": r.get("next_date"), "overdueDays": r.get("overdue_days"), "content": r.get("content"),
+        "responsibleName": r.get("responsible_name"), "equipmentCode": r.get("equipment_code"),
+        "equipmentName": r.get("equipment_name"), "equipmentStatus": r.get("equipment_status")
+    })).collect();
+    Ok(json!({ "items": items, "total": total, "pageNum": page, "pageSize": size }))
+}
+
+async fn pda_maint_plan_fetch(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Value, ApiError> {
+    util::one(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_maintenance_plan WHERE tenant_id=$1 AND plan_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t",
+        &[util::opt(&auth.tenant_id), util::opt(&id.to_string())],
+    ).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn pda_maint_detail(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Value, ApiError> {
+    let plan = pda_maint_plan_fetch(conn, auth, id).await?;
+    let eq = match plan.get("equipment_id").and_then(util::value_as_i64) {
+        Some(eid) => util::one(conn,
+            "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_equipment WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) LIMIT 1) t",
+            &[util::opt(&auth.tenant_id), util::opt(&eid.to_string())]).await?,
+        None => None,
+    };
+    let records = util::rows(conn,
+        "SELECT row_to_json(t)::text FROM (SELECT execute_time, executor_name, result, content, duration_minutes, remark \
+         FROM eq_maintenance_record WHERE tenant_id=$1 AND plan_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' \
+         ORDER BY execute_time DESC NULLS LAST, record_id DESC LIMIT 5) t",
+        &[util::opt(&auth.tenant_id), util::opt(&id.to_string())]).await?;
+    let last_records: Vec<Value> = records.iter().map(|r| json!({
+        "executeTime": r.get("execute_time"), "executorName": r.get("executor_name"), "result": r.get("result"),
+        "content": r.get("content"), "durationMinutes": r.get("duration_minutes"), "remark": r.get("remark")
+    })).collect();
+    let eqv = eq.unwrap_or(Value::Null);
+    Ok(json!({
+        "planId": plan.get("plan_id"), "planName": plan.get("plan_name"), "maintenanceType": plan.get("maintenance_type"),
+        "cycleDays": plan.get("cycle_days"), "nextDate": plan.get("next_date"), "content": plan.get("content"),
+        "responsibleName": plan.get("responsible_name"), "equipmentId": plan.get("equipment_id"),
+        "equipmentCode": eqv.get("equipment_code"), "equipmentName": eqv.get("equipment_name"),
+        "equipmentStatus": eqv.get("status"), "workcenterCode": eqv.get("workcenter_code"),
+        "lastRecords": last_records
+    }))
+}
+
+async fn pda_maint_execute(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64, body: &Value) -> Result<Value, ApiError> {
+    let plan = pda_maint_plan_fetch(conn, auth, id).await?;
+    let status = plan.get("status").and_then(Value::as_str).unwrap_or("");
+    if status != "ACTIVE" {
+        return Ok(json!({ "ok": false, "message": "保养计划已停用" }));
+    }
+    let result = obj_str(body, &["result"]).unwrap_or_else(|| "NORMAL".into());
+    if result != "NORMAL" && result != "ABNORMAL" {
+        return Ok(json!({ "ok": false, "message": "保养结果仅支持 NORMAL/ABNORMAL" }));
+    }
+    let dur = match body.get("durationMinutes").or_else(|| body.get("duration_minutes")) {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    let valid_dur = match dur {
+        Some(v) => v > 0.0 && v <= 99_999_999.99 && ((v * 100.0 - (v * 100.0).round()).abs() < 1e-6),
+        None => false,
+    };
+    if !valid_dur {
+        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "实际保养耗时须大于零且最多八位整数和两位小数"));
+    }
+    let content = obj_str(body, &["content"]).or_else(|| plan.get("content").and_then(Value::as_str).map(String::from)).unwrap_or_default();
+    let remark = obj_str(body, &["remark"]).unwrap_or_default();
+    let mcols = load_cols(conn, "eq_maintenance_record").await?;
+    let rec = insert_row(conn, auth, "eq_maintenance_record", "record_id", &mcols, &json!({
+        "planId": id, "equipmentId": plan.get("equipment_id"), "maintenanceType": plan.get("maintenance_type"),
+        "executorId": auth.user_id, "executorName": auth.user_name, "executeTime": "__NOW__",
+        "content": content, "result": result, "durationMinutes": dur, "remark": remark
+    })).await?;
+    // 到期执行推进下次保养日期（提前保养不推进）
+    let next_date = plan.get("next_date").and_then(Value::as_str).and_then(|s| chrono::NaiveDate::parse_from_str(&s[..s.len().min(10)], "%Y-%m-%d").ok());
+    let today = chrono::Local::now().date_naive();
+    let mut advanced = Value::Null;
+    if next_date.map(|d| d <= today).unwrap_or(true) {
+        let cycle = plan.get("cycle_days").and_then(util::value_as_i64).unwrap_or(0);
+        let nd = today + chrono::Duration::days(cycle);
+        let nds = nd.format("%Y-%m-%d").to_string();
+        let pcols = load_cols(conn, "eq_maintenance_plan").await?;
+        let _ = update_row(conn, auth, "eq_maintenance_plan", "plan_id", &pcols, &id.to_string(), &json!({ "nextDate": nds })).await?;
+        advanced = json!(nds);
+    }
+    let msg = if result == "ABNORMAL" { "保养已记录：存在异常，请及时报修处理" } else { "保养已记录" };
+    Ok(json!({ "ok": true, "message": msg, "record": rec, "nextDate": advanced }))
 }

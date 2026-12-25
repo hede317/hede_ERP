@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use hede_ERP_common::ApiEnvelope;
+use hede_ERP_common::{ApiEnvelope, AppError};
 
 use crate::cache::SessionInfo;
 use crate::error::ApiResult;
@@ -272,9 +272,21 @@ pub async fn auth_social_callback(State(state): State<AppState>, Json(body): Jso
     let _ = state;
     Ok(Json(ApiEnvelope::ok(json!({ "callback": true, "socialId": body.get("socialId") }))))
 }
-pub async fn auth_unlock(State(state): State<AppState>, Path(social_id): Path<String>) -> ApiResult<Value> {
-    let _ = state;
-    Ok(Json(ApiEnvelope::ok(json!({ "socialId": social_id, "unlocked": true }))))
+pub async fn auth_unlock(State(state): State<AppState>, Extension(auth): Extension<AuthContext>, Path(social_id): Path<String>) -> ApiResult<Value> {
+    let Ok(id) = social_id.trim().parse::<i64>() else {
+        return Err(crate::error::ApiError(AppError::NotFound("social binding not found".into())));
+    };
+    let mut conn = state.pool.acquire().await?;
+    let affected = util::exec(
+        &mut conn,
+        "UPDATE sys_social SET del_flag='2', update_by=CAST($3 AS bigint), update_time=now() WHERE id=CAST($1 AS bigint) AND tenant_id=$2 AND user_id=CAST($3 AS bigint) AND COALESCE(del_flag,'0')='0'",
+        &[util::opt(&social_id), util::opt(&auth.tenant_id), util::opt(auth.user_id)],
+    ).await?;
+    if affected == 0 {
+        return Err(crate::error::ApiError(AppError::NotFound("social binding not found".into())));
+    }
+    let _ = id;
+    Ok(Json(ApiEnvelope::ok(json!({ "socialId": social_id, "unlocked": true, "deleted": affected }))))
 }
 
 // ---------------------------------------------------------------------------

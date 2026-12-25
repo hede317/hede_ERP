@@ -351,6 +351,7 @@ pub async fn maybe(
         ("POST", ["monitor", "operlog", "export"]) | ("GET", ["monitor", "operlog", "export"]) => operlog_export(&mut conn, auth, query, body).await,
         ("GET", ["monitor", "logininfor", "list"]) => logininfor_list(&mut conn, auth, query).await,
         ("POST", ["monitor", "logininfor", "export"]) | ("GET", ["monitor", "logininfor", "export"]) => logininfor_export(&mut conn, auth, query, body).await,
+        ("GET", ["social", "list"]) => social_list(&mut conn, auth).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -3207,4 +3208,27 @@ async fn logininfor_export(conn: &mut sqlx::PgConnection, auth: &AuthContext, qu
     let kept: Vec<&str> = q.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
     let (items, _t, _, _) = logininfor_list_rows(conn, auth, &format!("{}&pageSize=2000&pageNum=1", kept.join("&")), 2000).await?;
     Ok(json!({"fileName": "logininfor_export.json", "contentType": "application/json", "total": items.len(), "rows": items, "columns": ["infoId","userName","ipaddr","loginLocation","browser","os","status","msg","loginTime"]}))
+}
+
+
+// ==================== Day 178 社交绑定（当前用户第三方账号绑定） ====================
+
+fn social_json(x: &Value) -> Value {
+    json!({
+        "id": x.get("id"), "userId": x.get("user_id"), "tenantId": x.get("tenant_id"),
+        "authId": x.get("auth_id"), "source": x.get("source"), "accessToken": x.get("access_token"),
+        "expireIn": x.get("expire_in"), "refreshToken": x.get("refresh_token"),
+        "openId": x.get("open_id"), "userName": x.get("user_name"), "nickName": x.get("nick_name"),
+        "email": x.get("email"), "avatar": x.get("avatar"), "accessCode": x.get("access_code"),
+        "unionId": x.get("union_id"), "scope": x.get("scope"), "tokenType": x.get("token_type"),
+        "idToken": x.get("id_token"), "macAlgorithm": x.get("mac_algorithm"), "macKey": x.get("mac_key"),
+        "code": x.get("code"), "oauthToken": x.get("oauth_token"), "oauthTokenSecret": x.get("oauth_token_secret"),
+        "createTime": x.get("create_time")
+    })
+}
+
+async fn social_list(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT id, user_id, tenant_id, auth_id, source, access_token, expire_in, refresh_token, open_id, user_name, nick_name, email, avatar, access_code, union_id, scope, token_type, id_token, mac_algorithm, mac_key, code, oauth_token, oauth_token_secret, create_time FROM sys_social WHERE tenant_id=$1 AND user_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY id) t",
+        &[util::opt(&auth.tenant_id), util::opt(auth.user_id.to_string())]).await?;
+    Ok(Value::Array(list.iter().map(social_json).collect()))
 }

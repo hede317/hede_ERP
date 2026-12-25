@@ -568,6 +568,7 @@ pub async fn maybe(
         "flash" => Some(flash_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "label" => Some(label_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "lt" => Some(lt_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "ncr" => Some(ncr_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         _ => None,
     }
 }
@@ -4378,4 +4379,356 @@ async fn lt_handle(
         "trace" => lt_trace_handle(conn, auth, method, &segs[1..], body).await,
         _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
     }
+}
+
+
+async fn ncr_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let sub = segs.first().copied().unwrap_or("");
+    let rest = if segs.is_empty() { &segs[..] } else { &segs[1..] };
+    let first = rest.first().copied().unwrap_or("");
+    if sub == "defect-code" {
+        let table = "ncr_defect_code"; let pk = "code_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && first == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["code", "name", "remark"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "GET" && first == "tree" {
+            let flat = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM ncr_defect_code WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' ORDER BY COALESCE(parent_id,0), COALESCE(sort_order,0), code_id) t", &[util::opt(&auth.tenant_id)]).await?;
+            let mut nodes: Vec<Value> = flat.iter().map(|x| { let mut m = x.clone(); if let Some(o)=m.as_object_mut(){ o.insert("children".into(), json!([])); } m }).collect();
+            let mut roots: Vec<Value> = Vec::new();
+            let all = nodes.clone();
+            for n in nodes.iter_mut() {
+                let pid = n.get("parent_id").and_then(util::value_as_i64).unwrap_or(0);
+                if pid > 0 {
+                    let mut attached = false;
+                    for r in roots.iter_mut() { if attach_child(r, pid, n.clone()) { attached = true; break; } }
+                    if !attached { /* orphan stays out of roots */ }
+                }
+            }
+            fn attach_child(node: &mut Value, pid: i64, child: Value) -> bool {
+                if node.get("code_id").and_then(util::value_as_i64) == Some(pid) {
+                    if let Some(kids) = node.get_mut("children").and_then(Value::as_array_mut) { kids.push(child); }
+                    return true;
+                }
+                if let Some(kids) = node.get_mut("children").and_then(Value::as_array_mut) {
+                    for k in kids.iter_mut() { if attach_child(k, pid, child.clone()) { return true; } }
+                }
+                false
+            }
+            for n in nodes.iter() {
+                let pid = n.get("parent_id").and_then(util::value_as_i64).unwrap_or(0);
+                if pid == 0 || !all.iter().any(|p| p.get("code_id").and_then(util::value_as_i64) == Some(pid)) {
+                    roots.push(n.clone());
+                }
+            }
+            let total = all.len();
+            // second pass: rebuild nested tree properly from roots
+            fn build(flat: &[Value], parent: i64) -> Vec<Value> {
+                let mut out = Vec::new();
+                for x in flat {
+                    let pid = x.get("parent_id").and_then(util::value_as_i64).unwrap_or(0);
+                    if pid == parent {
+                        let mut m = x.clone();
+                        let kids = build(flat, x.get("code_id").and_then(util::value_as_i64).unwrap_or(0));
+                        if let Some(o) = m.as_object_mut() { o.insert("children".into(), Value::Array(kids)); }
+                        out.push(m);
+                    }
+                }
+                out
+            }
+            let tree = build(&flat, 0);
+            return Ok(Json(ApiEnvelope::ok(json!({ "items": tree, "tree": tree, "total": total }))));
+        }
+        if rest.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+            }
+        }
+        if method == "POST" && rest.is_empty() {
+            if obj_str(body, &["code"]).filter(|s| !s.is_empty()).is_none() || obj_str(body, &["name"]).filter(|s| !s.is_empty()).is_none() {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing code or name"));
+            }
+            let mut b = body.as_object().cloned().unwrap_or_default();
+            if obj_i64(body, &["parentId","parent_id"]).is_none() { b.insert("parentId".into(), json!(0)); }
+            if obj_i64(body, &["level"]).is_none() { b.insert("level".into(), json!(1)); }
+            if obj_str(body, &["enabled"]).is_none() { b.insert("enabled".into(), json!("1")); }
+            if obj_i64(body, &["sortOrder","sort_order"]).is_none() { b.insert("sortOrder".into(), json!(0)); }
+            return Ok(Json(ApiEnvelope::ok(insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?)));
+        }
+        if method == "PUT" && rest.is_empty() {
+            let id = obj_i64(body, &["codeId","code_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing codeId"))?;
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if sub == "defect" {
+        let table = "ncr_defect"; let pk = "defect_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && first == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["defect_code", "defect_name", "defect_cause", "root_cause_desc"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "POST" && rest.is_empty() {
+            let ncr_id = obj_i64(body, &["ncrId","ncr_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing ncrId"))?;
+            let ocols = load_cols(conn, "ncr_order").await?;
+            fetch_pk(conn, "ncr_order", "ncr_id", &ocols, &ncr_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "ncr not found"))?;
+            let qty = body.get("defectQty").or_else(|| body.get("defect_qty")).and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "defectQty must be > 0"))?;
+            let mut code = obj_str(body, &["defectCode","defect_code"]);
+            let mut name = obj_str(body, &["defectName","defect_name"]);
+            if let Some(cid) = obj_i64(body, &["defectCodeId","defect_code_id"]) {
+                let ccols = load_cols(conn, "ncr_defect_code").await?;
+                if let Some(c) = fetch_pk(conn, "ncr_defect_code", "code_id", &ccols, &cid.to_string(), &auth.tenant_id).await? {
+                    if code.is_none() { code = c.get("code").and_then(Value::as_str).map(String::from); }
+                    if name.is_none() { name = c.get("name").and_then(Value::as_str).map(String::from); }
+                }
+            }
+            let code = code.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing defectCode or defectCodeId"))?;
+            let name = name.unwrap_or_else(|| code.clone());
+            let row = insert_row(conn, auth, table, pk, &cols, &json!({
+                "defectId": obj_i64(body, &["defectId","defect_id"]), "ncrId": ncr_id, "defectCodeId": obj_i64(body, &["defectCodeId","defect_code_id"]),
+                "defectCode": code, "defectName": name, "defectQty": qty,
+                "defectCause": obj_str(body, &["defectCause","defect_cause"]), "rootCauseDesc": obj_str(body, &["rootCauseDesc","root_cause_desc"])
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "PUT" && rest.is_empty() {
+            let id = obj_i64(body, &["defectId","defect_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing defectId"))?;
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if sub == "order" {
+        let table = "ncr_order"; let pk = "ncr_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && first == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["ncr_code", "wo_no", "material_code", "material_name", "lot_code", "process_name"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "POST" && rest.is_empty() {
+            let source_type = obj_str(body, &["sourceType","source_type"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing sourceType"))?;
+            let qty = body.get("defectQty").or_else(|| body.get("defect_qty")).and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "defectQty must be > 0"))?;
+            let explicit = obj_i64(body, &["ncrId","ncr_id","id"]);
+            let nid = match explicit { Some(v) => v, None => util::next_id(&mut *conn, table, pk).await? };
+            let code = obj_str(body, &["ncrCode","ncr_code"]).unwrap_or_else(|| format!("NCR-{:06}", nid));
+            let row = insert_row(conn, auth, table, pk, &cols, &json!({
+                "ncrId": nid, "ncrCode": code, "sourceType": source_type, "sourceId": obj_i64(body, &["sourceId","source_id"]),
+                "woId": obj_i64(body, &["woId","wo_id"]), "woNo": obj_str(body, &["woNo","wo_no"]), "cardId": obj_i64(body, &["cardId","card_id"]),
+                "stepRecordId": obj_i64(body, &["stepRecordId","step_record_id"]), "processId": obj_i64(body, &["processId","process_id"]),
+                "processName": obj_str(body, &["processName","process_name"]), "materialId": obj_i64(body, &["materialId","material_id"]),
+                "materialCode": obj_str(body, &["materialCode","material_code"]), "materialName": obj_str(body, &["materialName","material_name"]),
+                "lotId": obj_i64(body, &["lotId","lot_id"]), "lotCode": obj_str(body, &["lotCode","lot_code"]),
+                "defectQty": qty, "disposition": obj_str(body, &["disposition"]), "status": "OPEN", "createdTime": "__NOW__", "remark": obj_str(body, &["remark"])
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "PUT" && rest.is_empty() {
+            let id = obj_i64(body, &["ncrId","ncr_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing ncrId"))?;
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+        }
+        if method == "PUT" && first == "review" && rest.len() == 2 {
+            let id = rest[1];
+            let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if cur.get("status").and_then(Value::as_str) != Some("OPEN") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "order not OPEN")); }
+            let mut patch = json!({ "status": "REVIEWED", "reviewBy": auth.user_id, "reviewTime": "__NOW__" });
+            if let Some(v) = obj_str(body, &["remark"]) { patch["remark"] = json!(v); }
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &patch).await?)));
+        }
+        if method == "PUT" && first == "dispose" && rest.len() == 2 && rest[1].chars().all(|c| c.is_ascii_digit()) {
+            let id = rest[1];
+            let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let status = cur.get("status").and_then(Value::as_str).unwrap_or("");
+            if status != "REVIEWED" && status != "OPEN" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "order not reviewable for dispose")); }
+            let disp = obj_str(body, &["disposition"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing disposition"))?;
+            let mut patch = json!({ "status": "DISPOSED", "disposition": disp, "dispositionBy": auth.user_id, "dispositionTime": "__NOW__", "remark": obj_str(body, &["remark"]).or_else(|| cur.get("remark").and_then(Value::as_str).map(String::from)) });
+            if let Some(sig) = obj_i64(body, &["dispositionSignatureId","disposition_signature_id","signatureId"]) { patch["dispositionSignatureId"] = json!(sig); }
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &patch).await?)));
+        }
+        if method == "PUT" && first == "dispose" && rest.len() == 3 && rest[2] == "sign" {
+            let id = rest[1];
+            let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if cur.get("status").and_then(Value::as_str) != Some("DISPOSED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "order not DISPOSED")); }
+            let sig = obj_i64(body, &["signatureId","signature_id"]).unwrap_or(auth.user_id);
+            let patch = json!({ "status": "CLOSED", "dispositionSignatureId": sig, "closedTime": "__NOW__" });
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &patch).await?)));
+        }
+        if method == "PUT" && rest.len() == 2 && rest[1] == "isolation-lots" {
+            let id: i64 = rest[0].parse().map_err(|_| util::bad_msg(Locale::Zh, "sys.bad_request", "bad ncrId"))?;
+            fetch_pk(conn, table, pk, &cols, rest[0], &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let entries: Vec<Value> = if let Some(arr) = body.get("lots").and_then(Value::as_array) { arr.clone() }
+                else if body.get("lotId").is_some() || body.get("lot_id").is_some() { vec![body.clone()] }
+                else { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing lots or lotId")); };
+            let lcols = load_cols(conn, "lt_lot").await?;
+            let icols = load_cols(conn, "pro_ncr_isolated_lot").await?;
+            let mut prepared: Vec<(i64, f64)> = Vec::new();
+            for e in &entries {
+                let lot_id = obj_i64(e, &["lotId","lot_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing lotId"))?;
+                let qty = e.get("quantity").and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "quantity must be > 0"))?;
+                fetch_pk(conn, "lt_lot", "lot_id", &lcols, &lot_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "lot not found"))?;
+                prepared.push((lot_id, qty));
+            }
+            sqlx::query("DELETE FROM pro_ncr_isolated_lot WHERE tenant_id=$1 AND ncr_id=$2").bind(&auth.tenant_id).bind(id).execute(&mut *conn).await.map_err(ApiError::from)?;
+            let mut items = Vec::new();
+            for (lot_id, qty) in prepared {
+                update_row(conn, auth, "lt_lot", "lot_id", &lcols, &lot_id.to_string(), &json!({ "status": "QUARANTINE", "qcStatus": "HOLD" })).await?;
+                let row = insert_row(conn, auth, "pro_ncr_isolated_lot", "lot_id", &icols, &json!({ "ncrId": id, "lotId": lot_id, "quantity": qty, "createBy": auth.user_id })).await?;
+                items.push(row);
+            }
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+        }
+        if method == "POST" && rest.len() == 2 && rest[0].chars().all(|c| c.is_ascii_digit()) && (rest[1] == "recover-production-scrap" || rest[1] == "settle-production-rework") {
+            let id: i64 = rest[0].parse().unwrap_or(0);
+            fetch_pk(conn, table, pk, &cols, rest[0], &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let qty = body.get("quantity").and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "quantity must be > 0"))?;
+            let outcome = if rest[1] == "recover-production-scrap" { obj_str(body, &["outcome"]).unwrap_or_else(|| "SCRAP".into()) } else { obj_str(body, &["outcome"]).unwrap_or_else(|| "REWORK".into()) };
+            let scols = load_cols(conn, "pro_ncr_disposition_settlement").await?;
+            let sid = obj_i64(body, &["settlementId","settlement_id"]).unwrap_or(util::next_id(&mut *conn, "pro_ncr_disposition_settlement", "settlement_id").await?);
+            let line_key = obj_str(body, &["dispositionLineKey","disposition_line_key"]).unwrap_or_else(|| format!("{}-{}-{}", outcome, id, sid));
+            let row = insert_row(conn, auth, "pro_ncr_disposition_settlement", "settlement_id", &scols, &json!({
+                "settlementId": sid, "ncrId": id, "dispositionLineKey": line_key,
+                "mesWoId": obj_i64(body, &["mesWoId","mes_wo_id"]).or_else(|| body.get("woId").and_then(util::value_as_i64)).unwrap_or(0),
+                "erpWoId": obj_i64(body, &["erpWoId","erp_wo_id"]).unwrap_or(0),
+                "cardId": obj_i64(body, &["cardId","card_id"]).unwrap_or(0), "stepRecordId": obj_i64(body, &["stepRecordId","step_record_id"]).unwrap_or(0),
+                "materialId": obj_i64(body, &["materialId","material_id"]).unwrap_or(0), "outcome": outcome, "quantity": qty,
+                "lotId": obj_i64(body, &["lotId","lot_id"]), "batchLotClaimId": obj_i64(body, &["batchLotClaimId","batch_lot_claim_id"]),
+                "allocationId": obj_i64(body, &["allocationId","allocation_id"]), "erpBatchId": obj_i64(body, &["erpBatchId","erp_batch_id"]),
+                "snId": obj_i64(body, &["snId","sn_id"]), "identityId": obj_i64(body, &["identityId","identity_id"]),
+                "signatureId": obj_i64(body, &["signatureId","signature_id"]), "reworkWoId": obj_i64(body, &["reworkWoId","rework_wo_id"]),
+                "retestIpqcId": obj_i64(body, &["retestIpqcId","retest_ipqc_id"]), "sourceVersion": obj_i64(body, &["sourceVersion","source_version"]).unwrap_or(1),
+                "createBy": auth.user_id
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if rest.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+            }
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if sub == "rework" {
+        let table = "ncr_rework_order"; let pk = "rework_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && first == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["rework_code", "rework_wo_no", "original_wo_no", "rework_reason"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "POST" && rest.is_empty() {
+            let ncr_id = obj_i64(body, &["ncrId","ncr_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing ncrId"))?;
+            let ocols = load_cols(conn, "ncr_order").await?;
+            fetch_pk(conn, "ncr_order", "ncr_id", &ocols, &ncr_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "ncr not found"))?;
+            let orig = obj_i64(body, &["originalWoId","original_wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing originalWoId"))?;
+            let rwo = obj_i64(body, &["reworkWoId","rework_wo_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing reworkWoId"))?;
+            let qty = body.get("reworkQty").or_else(|| body.get("rework_qty")).and_then(Value::as_f64).filter(|v| *v > 0.0).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "reworkQty must be > 0"))?;
+            let explicit = obj_i64(body, &["reworkId","rework_id"]);
+            let rid = match explicit { Some(v) => v, None => util::next_id(&mut *conn, table, pk).await? };
+            let row = insert_row(conn, auth, table, pk, &cols, &json!({
+                "reworkId": rid, "reworkCode": obj_str(body, &["reworkCode","rework_code"]).unwrap_or_else(|| format!("RW-{:06}", rid)),
+                "ncrId": ncr_id, "originalWoId": orig, "originalWoNo": obj_str(body, &["originalWoNo","original_wo_no"]),
+                "reworkWoId": rwo, "reworkWoNo": obj_str(body, &["reworkWoNo","rework_wo_no"]), "reworkQty": qty,
+                "reworkReason": obj_str(body, &["reworkReason","rework_reason"]), "status": obj_str(body, &["status"]).unwrap_or_else(|| "OPEN".into())
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if rest.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "PUT" {
+                let id = obj_i64(body, &["reworkId","rework_id","id"]).unwrap_or(first.parse().unwrap_or(0));
+                return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+            }
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if sub == "8d" {
+        let table = "ncr_8d_report"; let pk = "report_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && first == "by-code" {
+            let code = qp(query, "ncrCode");
+            let oc = load_cols(conn, "ncr_order").await?;
+            let _ = oc;
+            let orders = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM ncr_order WHERE tenant_id=$1 AND ncr_code=$2 AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&code)]).await?;
+            let order = orders.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let nid = order.get("ncr_id").and_then(util::value_as_i64).unwrap_or(0);
+            let reports = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM ncr_8d_report WHERE tenant_id=$1 AND ncr_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&nid.to_string())]).await?;
+            let report = reports.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "order": order, "report": report }))));
+        }
+        if method == "PUT" && first == "complete" && rest.len() == 2 {
+            let id = rest[1];
+            let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if cur.get("status").and_then(Value::as_str) == Some("COMPLETED") { return Ok(Json(ApiEnvelope::ok(cur))); }
+            for d in ["d1_team","d2_problem","d3_interim","d4_root_cause","d5_permanent","d6_implement","d7_prevent","d8_recognize"] {
+                if cur.get(d).and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+                    return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("missing {}", d)));
+                }
+            }
+            let report = update_row(conn, auth, table, pk, &cols, id, &json!({ "status": "COMPLETED", "completedBy": auth.user_id, "completedTime": "__NOW__" })).await?;
+            if let Some(nid) = cur.get("ncr_id").and_then(util::value_as_i64) {
+                let ocols = load_cols(conn, "ncr_order").await?;
+                if let Some(order) = fetch_pk(conn, "ncr_order", "ncr_id", &ocols, &nid.to_string(), &auth.tenant_id).await? {
+                    if order.get("status").and_then(Value::as_str) != Some("CLOSED") {
+                        let _ = update_row(conn, auth, "ncr_order", "ncr_id", &ocols, &nid.to_string(), &json!({ "status": "CLOSED", "closedTime": "__NOW__" })).await?;
+                    }
+                }
+            }
+            return Ok(Json(ApiEnvelope::ok(report)));
+        }
+        if method == "PUT" && rest.is_empty() {
+            if let Some(rid) = obj_i64(body, &["reportId","report_id"]).filter(|v| *v > 0) {
+                if fetch_pk(conn, table, pk, &cols, &rid.to_string(), &auth.tenant_id).await?.is_some() {
+                    return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &rid.to_string(), body).await?)));
+                }
+            }
+            let ncr_id = obj_i64(body, &["ncrId","ncr_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing ncrId"))?;
+            let ocols = load_cols(conn, "ncr_order").await?;
+            fetch_pk(conn, "ncr_order", "ncr_id", &ocols, &ncr_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "ncr not found"))?;
+            let dup = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM ncr_8d_report WHERE tenant_id=$1 AND ncr_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY report_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&ncr_id.to_string())]).await?;
+            if let Some(cur) = dup.into_iter().next() {
+                let rid = cur.get("report_id").and_then(util::value_as_i64).unwrap_or(0);
+                return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &rid.to_string(), body).await?)));
+            }
+            let row = insert_row(conn, auth, table, pk, &cols, &json!({
+                "reportId": obj_i64(body, &["reportId","report_id"]), "ncrId": ncr_id,
+                "d1Team": obj_str(body, &["d1Team","d1_team"]), "d2Problem": obj_str(body, &["d2Problem","d2_problem"]),
+                "d3Interim": obj_str(body, &["d3Interim","d3_interim"]), "d4RootCause": obj_str(body, &["d4RootCause","d4_root_cause"]),
+                "d5Permanent": obj_str(body, &["d5Permanent","d5_permanent"]), "d6Implement": obj_str(body, &["d6Implement","d6_implement"]),
+                "d7Prevent": obj_str(body, &["d7Prevent","d7_prevent"]), "d8Recognize": obj_str(body, &["d8Recognize","d8_recognize"]),
+                "status": "DRAFT"
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "PUT" && rest.is_empty() {
+            let id = obj_i64(body, &["reportId","report_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing reportId"))?;
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+        }
+        if rest.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+            if method == "GET" {
+                let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM ncr_8d_report WHERE tenant_id=$1 AND ncr_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY report_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(first)]).await?;
+                let row = items.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+            }
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
 }

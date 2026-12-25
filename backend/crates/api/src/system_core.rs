@@ -27,7 +27,8 @@ fn not_found() -> ApiError {
 fn qp(query: &str, key: &str) -> String {
     for part in query.split('&') {
         if let Some((k, v)) = part.split_once('=') {
-            if k == key {
+            let kd = percent_decode(k);
+            if kd == key || k == key {
                 return percent_decode(&v.replace('+', " "));
             }
         }
@@ -180,6 +181,9 @@ pub async fn maybe(
         rest_owned.as_str()
     } else if let Some(tail) = path.strip_prefix("/api/v1/resource/oss/") {
         rest_owned = format!("resource/oss/{}", tail);
+        rest_owned.as_str()
+    } else if let Some(tail) = path.strip_prefix("/api/v1/monitor/") {
+        rest_owned = format!("monitor/{}", tail);
         rest_owned.as_str()
     } else {
         return None;
@@ -340,6 +344,13 @@ pub async fn maybe(
         ("POST", ["resource", "oss", "upload"]) => oss_upload(&mut conn, auth, body).await,
         ("GET", ["resource", "oss", "download", id]) => oss_download(&mut conn, auth, id).await,
         ("DELETE", ["resource", "oss", ids]) => oss_delete(&mut conn, auth, ids).await,
+        ("GET", ["monitor", "online", "list"]) | ("GET", ["monitor", "online"]) => monitor_online_list(state, auth, query),
+        ("DELETE", ["monitor", "online", "myself", token]) => monitor_online_kick(state, auth, token),
+        ("DELETE", ["monitor", "online", token]) => monitor_online_kick(state, auth, token),
+        ("GET", ["monitor", "operlog", "list"]) => operlog_list(&mut conn, auth, query).await,
+        ("POST", ["monitor", "operlog", "export"]) | ("GET", ["monitor", "operlog", "export"]) => operlog_export(&mut conn, auth, query, body).await,
+        ("GET", ["monitor", "logininfor", "list"]) => logininfor_list(&mut conn, auth, query).await,
+        ("POST", ["monitor", "logininfor", "export"]) | ("GET", ["monitor", "logininfor", "export"]) => logininfor_export(&mut conn, auth, query, body).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -2982,4 +2993,218 @@ async fn oss_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str
         }
     }
     Ok(json!({"deleted": deleted}))
+}
+
+
+// ==================== Day 177 系统监控（在线用户 / 操作日志 / 登录日志） ====================
+
+fn percent_encode_value(v: &str) -> String {
+    let mut out = String::new();
+    for b in v.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'.' | b'~') {
+            out.push(*b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn body_query_val(body: &Value, key: &str) -> String {
+    match body.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => if *b { "true".to_string() } else { "false".to_string() },
+        _ => String::new(),
+    }
+}
+
+fn merge_query_from_body(query: &str, body: &Value, keys: &[&str]) -> String {
+    let mut out = query.to_string();
+    for k in keys {
+        if qp(&out, k).is_empty() {
+            let v = body_query_val(body, k);
+            if !v.is_empty() {
+                out.push('&');
+                out.push_str(k);
+                out.push('=');
+                out.push_str(&percent_encode_value(&v));
+            }
+        }
+    }
+    out
+}
+
+fn append_date_filter(w: &mut String, col: &str, query: &str, keys: &[&str], end: bool) -> Result<(), ApiError> {
+    for k in keys {
+        let raw = qp(query, k);
+        let v = raw.trim();
+        if v.is_empty() { continue; }
+        if !v.chars().all(|c| c.is_ascii_digit() || c == '-' || c == ':' || c == ' ' || c == 'T') {
+            return Err(bad("时间格式不正确，应为 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS"));
+        }
+        let mut ts = v.replace('T', " ");
+        if ts.len() == 10 && ts.chars().filter(|c| *c == '-').count() == 2 {
+            ts.push_str(if end { " 23:59:59" } else { " 00:00:00" });
+        }
+        let op = if end { "<=" } else { ">=" };
+        w.push_str(&format!(" AND {col} {op} '{ts}'::timestamp"));
+        break;
+    }
+    Ok(())
+}
+
+fn monitor_online_list(state: &AppState, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kw = {
+        let mut v = qp(query, "userName");
+        if v.is_empty() { v = qp(query, "user_name"); }
+        if v.is_empty() { v = qp(query, "ipaddr"); }
+        if v.is_empty() { v = qp(query, "keyword"); }
+        v.to_lowercase()
+    };
+    let (p, s) = page(query);
+    let mut sessions: Vec<Value> = state
+        .cache
+        .list_sessions()
+        .into_iter()
+        .filter(|item| item.tenant_id == auth.tenant_id)
+        .filter(|item| kw.is_empty()
+            || item.username.to_lowercase().contains(&kw)
+            || item.ip.to_lowercase().contains(&kw)
+            || item.jti.to_lowercase().contains(&kw))
+        .map(|item| json!({
+            "tokenId": item.jti,
+            "userId": item.user_id,
+            "userName": item.username,
+            "tenantId": item.tenant_id,
+            "deptName": "",
+            "ipaddr": item.ip,
+            "loginLocation": "",
+            "browser": "",
+            "os": "",
+            "loginTime": item.login_time,
+            "lastAccessTime": item.last_seen,
+            "expireTime": chrono::DateTime::from_timestamp(item.exp, 0).map(|v| v.to_rfc3339()).unwrap_or_default()
+        }))
+        .collect();
+    let total = sessions.len() as i64;
+    let offset = ((p - 1) * s) as usize;
+    sessions = sessions.into_iter().skip(offset).take(s as usize).collect();
+    Ok(json!({"items": sessions, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+fn monitor_online_kick(state: &AppState, auth: &AuthContext, token_id: &str) -> Result<Value, ApiError> {
+    let token_id = percent_decode(token_id);
+    if token_id.is_empty() { return Err(not_found()); }
+    let Some(session) = state.cache.list_sessions().into_iter().find(|item| item.jti == token_id && item.tenant_id == auth.tenant_id) else {
+        return Err(not_found());
+    };
+    state.cache.remove_session(&token_id);
+    let ttl = (session.exp - chrono::Utc::now().timestamp()).max(1) as u64;
+    state.cache.revoke(&token_id, ttl);
+    Ok(json!({"deleted": 1, "tokenId": token_id}))
+}
+
+fn operlog_json(x: &Value) -> Value {
+    json!({
+        "operId": x.get("oper_id"), "tenantId": x.get("tenant_id"), "title": x.get("title"),
+        "businessType": x.get("business_type"), "method": x.get("method"), "requestMethod": x.get("request_method"),
+        "operatorType": x.get("operator_type"), "operName": x.get("oper_name"), "deptName": x.get("dept_name"),
+        "operUrl": x.get("oper_url"), "operIp": x.get("oper_ip"), "operLocation": x.get("oper_location"),
+        "operParam": x.get("oper_param"), "jsonResult": x.get("json_result"), "status": x.get("status"),
+        "errorMsg": x.get("error_msg"), "operTime": x.get("oper_time"), "costTime": x.get("cost_time")
+    })
+}
+
+fn operlog_where(auth: &AuthContext, query: &str) -> Result<String, ApiError> {
+    let mut w = format!("WHERE tenant_id='{}'", auth.tenant_id.replace('\'', "''"));
+    for (k, col) in [("title", "title"), ("operName", "oper_name"), ("oper_name", "oper_name"), ("operIp", "oper_ip"), ("oper_ip", "oper_ip"), ("operLocation", "oper_location")] {
+        let v = qp(query, k);
+        if !v.is_empty() { w.push_str(&format!(" AND {col} ILIKE '%{}%'", v.replace('\'', "''"))); }
+    }
+    for (k, col) in [("businessType", "business_type"), ("business_type", "business_type"), ("operatorType", "operator_type"), ("status", "status")] {
+        let v = qp(query, k);
+        if !v.is_empty() {
+            if let Ok(n) = v.trim().parse::<i64>() {
+                w.push_str(&format!(" AND {col}={n}"));
+            } else {
+                return Err(bad("businessType/operatorType/status 必须为整数"));
+            }
+        }
+    }
+    append_date_filter(&mut w, "oper_time", query, &["beginTime", "begin_time", "params[beginTime]"], false)?;
+    append_date_filter(&mut w, "oper_time", query, &["endTime", "end_time", "params[endTime]"], true)?;
+    Ok(w)
+}
+
+async fn operlog_list_rows(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str, limit_cap: i64) -> Result<(Vec<Value>, i64, i64, i64), ApiError> {
+    let (mut p, mut s) = page(query);
+    if s > limit_cap { s = limit_cap; }
+    if p < 1 { p = 1; }
+    let offset = (p - 1) * s;
+    let w = operlog_where(auth, query)?;
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_oper_log {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT oper_id, tenant_id, title, business_type, method, request_method, operator_type, oper_name, dept_name, oper_url, oper_ip, oper_location, oper_param, json_result, status, error_msg, oper_time, cost_time FROM sys_oper_log {} ORDER BY oper_id DESC LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    Ok((list.iter().map(operlog_json).collect(), total, p, s))
+}
+
+async fn operlog_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (items, total, p, s) = operlog_list_rows(conn, auth, query, 500).await?;
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn operlog_export(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str, body: &Value) -> Result<Value, ApiError> {
+    let keys = ["title", "operName", "operIp", "businessType", "operatorType", "status", "beginTime", "endTime"];
+    let q = merge_query_from_body(query, body, &keys);
+    let kept: Vec<&str> = q.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let (items, _t, _, _) = operlog_list_rows(conn, auth, &format!("{}&pageSize=2000&pageNum=1", kept.join("&")), 2000).await?;
+    Ok(json!({"fileName": "operlog_export.json", "contentType": "application/json", "total": items.len(), "rows": items, "columns": ["operId","title","businessType","operName","operIp","operLocation","requestMethod","operUrl","status","costTime","operTime"]}))
+}
+
+fn logininfor_json(x: &Value) -> Value {
+    json!({
+        "infoId": x.get("info_id"), "tenantId": x.get("tenant_id"), "userName": x.get("user_name"),
+        "clientKey": x.get("client_key"), "deviceType": x.get("device_type"), "ipaddr": x.get("ipaddr"),
+        "loginLocation": x.get("login_location"), "browser": x.get("browser"), "os": x.get("os"),
+        "status": x.get("status"), "msg": x.get("msg"), "loginTime": x.get("login_time")
+    })
+}
+
+fn logininfor_where(auth: &AuthContext, query: &str) -> Result<String, ApiError> {
+    let mut w = format!("WHERE tenant_id='{}'", auth.tenant_id.replace('\'', "''"));
+    for (k, col) in [("userName", "user_name"), ("user_name", "user_name"), ("ipaddr", "ipaddr"), ("msg", "msg"), ("loginLocation", "login_location")] {
+        let v = qp(query, k);
+        if !v.is_empty() { w.push_str(&format!(" AND {col} ILIKE '%{}%'", v.replace('\'', "''"))); }
+    }
+    let st = qp(query, "status");
+    if !st.is_empty() {
+        if st != "0" && st != "1" { return Err(bad("登录状态仅支持 0 成功 / 1 失败")); }
+        w.push_str(&format!(" AND status='{st}'"));
+    }
+    append_date_filter(&mut w, "login_time", query, &["beginTime", "begin_time", "params[beginTime]"], false)?;
+    append_date_filter(&mut w, "login_time", query, &["endTime", "end_time", "params[endTime]"], true)?;
+    Ok(w)
+}
+
+async fn logininfor_list_rows(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str, limit_cap: i64) -> Result<(Vec<Value>, i64, i64, i64), ApiError> {
+    let (p, mut s) = page(query);
+    if s > limit_cap { s = limit_cap; }
+    let offset = (p - 1) * s;
+    let w = logininfor_where(auth, query)?;
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_logininfor {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT info_id, tenant_id, user_name, client_key, device_type, ipaddr, login_location, browser, os, status, msg, login_time FROM sys_logininfor {} ORDER BY info_id DESC LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    Ok((list.iter().map(logininfor_json).collect(), total, p, s))
+}
+
+async fn logininfor_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (items, total, p, s) = logininfor_list_rows(conn, auth, query, 500).await?;
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn logininfor_export(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str, body: &Value) -> Result<Value, ApiError> {
+    let keys = ["userName", "ipaddr", "status", "beginTime", "endTime", "msg"];
+    let q = merge_query_from_body(query, body, &keys);
+    let kept: Vec<&str> = q.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let (items, _t, _, _) = logininfor_list_rows(conn, auth, &format!("{}&pageSize=2000&pageNum=1", kept.join("&")), 2000).await?;
+    Ok(json!({"fileName": "logininfor_export.json", "contentType": "application/json", "total": items.len(), "rows": items, "columns": ["infoId","userName","ipaddr","loginLocation","browser","os","status","msg","loginTime"]}))
 }

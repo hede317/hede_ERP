@@ -238,6 +238,25 @@ pub async fn maybe(
         ("PUT", ["dept"]) => dept_update(&mut conn, auth, body).await,
         ("DELETE", ["dept", ids]) => dept_delete(&mut conn, auth, ids).await,
         ("GET", ["dept", did]) => dept_get(&mut conn, auth, did).await,
+        ("GET", ["post", "list"]) => post_list(&mut conn, auth, query).await,
+        ("POST", ["post", "export"]) => post_export(&mut conn, auth, query).await,
+        ("GET", ["post", "optionselect"]) => active_posts(&mut conn, auth).await,
+        ("GET", ["post", "deptTree"]) => post_dept_tree(&mut conn, auth).await,
+        ("POST", ["post"]) => post_create(&mut conn, auth, body).await,
+        ("PUT", ["post"]) => post_update(&mut conn, auth, body).await,
+        ("DELETE", ["post", ids]) => post_delete(&mut conn, auth, ids).await,
+        ("GET", ["post", pid]) => post_get(&mut conn, auth, pid).await,
+        ("GET", ["area", "list"]) => area_list(&mut conn, auth, query).await,
+        ("POST", ["area", "export"]) => area_export(&mut conn, auth, query).await,
+        ("GET", ["area", "listChildren"]) => area_children(&mut conn, auth, query).await,
+        ("GET", ["area", "provinces"]) => area_provinces(&mut conn, auth).await,
+        ("GET", ["area", "nextLevel", aid]) => area_next_level(&mut conn, auth, aid).await,
+        ("GET", ["area", "list", "exclude", aid]) => area_exclude(&mut conn, auth, aid).await,
+        ("GET", ["area", "subtreeIds", aid]) => area_subtree_ids(&mut conn, auth, aid).await,
+        ("POST", ["area"]) => area_create(&mut conn, auth, body).await,
+        ("PUT", ["area"]) => area_update(&mut conn, auth, body).await,
+        ("DELETE", ["area", ids]) => area_delete(&mut conn, auth, ids).await,
+        ("GET", ["area", pid]) => area_get(&mut conn, auth, pid).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -1449,4 +1468,279 @@ async fn dept_move_impact(conn: &mut sqlx::PgConnection, auth: &AuthContext, did
     let roles = count(conn, &format!("SELECT COUNT(*) FROM sys_role_dept rd JOIN sys_dept x ON x.dept_id=rd.dept_id WHERE x.tenant_id='{}' AND COALESCE(x.del_flag,'0')='0' AND (x.dept_id={id} OR x.ancestors='{exact}' OR x.ancestors LIKE '{prefix},%')", auth.tenant_id.replace('\'', "''")), &[]).await;
     let _ = &mut w;
     Ok(json!({"deptId": id, "descendantCount": descendants, "userCount": users, "roleCount": roles, "canMove": true, "childrenCount": descendants}))
+}
+
+
+fn post_json(x: &Value) -> Value {
+    json!({
+        "postId": x.get("post_id"), "tenantId": x.get("tenant_id"), "deptId": x.get("dept_id"),
+        "deptName": x.get("dept_name"), "postCode": x.get("post_code"), "postCategory": x.get("post_category"),
+        "postName": x.get("post_name"), "postSort": x.get("post_sort"), "status": x.get("status"),
+        "createTime": x.get("create_time"), "remark": x.get("remark")
+    })
+}
+
+async fn post_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, pid: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT p.post_id, p.tenant_id, p.dept_id, d.dept_name, p.post_code, p.post_category, p.post_name, p.post_sort, p.status, p.create_time, p.remark FROM sys_post p LEFT JOIN sys_dept d ON d.tenant_id=p.tenant_id AND d.dept_id=p.dept_id WHERE p.tenant_id=$1 AND p.post_id=CAST($2 AS bigint) LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(pid.to_string())]).await?;
+    Ok(r.map(|x| post_json(&x)))
+}
+
+async fn post_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, pid: &str) -> Result<Value, ApiError> {
+    let id: i64 = pid.parse().map_err(|_| not_found())?;
+    match post_row(conn, auth, id).await? { Some(v) => Ok(v), None => Err(not_found()) }
+}
+
+async fn post_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let mut w = format!("WHERE p.tenant_id='{}'", auth.tenant_id.replace('\'', "''"));
+    for (k, col) in [("postCode", "p.post_code"), ("postName", "p.post_name"), ("postCategory", "p.post_category"), ("status", "p.status")] {
+        let v = qp(query, k); if v.is_empty() { continue; }
+        let e = v.replace('\'', "''");
+        if k == "status" { w.push_str(&format!(" AND {col}='{e}'")); } else { w.push_str(&format!(" AND {col} ILIKE '%{e}%'")); }
+    }
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_post p {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT p.post_id, p.tenant_id, p.dept_id, d.dept_name, p.post_code, p.post_category, p.post_name, p.post_sort, p.status, p.create_time, p.remark FROM sys_post p LEFT JOIN sys_dept d ON d.tenant_id=p.tenant_id AND d.dept_id=p.dept_id {} ORDER BY p.post_sort NULLS LAST, p.post_id LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    let items: Vec<Value> = list.iter().map(post_json).collect();
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn post_export(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let v = post_list(conn, auth, &format!("{}&pageSize=500&pageNum=1", kept.join("&"))).await?;
+    let items = v.get("items").cloned().unwrap_or(json!([])); let total = items.as_array().map(|a| a.len()).unwrap_or(0);
+    Ok(json!({"fileName": "post_export.json", "contentType": "application/json", "total": total, "rows": items, "columns": ["postId","postCode","postName","postSort","deptId","deptName","status","createTime"]}))
+}
+
+async fn post_dept_tree(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    Ok(json!({"depts": dept_tree(conn, auth).await?}))
+}
+
+async fn post_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let name = b_str(body, &["postName", "post_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let code = b_str(body, &["postCode", "post_code"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if name.is_empty() { return Err(bad("postName 不能为空")); }
+    if code.is_empty() { return Err(bad("postCode 不能为空")); }
+    if !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') { return Err(bad("postCode 仅允许字母、数字、下划线和横线")); }
+    let tenant = auth.tenant_id.replace('\'', "''");
+    if count(conn, &format!("SELECT COUNT(*) FROM sys_post WHERE tenant_id='{tenant}' AND post_code='{}'", code.replace('\'', "''")), &[]).await > 0 { return Err(bad("岗位编码已存在")); }
+    if count(conn, &format!("SELECT COUNT(*) FROM sys_post WHERE tenant_id='{tenant}' AND post_name='{}'", name.replace('\'', "''")), &[]).await > 0 { return Err(bad("岗位名称已存在")); }
+    let dept_id = b_i64(body, &["deptId", "dept_id"]).unwrap_or(0);
+    if dept_id > 0 && dept_row(conn, &auth.tenant_id, dept_id).await?.is_none() { return Err(bad("所属部门不存在")); }
+    let sort = b_i64(body, &["postSort", "post_sort"]).unwrap_or(0) as i32;
+    let status = b_flag(body, &["status"], "0");
+    if status != "0" && status != "1" { return Err(bad("岗位状态仅支持 0 正常 / 1 停用")); }
+    let category = b_str(body, &["postCategory", "post_category"]);
+    let remark = b_str(body, &["remark"]).unwrap_or_default();
+    let pid: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(post_id),0)+1 FROM sys_post").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_post(post_id, tenant_id, dept_id, post_code, post_category, post_name, post_sort, status, create_by, create_time, update_by, update_time, remark) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),$9,now(),$10)")
+        .bind(pid).bind(&auth.tenant_id).bind(dept_id).bind(&code).bind(&category).bind(&name).bind(sort).bind(&status).bind(auth.user_id).bind(&remark)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"postId": pid}))
+}
+
+async fn post_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let pid = b_i64(body, &["postId", "post_id"]).ok_or_else(|| bad("postId 不能为空"))?;
+    let Some(cur) = post_row(conn, auth, pid).await? else { return Err(not_found()); };
+    let name = b_str(body, &["postName", "post_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let code = b_str(body, &["postCode", "post_code"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let tenant = auth.tenant_id.replace('\'', "''");
+    if let Some(c) = &code {
+        if !c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') { return Err(bad("postCode 格式不正确")); }
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_post WHERE tenant_id='{tenant}' AND post_code='{}' AND post_id<>{pid}", c.replace('\'', "''")), &[]).await > 0 { return Err(bad("岗位编码已存在")); }
+    }
+    if let Some(n) = &name {
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_post WHERE tenant_id='{tenant}' AND post_name='{}' AND post_id<>{pid}", n.replace('\'', "''")), &[]).await > 0 { return Err(bad("岗位名称已存在")); }
+    }
+    let dept = b_i64(body, &["deptId", "dept_id"]);
+    if let Some(d) = dept { if d > 0 && dept_row(conn, &auth.tenant_id, d).await?.is_none() { return Err(bad("所属部门不存在")); } }
+    let sort = b_i64(body, &["postSort", "post_sort"]).map(|x| x as i32);
+    let status = if body.get("status").is_some() { let s = b_flag(body, &["status"], "0"); if s != "0" && s != "1" { return Err(bad("岗位状态仅支持 0 正常 / 1 停用")); } Some(s) } else { None };
+    let category = b_str(body, &["postCategory", "post_category"]);
+    let remark = b_str(body, &["remark"]);
+    sqlx::query("UPDATE sys_post SET post_name=COALESCE($1,post_name), post_code=COALESCE($2,post_code), dept_id=COALESCE($3,dept_id), post_sort=COALESCE($4,post_sort), status=COALESCE($5,status), post_category=COALESCE($6,post_category), remark=COALESCE($7,remark), update_by=$8, update_time=now() WHERE tenant_id=$9 AND post_id=$10")
+        .bind(&name).bind(&code).bind(dept).bind(sort).bind(&status).bind(&category).bind(&remark).bind(auth.user_id).bind(&auth.tenant_id).bind(pid)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    let _ = cur;
+    Ok(Value::Null)
+}
+
+async fn post_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("岗位ID无效")); }
+    for pid in &list {
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_user_post WHERE post_id={pid}"), &[]).await > 0 {
+            return Err(bad(&format!("岗位已分配给用户不允许删除: {pid}")));
+        }
+    }
+    let mut deleted = 0i64;
+    for pid in &list {
+        let n = sqlx::query("DELETE FROM sys_post WHERE tenant_id=$1 AND post_id=$2").bind(&auth.tenant_id).bind(*pid).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+fn area_json(x: &Value) -> Value {
+    json!({
+        "pkid": x.get("pkid"), "areaId": x.get("area_id"), "parentAreaId": x.get("parent_area_id"),
+        "areaName": x.get("area_name"), "lat": x.get("lat"), "lng": x.get("lng"),
+        "layered": x.get("layered"), "sort": x.get("sort"), "address": x.get("address"), "tenantId": x.get("tenant_id")
+    })
+}
+
+async fn area_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, pkid: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT pkid, area_id, parent_area_id, area_name, lat, lng, layered, sort, address, tenant_id FROM sys_dic_area WHERE tenant_id=$1 AND pkid=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(pkid.to_string())]).await?;
+    Ok(r.map(|x| area_json(&x)))
+}
+
+async fn area_list_rows(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<(Vec<Value>, i64, i64, i64), ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let mut w = format!("WHERE tenant_id='{}' AND COALESCE(del_flag,'0')='0'", auth.tenant_id.replace('\'', "''"));
+    let name = qp(query, "areaName"); if !name.is_empty() { w.push_str(&format!(" AND area_name ILIKE '%{}%'", name.replace('\'', "''"))); }
+    let parent = qp(query, "parentAreaId"); if !parent.is_empty() { w.push_str(&format!(" AND parent_area_id={}", parent.parse::<i64>().unwrap_or(-1))); }
+    let layered = qp(query, "layered"); if !layered.is_empty() { w.push_str(&format!(" AND layered={}", layered.parse::<i64>().unwrap_or(-1))); }
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_dic_area {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT pkid, area_id, parent_area_id, area_name, lat, lng, layered, sort, address, tenant_id FROM sys_dic_area {} ORDER BY layered NULLS LAST, sort NULLS LAST, pkid LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    Ok((list.iter().map(area_json).collect(), total, p, s))
+}
+
+async fn area_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (items, total, p, s) = area_list_rows(conn, auth, query).await?;
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn area_export(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let (items, total, _, _) = area_list_rows(conn, auth, &format!("{}&pageSize=1000&pageNum=1", kept.join("&"))).await?;
+    let _ = total;
+    Ok(json!({"fileName": "area_export.json", "contentType": "application/json", "total": items.len(), "rows": items, "columns": ["pkid","areaId","parentAreaId","areaName","layered","sort","address"]}))
+}
+
+async fn area_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, pid: &str) -> Result<Value, ApiError> {
+    let id: i64 = pid.parse().map_err(|_| not_found())?;
+    match area_row(conn, auth, id).await? { Some(v) => Ok(v), None => Err(not_found()) }
+}
+
+async fn area_children(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let parent: i64 = qp(query, "parentAreaId").parse().map_err(|_| bad("parentAreaId 不能为空"))?;
+    let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT pkid, area_id, parent_area_id, area_name, lat, lng, layered, sort, address, tenant_id FROM sys_dic_area WHERE tenant_id=$1 AND parent_area_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sort NULLS LAST, pkid) t", &[util::opt(&auth.tenant_id), util::opt(parent.to_string())]).await?;
+    Ok(Value::Array(list.iter().map(area_json).collect()))
+}
+
+async fn area_next_level(conn: &mut sqlx::PgConnection, auth: &AuthContext, aid: &str) -> Result<Value, ApiError> {
+    let parent: i64 = aid.parse().map_err(|_| bad("上级区域ID无效"))?;
+    let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT pkid, area_id, parent_area_id, area_name, lat, lng, layered, sort, address, tenant_id FROM sys_dic_area WHERE tenant_id=$1 AND parent_area_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sort NULLS LAST, pkid) t", &[util::opt(&auth.tenant_id), util::opt(parent.to_string())]).await?;
+    Ok(Value::Array(list.iter().map(area_json).collect()))
+}
+
+async fn area_provinces(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT pkid, area_id, parent_area_id, area_name, lat, lng, layered, sort, address, tenant_id FROM sys_dic_area WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND (parent_area_id=0 OR layered=1) ORDER BY sort NULLS LAST, pkid) t", &[util::opt(&auth.tenant_id)]).await?;
+    Ok(Value::Array(list.iter().map(area_json).collect()))
+}
+
+async fn area_subtree_pkids(conn: &mut sqlx::PgConnection, auth: &AuthContext, area_id: i64) -> Result<Vec<i64>, ApiError> {
+    let list = rows(conn, "WITH RECURSIVE t AS (SELECT pkid, area_id FROM sys_dic_area WHERE tenant_id=$1 AND area_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' UNION SELECT c.pkid, c.area_id FROM sys_dic_area c JOIN t ON c.parent_area_id=t.area_id WHERE c.tenant_id=$1 AND COALESCE(c.del_flag,'0')='0') SELECT to_json(pkid)::text FROM t ORDER BY pkid", &[util::opt(&auth.tenant_id), util::opt(area_id.to_string())]).await?;
+    Ok(list.iter().filter_map(as_i64).collect())
+}
+
+async fn area_subtree_ids(conn: &mut sqlx::PgConnection, auth: &AuthContext, aid: &str) -> Result<Value, ApiError> {
+    let id: i64 = aid.parse().map_err(|_| bad("区域ID无效"))?;
+    let pkids = area_subtree_pkids(conn, auth, id).await?;
+    if pkids.is_empty() { return Ok(json!([])); }
+    let list = rows(conn, &format!("SELECT to_json(area_id)::text FROM sys_dic_area WHERE tenant_id='{}' AND pkid IN ({}) ORDER BY layered NULLS LAST, pkid", auth.tenant_id.replace('\'', "''"), pkids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")), &[]).await?;
+    let ids: Vec<i64> = list.iter().filter_map(as_i64).collect();
+    Ok(json!(ids))
+}
+
+async fn area_exclude(conn: &mut sqlx::PgConnection, auth: &AuthContext, aid: &str) -> Result<Value, ApiError> {
+    let id: i64 = aid.parse().map_err(|_| bad("区域ID无效"))?;
+    let pkids = area_subtree_pkids(conn, auth, id).await?;
+    let excl = if pkids.is_empty() { "0".to_string() } else { pkids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") };
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT pkid, area_id, parent_area_id, area_name, lat, lng, layered, sort, address, tenant_id FROM sys_dic_area WHERE tenant_id='{}' AND COALESCE(del_flag,'0')='0' AND pkid NOT IN ({}) ORDER BY layered NULLS LAST, sort NULLS LAST, pkid) t", auth.tenant_id.replace('\'', "''"), excl), &[]).await?;
+    Ok(Value::Array(list.iter().map(area_json).collect()))
+}
+
+async fn area_validate_parent(conn: &mut sqlx::PgConnection, auth: &AuthContext, parent_area_id: i64, exclude: i64) -> Result<i32, ApiError> {
+    if parent_area_id == 0 { return Ok(1); }
+    let p = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT pkid, area_id, layered, area_name FROM sys_dic_area WHERE tenant_id=$1 AND area_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(parent_area_id.to_string())]).await?;
+    let Some(p) = p else { return Err(bad("上级区域不存在")); };
+    if exclude > 0 && p.get("pkid").and_then(as_i64) == Some(exclude) { return Err(bad("上级区域不能选择自己")); }
+    // 防环：沿 parent_area_id 向上检查是否回到自身 area_id
+    if exclude > 0 {
+        let self_area = util::one(conn, "SELECT to_json(area_id)::text FROM sys_dic_area WHERE tenant_id=$1 AND pkid=CAST($2 AS bigint) LIMIT 1", &[util::opt(&auth.tenant_id), util::opt(exclude.to_string())]).await?.and_then(|v| as_i64(&v)).unwrap_or(0);
+        let mut cur = parent_area_id; let mut guard = 0;
+        while cur != 0 && guard < 200 {
+            if cur == self_area { return Err(bad("上级区域不能选择自己的下级区域")); }
+            cur = util::one(conn, "SELECT to_json(parent_area_id)::text FROM sys_dic_area WHERE tenant_id=$1 AND area_id=CAST($2 AS bigint) LIMIT 1", &[util::opt(&auth.tenant_id), util::opt(cur.to_string())]).await?.and_then(|v| as_i64(&v)).unwrap_or(0);
+            guard += 1;
+        }
+    }
+    Ok(p.get("layered").and_then(as_i64).unwrap_or(0) as i32 + 1)
+}
+
+async fn area_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let area_id = b_i64(body, &["areaId", "area_id"]).ok_or_else(|| bad("areaId 不能为空"))?;
+    if area_id <= 0 { return Err(bad("areaId 必须为正整数")); }
+    let name = b_str(body, &["areaName", "area_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if name.is_empty() { return Err(bad("areaName 不能为空")); }
+    let tenant = auth.tenant_id.replace('\'', "''");
+    if count(conn, &format!("SELECT COUNT(*) FROM sys_dic_area WHERE tenant_id='{tenant}' AND area_id={area_id}"), &[]).await > 0 { return Err(bad("区域编码已存在")); }
+    let parent = b_i64(body, &["parentAreaId", "parent_area_id"]).unwrap_or(0);
+    let layered = area_validate_parent(conn, auth, parent, 0).await?;
+    let sort = b_i64(body, &["sort"]).unwrap_or(0) as i32;
+    let lat = b_str(body, &["lat"]); let lng = b_str(body, &["lng"]);
+    let address = b_str(body, &["address"]);
+    let pkid: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(pkid),0)+1 FROM sys_dic_area").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_dic_area(pkid, area_id, parent_area_id, area_name, lat, lng, layered, sort, address, tenant_id, del_flag, create_by, create_time, update_by, update_time) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'0',$11,now(),$11,now())")
+        .bind(pkid).bind(area_id).bind(parent).bind(&name).bind(&lat).bind(&lng).bind(layered).bind(sort).bind(&address).bind(&auth.tenant_id).bind(auth.user_id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"pkid": pkid, "areaId": area_id, "layered": layered}))
+}
+
+async fn area_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let pkid = b_i64(body, &["pkid", "id"]).ok_or_else(|| bad("pkid 不能为空"))?;
+    let Some(cur) = area_row(conn, auth, pkid).await? else { return Err(not_found()); };
+    let area_id = b_i64(body, &["areaId", "area_id"]).unwrap_or_else(|| cur.get("areaId").and_then(as_i64).unwrap_or(0));
+    if area_id <= 0 { return Err(bad("areaId 必须为正整数")); }
+    let tenant = auth.tenant_id.replace('\'', "''");
+    if count(conn, &format!("SELECT COUNT(*) FROM sys_dic_area WHERE tenant_id='{tenant}' AND area_id={area_id} AND pkid<>{pkid}"), &[]).await > 0 { return Err(bad("区域编码已存在")); }
+    let name = b_str(body, &["areaName", "area_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).unwrap_or_else(|| cur.get("areaName").and_then(Value::as_str).unwrap_or("").to_string());
+    let parent = b_i64(body, &["parentAreaId", "parent_area_id"]).unwrap_or_else(|| cur.get("parentAreaId").and_then(as_i64).unwrap_or(0));
+    let old_layered = cur.get("layered").and_then(as_i64).unwrap_or(1) as i32;
+    let new_layered = if parent != cur.get("parentAreaId").and_then(as_i64).unwrap_or(0) { area_validate_parent(conn, auth, parent, pkid).await? } else { old_layered };
+    let sort = b_i64(body, &["sort"]).map(|x| x as i32);
+    let lat = b_str(body, &["lat"]); let lng = b_str(body, &["lng"]); let address = b_str(body, &["address"]);
+    let old_area_id = cur.get("areaId").and_then(as_i64).unwrap_or(0);
+    sqlx::query("UPDATE sys_dic_area SET area_id=$1, parent_area_id=$2, area_name=$3, lat=COALESCE($4,lat), lng=COALESCE($5,lng), layered=$6, sort=COALESCE($7,sort), address=COALESCE($8,address), update_by=$9, update_time=now() WHERE tenant_id=$10 AND pkid=$11")
+        .bind(area_id).bind(parent).bind(&name).bind(&lat).bind(&lng).bind(new_layered).bind(sort).bind(&address).bind(auth.user_id).bind(&auth.tenant_id).bind(pkid)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    if area_id != old_area_id {
+        // 子区域 parent_area_id 跟随 area_id 变化
+        sqlx::query("UPDATE sys_dic_area SET parent_area_id=$1, update_by=$2, update_time=now() WHERE tenant_id=$3 AND parent_area_id=$4")
+            .bind(area_id).bind(auth.user_id).bind(&auth.tenant_id).bind(old_area_id).execute(&mut *conn).await.map_err(ApiError::from)?;
+    }
+    if new_layered != old_layered {
+        let delta = new_layered - old_layered;
+        sqlx::query("UPDATE sys_dic_area SET layered = layered + $1 WHERE tenant_id=$2 AND COALESCE(del_flag,'0')='0' AND parent_area_id=$3").bind(delta).bind(&auth.tenant_id).bind(area_id).execute(&mut *conn).await.map_err(ApiError::from)?;
+    }
+    Ok(Value::Null)
+}
+
+async fn area_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("区域ID无效")); }
+    for pk in &list {
+        let Some(a) = area_row(conn, auth, *pk).await? else { continue; };
+        let aid = a.get("areaId").and_then(as_i64).unwrap_or(0);
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_dic_area WHERE tenant_id='{}' AND parent_area_id={aid} AND COALESCE(del_flag,'0')='0'", auth.tenant_id.replace('\'', "''")), &[]).await > 0 {
+            return Err(bad(&format!("存在下级区域不允许删除: {aid}")));
+        }
+    }
+    let mut deleted = 0i64;
+    for pk in &list {
+        let n = sqlx::query("UPDATE sys_dic_area SET del_flag='2', update_by=$1, update_time=now() WHERE tenant_id=$2 AND pkid=$3 AND COALESCE(del_flag,'0')='0'")
+            .bind(auth.user_id).bind(&auth.tenant_id).bind(*pk).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
 }

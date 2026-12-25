@@ -191,6 +191,35 @@ pub async fn maybe(
         ("PUT", ["user", "profile", "updatePwd"]) => user_update_pwd(&mut conn, auth, body).await,
         ("POST", ["user", "profile", "avatar"]) => user_avatar(&mut conn, auth, body).await,
         ("PUT", ["user", "transfer"]) => user_transfer(&mut conn, auth, body).await,
+        ("GET", ["user", "list"]) => user_list(&mut conn, auth, query).await,
+        ("POST", ["user"]) => user_create(&mut conn, auth, body).await,
+        ("PUT", ["user"]) => user_update(&mut conn, auth, body).await,
+        ("DELETE", ["user", ids]) => user_delete(&mut conn, auth, ids).await,
+        ("GET", ["user", "export"]) | ("POST", ["user", "export"]) => user_export(&mut conn, auth, query).await,
+        ("POST", ["user", "importData"]) => user_import(&mut conn, auth, body).await,
+        ("POST", ["user", "importTemplate"]) => Ok(json!({
+            "fileName": "user_import_template.xlsx",
+            "headers": ["userName", "nickName", "password", "deptId", "email", "phonenumber", "sex", "status", "roleIds", "postIds"],
+            "sample": {"userName": "zhangsan", "nickName": "张三", "password": "123456", "deptId": 100, "email": "zhangsan@example.com", "phonenumber": "13800000000", "sex": "0", "status": "0", "roleIds": [], "postIds": []}
+        })),
+        ("GET", ["user", one]) => user_get(&mut conn, auth, one).await,
+        ("GET", ["role", "list"]) => role_list(&mut conn, auth, query).await,
+        ("POST", ["role", "export"]) => role_export(&mut conn, auth, query).await,
+        ("GET", ["role", "optionselect"]) => role_optionselect(&mut conn, auth).await,
+        ("PUT", ["role", "changeStatus"]) => role_change_status(&mut conn, auth, body).await,
+        ("PUT", ["role", "dataScope"]) => role_data_scope(&mut conn, auth, body).await,
+        ("GET", ["role", "menuTree", rid]) => role_menu_tree(&mut conn, auth, rid).await,
+        ("GET", ["role", "menuTree"]) => all_menu_tree(&mut conn, auth).await,
+        ("GET", ["role", "deptTree", rid]) => role_dept_tree(&mut conn, auth, rid).await,
+        ("POST", ["role"]) => role_create(&mut conn, auth, body).await,
+        ("PUT", ["role"]) => role_update(&mut conn, auth, body).await,
+        ("DELETE", ["role", ids]) => role_delete(&mut conn, auth, ids).await,
+        ("GET", ["role", "authUser", "allocatedList"]) => role_auth_users(&mut conn, auth, query, true).await,
+        ("GET", ["role", "authUser", "unallocatedList"]) => role_auth_users(&mut conn, auth, query, false).await,
+        ("PUT", ["role", "authUser", "cancel"]) => role_auth_cancel(&mut conn, auth, body, false).await,
+        ("PUT", ["role", "authUser", "cancelAll"]) => role_auth_cancel(&mut conn, auth, body, true).await,
+        ("PUT", ["role", "authUser", "selectAll"]) => role_auth_select_all(&mut conn, auth, body).await,
+        ("GET", ["role", rid]) => role_get(&mut conn, auth, rid).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -410,4 +439,497 @@ async fn user_transfer(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: 
             .bind(did).bind(auth.user_id).bind(&auth.tenant_id).bind(*uid).execute(&mut *conn).await.map_err(ApiError::from)?;
     }
     Ok(json!({ "userIds": ids, "deptId": did }))
+}
+
+fn user_is_admin_name(u: &str) -> bool { u == "admin" }
+
+async fn user_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, uid: &str) -> Result<Value, ApiError> {
+    let id: i64 = uid.parse().map_err(|_| not_found())?;
+    let u = user_row(conn, &auth.tenant_id, id).await?;
+    if u.is_null() { return Err(not_found()); }
+    let cur_dept = u.get("deptId").and_then(as_i64).unwrap_or(0);
+    let mut out = u;
+    let dept_name = util::one(conn, "SELECT to_json(d.dept_name)::text FROM sys_dept d WHERE d.tenant_id=$1 AND d.dept_id=CAST($2 AS bigint) LIMIT 1", &[util::opt(&auth.tenant_id), util::opt(cur_dept.to_string())]).await?.and_then(|v| v.as_str().map(str::to_string));
+    out["deptName"] = json!(dept_name);
+    let roles = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT r.role_id, r.role_name, r.role_key FROM sys_role r JOIN sys_user_role ur ON ur.role_id=r.role_id WHERE r.tenant_id=$1 AND ur.user_id=CAST($2 AS bigint) ORDER BY r.role_sort NULLS LAST, r.role_id) t", &[util::opt(&auth.tenant_id), util::opt(id.to_string())]).await?;
+    let posts = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT p.post_id, p.post_name, p.post_code FROM sys_post p JOIN sys_user_post up ON up.post_id=p.post_id WHERE p.tenant_id=$1 AND up.user_id=CAST($2 AS bigint) ORDER BY p.post_sort NULLS LAST, p.post_id) t", &[util::opt(&auth.tenant_id), util::opt(id.to_string())]).await?;
+    let role_ids: Vec<Value> = roles.iter().map(|r| json!(r.get("role_id").and_then(as_i64).unwrap_or(0))).collect();
+    let post_ids: Vec<Value> = posts.iter().map(|r| json!(r.get("post_id").and_then(as_i64).unwrap_or(0))).collect();
+    out["roles"] = json!(roles); out["roleIds"] = json!(role_ids);
+    out["posts"] = json!(posts); out["postIds"] = json!(post_ids);
+    Ok(out)
+}
+
+async fn user_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let kw = qp(query, "userName"); let phone = qp(query, "phonenumber"); let status = qp(query, "status");
+    let dept_filter: Option<i64> = qp(query, "deptId").trim().parse().ok();
+    let mut where_sql = format!("WHERE u.tenant_id='{}' AND COALESCE(u.del_flag,'0')='0' AND u.user_id<>1", auth.tenant_id.replace('\'', "''"));
+    if !kw.is_empty() { where_sql.push_str(&format!(" AND (u.user_name ILIKE '%{}%' OR u.nick_name ILIKE '%{}%')", kw.replace('\'', "''"), kw.replace('\'', "''"))); }
+    if !phone.is_empty() { where_sql.push_str(&format!(" AND u.phonenumber ILIKE '%{}%'", phone.replace('\'', "''"))); }
+    if !status.is_empty() { where_sql.push_str(&format!(" AND u.status='{}'", status.replace('\'', "''"))); }
+    if let Some(did) = dept_filter {
+        where_sql.push_str(&format!(" AND (u.dept_id={did} OR EXISTS (SELECT 1 FROM sys_dept sd WHERE sd.tenant_id=u.tenant_id AND sd.dept_id=u.dept_id AND (sd.ancestors LIKE '%,{did},%' OR sd.ancestors LIKE '%,{did}' OR sd.ancestors LIKE '{did},%')))"));
+    }
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_user u {}", where_sql), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT u.user_id, u.user_name, u.nick_name, u.dept_id, d.dept_name, u.email, u.phonenumber, u.sex, u.avatar, u.status, u.create_time, u.remark FROM sys_user u LEFT JOIN sys_dept d ON d.tenant_id=u.tenant_id AND d.dept_id=u.dept_id {} ORDER BY u.user_id LIMIT {s} OFFSET {offset}) t", where_sql), &[]).await?;
+    let items: Vec<Value> = list.into_iter().map(|r| json!({
+        "userId": r.get("user_id"), "userName": r.get("user_name"), "nickName": r.get("nick_name"),
+        "deptId": r.get("dept_id"), "deptName": r.get("dept_name"), "email": r.get("email"),
+        "phonenumber": r.get("phonenumber"), "sex": r.get("sex"), "avatar": r.get("avatar"),
+        "status": r.get("status"), "createTime": r.get("create_time"), "remark": r.get("remark")
+    })).collect();
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+fn parse_ids_field(v: Option<&Value>) -> Vec<i64> {
+    match v {
+        Some(Value::Array(a)) => a.iter().filter_map(|x| match x {
+            Value::Number(n) => n.as_i64(),
+            Value::String(st) => st.trim().trim_matches('"').parse().ok(),
+            _ => None,
+        }).collect(),
+        Some(Value::String(st)) => st.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+async fn validate_user_refs(conn: &mut sqlx::PgConnection, auth: &AuthContext, dept: Option<i64>, role_ids: &[i64], post_ids: &[i64]) -> Result<(), ApiError> {
+    let tenant = auth.tenant_id.replace('\'', "''");
+    if let Some(did) = dept {
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_dept WHERE tenant_id='{tenant}' AND dept_id={did} AND COALESCE(del_flag,'0')='0'"), &[]).await == 0 {
+            return Err(bad(&format!("部门不存在: {did}")));
+        }
+    }
+    for rid in role_ids {
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_role WHERE tenant_id='{tenant}' AND role_id={rid} AND COALESCE(del_flag,'0')='0'"), &[]).await == 0 {
+            return Err(bad(&format!("角色不存在: {rid}")));
+        }
+    }
+    for pid in post_ids {
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_post WHERE tenant_id='{tenant}' AND post_id={pid}"), &[]).await == 0 {
+            return Err(bad(&format!("岗位不存在: {pid}")));
+        }
+    }
+    Ok(())
+}
+
+async fn user_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let uname = b_str(body, &["userName", "user_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let nick = b_str(body, &["nickName", "nick_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let pwd = b_str(body, &["password"]).unwrap_or_default();
+    if uname.is_empty() { return Err(bad("userName 不能为空")); }
+    if !uname.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.') { return Err(bad("userName 仅允许字母、数字、下划线和点")); }
+    if nick.is_empty() { return Err(bad("nickName 不能为空")); }
+    if pwd.len() < 5 || pwd.len() > 30 { return Err(bad("密码长度必须在 5 到 30 个字符之间")); }
+    let dept: Option<i64> = b_i64(body, &["deptId", "dept_id"]);
+    let role_ids = parse_ids_field(body.get("roleIds").or_else(|| body.get("role_ids")));
+    let post_ids = parse_ids_field(body.get("postIds").or_else(|| body.get("post_ids")));
+    validate_user_refs(conn, auth, dept, &role_ids, &post_ids).await?;
+    if count(conn, &format!("SELECT COUNT(*) FROM sys_user WHERE tenant_id='{}' AND user_name='{}' AND COALESCE(del_flag,'0')='0'", auth.tenant_id.replace('\'', "''"), uname.replace('\'', "''")), &[]).await > 0 {
+        return Err(bad("登录账号已存在"));
+    }
+    let email = b_str(body, &["email"]).unwrap_or_default();
+    if !email.is_empty() && !email.contains('@') { return Err(bad("邮箱格式不正确")); }
+    let phone = b_str(body, &["phonenumber", "phone"]).unwrap_or_default();
+    let sex = status_char(body.get("sex")).unwrap_or_else(|| "0".to_string());
+    let status = status_char(body.get("status")).unwrap_or_else(|| "0".to_string());
+    if status != "0" && status != "1" { return Err(bad("用户状态仅支持 0 正常 / 1 停用")); }
+    let remark = b_str(body, &["remark"]).unwrap_or_default();
+    let hash = bcrypt::hash(&pwd, 10).map_err(|_| bad("密码加密失败"))?;
+    let uid: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(user_id),0)+1 FROM sys_user").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_user(user_id, tenant_id, dept_id, user_name, nick_name, user_type, email, phonenumber, sex, avatar, password, status, del_flag, create_by, create_time, update_by, update_time, remark) VALUES ($1,$2,$3,$4,$5,'sys_user',$6,$7,$8,0,$9,$10,'0',$11,now(),$11,now(),$12)")
+        .bind(uid).bind(&auth.tenant_id).bind(dept).bind(&uname).bind(&nick).bind(&email).bind(&phone).bind(&sex).bind(&hash).bind(&status).bind(auth.user_id).bind(&remark)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    for rid in &role_ids { sqlx::query("INSERT INTO sys_user_role(user_id, role_id) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(uid).bind(*rid).execute(&mut *conn).await.map_err(ApiError::from)?; }
+    for pid in &post_ids { sqlx::query("INSERT INTO sys_user_post(user_id, post_id) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(uid).bind(*pid).execute(&mut *conn).await.map_err(ApiError::from)?; }
+    Ok(json!({"userId": uid}))
+}
+
+async fn user_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let uid = b_i64(body, &["userId", "user_id"]).ok_or_else(|| bad("userId 不能为空"))?;
+    let cur = user_row(conn, &auth.tenant_id, uid).await?;
+    if cur.is_null() { return Err(not_found()); }
+    let uname = b_str(body, &["userName", "user_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(un) = &uname {
+        if user_is_admin_name(un) && cur.get("userName").and_then(Value::as_str) != Some("admin") { return Err(bad("不能使用系统管理员账号名")); }
+        let dup = count(conn, &format!("SELECT COUNT(*) FROM sys_user WHERE tenant_id='{}' AND user_name='{}' AND user_id<>{uid} AND COALESCE(del_flag,'0')='0'", auth.tenant_id.replace('\'', "''"), un.replace('\'', "''")), &[]).await;
+        if dup > 0 { return Err(bad("登录账号已存在")); }
+    }
+    let nick = b_str(body, &["nickName", "nick_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let email = b_str(body, &["email"]).map(|x| x.trim().to_string());
+    if let Some(e) = &email {
+        if !e.is_empty() && !e.contains('@') { return Err(bad("邮箱格式不正确")); }
+    }
+    let phone = b_str(body, &["phonenumber", "phone"]).map(|x| x.trim().to_string());
+    let sex = status_char(body.get("sex"));
+    let status = status_char(body.get("status"));
+    if let Some(st) = &status { if st != "0" && st != "1" { return Err(bad("用户状态仅支持 0 正常 / 1 停用")); } }
+    let dept = b_i64(body, &["deptId", "dept_id"]);
+    let role_ids = parse_ids_field(body.get("roleIds").or_else(|| body.get("role_ids")));
+    let post_ids = parse_ids_field(body.get("postIds").or_else(|| body.get("post_ids")));
+    validate_user_refs(conn, auth, dept, &role_ids, &post_ids).await?;
+    let remark = b_str(body, &["remark"]);
+    let pwd = b_str(body, &["password"]).filter(|x| !x.is_empty());
+    if let Some(pw) = &pwd { if pw.len() < 5 || pw.len() > 30 { return Err(bad("密码长度必须在 5 到 30 个字符之间")); } }
+    let hash = match &pwd { Some(pw) => Some(bcrypt::hash(pw, 10).map_err(|_| bad("密码加密失败"))?), None => None };
+    sqlx::query("UPDATE sys_user SET user_name=COALESCE($1,user_name), nick_name=COALESCE($2,nick_name), dept_id=COALESCE($3,dept_id), email=COALESCE($4,email), phonenumber=COALESCE($5,phonenumber), sex=COALESCE($6,sex), status=COALESCE($7,status), remark=COALESCE($8,remark), password=COALESCE($9,password), auth_version=CASE WHEN $9 IS NULL THEN auth_version ELSE COALESCE(auth_version,0)+1 END, update_by=$10, update_time=now() WHERE tenant_id=$11 AND user_id=$12")
+        .bind(&uname).bind(&nick).bind(dept).bind(&email).bind(&phone).bind(&sex).bind(&status).bind(&remark).bind(&hash).bind(auth.user_id).bind(&auth.tenant_id).bind(uid)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    if body.get("roleIds").is_some() || body.get("role_ids").is_some() {
+        sqlx::query("DELETE FROM sys_user_role WHERE user_id=$1").bind(uid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        for rid in &role_ids { sqlx::query("INSERT INTO sys_user_role(user_id, role_id) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(uid).bind(*rid).execute(&mut *conn).await.map_err(ApiError::from)?; }
+    }
+    if body.get("postIds").is_some() || body.get("post_ids").is_some() {
+        sqlx::query("DELETE FROM sys_user_post WHERE user_id=$1").bind(uid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        for pid in &post_ids { sqlx::query("INSERT INTO sys_user_post(user_id, post_id) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(uid).bind(*pid).execute(&mut *conn).await.map_err(ApiError::from)?; }
+    }
+    Ok(Value::Null)
+}
+
+async fn user_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("用户ID无效")); }
+    if list.contains(&1) { return Err(bad("不允许删除系统管理员")); }
+    if list.contains(&auth.user_id) { return Err(bad("不能删除当前登录用户")); }
+    let mut deleted = 0i64;
+    for uid in list {
+        let n = count(conn, &format!("SELECT COUNT(*) FROM sys_user WHERE tenant_id='{}' AND user_id={uid} AND COALESCE(del_flag,'0')='0' AND user_id<>1", auth.tenant_id.replace('\'', "''")), &[]).await;
+        if n == 0 { continue; }
+        sqlx::query("UPDATE sys_user SET del_flag='2', status='1', update_by=$1, update_time=now() WHERE tenant_id=$2 AND user_id=$3")
+            .bind(auth.user_id).bind(&auth.tenant_id).bind(uid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        sqlx::query("DELETE FROM sys_user_role WHERE user_id=$1").bind(uid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        sqlx::query("DELETE FROM sys_user_post WHERE user_id=$1").bind(uid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        deleted += 1;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+async fn user_export(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let clean = format!("{}&pageSize=500&pageNum=1", kept.join("&"));
+    let v = user_list(conn, auth, &clean).await?;
+    let items = v.get("items").cloned().unwrap_or(json!([]));
+    let total = items.as_array().map(|a| a.len()).unwrap_or(0);
+    Ok(json!({"fileName": "user_export.json", "contentType": "application/json", "total": total, "rows": items, "columns": ["userId","userName","nickName","deptId","deptName","email","phonenumber","sex","status","createTime"]}))
+}
+
+async fn user_import(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let list = match body.get("users").or_else(|| body.get("data")).or_else(|| body.get("rows")) {
+        Some(Value::Array(a)) => a.clone(),
+        _ => return Err(bad("users 数组不能为空")),
+    };
+    if list.is_empty() { return Err(bad("导入数据不能为空")); }
+    let mut success = 0i64; let mut failed: Vec<Value> = Vec::new(); let mut created_ids: Vec<i64> = Vec::new();
+    for item in list {
+        match user_create(conn, auth, &item).await {
+            Ok(v) => { success += 1; created_ids.push(v.get("userId").and_then(as_i64).unwrap_or(0)); }
+            Err(e) => {
+                let msg = crate::error::error_message(&e.0).chars().take(200).collect::<String>();
+                let uname = b_str(&item, &["userName", "user_name"]).unwrap_or_default();
+                failed.push(json!({"userName": uname, "message": msg}));
+            }
+        }
+    }
+    Ok(json!({"success": success, "failedCount": failed.len(), "failed": failed, "userIds": created_ids}))
+}
+
+
+async fn all_menus(conn: &mut sqlx::PgConnection, _auth: &AuthContext) -> Result<Vec<Value>, ApiError> {
+    let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT menu_id, menu_name, parent_id, order_num, path, component, query_param, is_frame, is_cache, menu_type, visible, status, perms, icon, remark FROM sys_menu ORDER BY parent_id, order_num NULLS LAST, menu_id) t", &[]).await?;
+    Ok(list.into_iter().map(|r| json!({
+        "menuId": r.get("menu_id"), "menuName": r.get("menu_name"), "parentId": r.get("parent_id"),
+        "orderNum": r.get("order_num"), "path": r.get("path"), "component": r.get("component"),
+        "query": r.get("query_param"), "isFrame": r.get("is_frame"), "isCache": r.get("is_cache"),
+        "menuType": r.get("menu_type"), "visible": r.get("visible"), "status": r.get("status"),
+        "perms": r.get("perms"), "icon": r.get("icon"), "remark": r.get("remark")
+    })).collect())
+}
+
+fn menu_tree(conn_menus: Vec<Value>) -> Vec<Value> {
+    tree_of(conn_menus, "menuId", "parentId", 0)
+}
+
+async fn role_row(conn: &mut sqlx::PgConnection, tenant: &str, rid: i64) -> Result<Value, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT role_id, tenant_id, role_name, role_key, role_sort, data_scope, menu_check_strictly, dept_check_strictly, status, del_flag, create_by, create_time, update_by, update_time, remark FROM sys_role WHERE tenant_id=$1 AND role_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(tenant), util::opt(rid.to_string())]).await?;
+    match r {
+        None => Ok(Value::Null),
+        Some(x) => Ok(json!({
+            "roleId": x.get("role_id"), "tenantId": x.get("tenant_id"), "roleName": x.get("role_name"),
+            "roleKey": x.get("role_key"), "roleSort": x.get("role_sort"), "dataScope": x.get("data_scope"),
+            "menuCheckStrictly": x.get("menu_check_strictly").and_then(as_i64) == Some(1), "deptCheckStrictly": x.get("dept_check_strictly").and_then(as_i64) == Some(1),
+            "status": x.get("status"), "createBy": x.get("create_by"), "createTime": x.get("create_time"),
+            "updateBy": x.get("update_by"), "updateTime": x.get("update_time"), "remark": x.get("remark")
+        })),
+    }
+}
+
+async fn role_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let mut w = format!("WHERE tenant_id='{}' AND COALESCE(del_flag,'0')='0'", auth.tenant_id.replace('\'', "''"));
+    for (key, col) in [("roleName", "role_name"), ("roleKey", "role_key"), ("status", "status")] {
+        let val = qp(query, key);
+        if !val.is_empty() {
+            let esc = val.replace('\'', "''");
+            if key == "status" { w.push_str(&format!(" AND {col}='{esc}'")); }
+            else { w.push_str(&format!(" AND {col} ILIKE '%{esc}%'")); }
+        }
+    }
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_role {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT role_id, role_name, role_key, role_sort, data_scope, menu_check_strictly, dept_check_strictly, status, create_time, remark FROM sys_role {} ORDER BY role_sort NULLS LAST, role_id LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    let items: Vec<Value> = list.into_iter().map(|x| json!({
+        "roleId": x.get("role_id"), "roleName": x.get("role_name"), "roleKey": x.get("role_key"),
+        "roleSort": x.get("role_sort"), "dataScope": x.get("data_scope"),
+        "menuCheckStrictly": x.get("menu_check_strictly").and_then(as_i64) == Some(1), "deptCheckStrictly": x.get("dept_check_strictly").and_then(as_i64) == Some(1),
+        "status": x.get("status"), "createTime": x.get("create_time"), "remark": x.get("remark")
+    })).collect();
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn role_export(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let v = role_list(conn, auth, &format!("{}&pageSize=500&pageNum=1", kept.join("&"))).await?;
+    let items = v.get("items").cloned().unwrap_or(json!([]));
+    let total = items.as_array().map(|a| a.len()).unwrap_or(0);
+    Ok(json!({"fileName": "role_export.json", "contentType": "application/json", "total": total, "rows": items, "columns": ["roleId","roleName","roleKey","roleSort","dataScope","status","createTime"]}))
+}
+
+async fn role_optionselect(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT role_id, role_name, role_key, role_sort, status FROM sys_role WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND status='0' ORDER BY role_sort NULLS LAST, role_id) t", &[util::opt(&auth.tenant_id)]).await?;
+    let out: Vec<Value> = list.into_iter().map(|x| json!({"roleId": x.get("role_id"), "roleName": x.get("role_name"), "roleKey": x.get("role_key"), "roleSort": x.get("role_sort"), "status": x.get("status")})).collect();
+    Ok(Value::Array(out))
+}
+
+async fn role_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, rid: &str) -> Result<Value, ApiError> {
+    let id: i64 = rid.parse().map_err(|_| not_found())?;
+    let r = role_row(conn, &auth.tenant_id, id).await?;
+    if r.is_null() { return Err(not_found()); }
+    let mut out = r;
+    let menu_ids: Vec<Value> = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT menu_id FROM sys_role_menu WHERE role_id=CAST($1 AS bigint) ORDER BY menu_id) t", &[util::opt(id.to_string())]).await?.iter().map(|x| json!(x.get("menu_id").and_then(as_i64).unwrap_or(0))).collect();
+    let dept_ids: Vec<Value> = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT dept_id FROM sys_role_dept WHERE role_id=CAST($1 AS bigint) ORDER BY dept_id) t", &[util::opt(id.to_string())]).await?.iter().map(|x| json!(x.get("dept_id").and_then(as_i64).unwrap_or(0))).collect();
+    out["menuIds"] = json!(menu_ids); out["deptIds"] = json!(dept_ids);
+    Ok(out)
+}
+
+async fn role_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let name = b_str(body, &["roleName", "role_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let key = b_str(body, &["roleKey", "role_key"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if name.is_empty() { return Err(bad("roleName 不能为空")); }
+    if key.is_empty() { return Err(bad("roleKey 不能为空")); }
+    if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '_' || c == '-') { return Err(bad("roleKey 仅允许字母、数字、冒号、下划线")); }
+    let tenant = auth.tenant_id.replace('\'', "''");
+    if count(conn, &format!("SELECT COUNT(*) FROM sys_role WHERE tenant_id='{tenant}' AND (role_name='{}' OR role_key='{}') AND COALESCE(del_flag,'0')='0'", name.replace('\'', "''"), key.replace('\'', "''")), &[]).await > 0 {
+        return Err(bad("角色名称或权限字符已存在"));
+    }
+    let sort = b_i64(body, &["roleSort", "role_sort"]).unwrap_or(0);
+    let data_scope = b_str(body, &["dataScope", "data_scope"]).unwrap_or_else(|| "1".to_string());
+    if !["1", "2", "3", "4", "5"].contains(&data_scope.as_str()) { return Err(bad("数据范围取值必须为 1-5")); }
+    let status = status_char(body.get("status")).unwrap_or_else(|| "0".to_string());
+    if status != "0" && status != "1" { return Err(bad("角色状态仅支持 0 正常 / 1 停用")); }
+    let mc = body.get("menuCheckStrictly").and_then(Value::as_bool).unwrap_or(true);
+    let dc = body.get("deptCheckStrictly").and_then(Value::as_bool).unwrap_or(true);
+    let remark = b_str(body, &["remark"]).unwrap_or_default();
+    let menu_ids = parse_ids_field(body.get("menuIds").or_else(|| body.get("menu_ids")));
+    let dept_ids = parse_ids_field(body.get("deptIds").or_else(|| body.get("dept_ids")));
+    validate_menu_dept_ids(conn, &auth.tenant_id, &menu_ids, &dept_ids).await?;
+    let rid: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(role_id),0)+1 FROM sys_role").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_role(role_id, tenant_id, role_name, role_key, role_sort, data_scope, menu_check_strictly, dept_check_strictly, status, del_flag, create_by, create_time, update_by, update_time, remark) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'0',$10,now(),$10,now(),$11)")
+        .bind(rid).bind(&auth.tenant_id).bind(&name).bind(&key).bind(sort as i32).bind(&data_scope).bind(if mc { 1i16 } else { 0i16 }).bind(if dc { 1i16 } else { 0i16 }).bind(&status).bind(auth.user_id).bind(&remark)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    for mid in &menu_ids { sqlx::query("INSERT INTO sys_role_menu(role_id, menu_id) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(rid).bind(*mid).execute(&mut *conn).await.map_err(ApiError::from)?; }
+    for did in &dept_ids { sqlx::query("INSERT INTO sys_role_dept(role_id, dept_id) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(rid).bind(*did).execute(&mut *conn).await.map_err(ApiError::from)?; }
+    Ok(json!({"roleId": rid}))
+}
+
+async fn validate_menu_dept_ids(conn: &mut sqlx::PgConnection, tenant: &str, menu_ids: &[i64], dept_ids: &[i64]) -> Result<(), ApiError> {
+    let t = tenant.replace('\'', "''");
+    for mid in menu_ids {
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_menu WHERE menu_id={mid}"), &[]).await == 0 { return Err(bad(&format!("菜单不存在: {mid}"))); }
+    }
+    for did in dept_ids {
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_dept WHERE tenant_id='{t}' AND dept_id={did} AND COALESCE(del_flag,'0')='0'"), &[]).await == 0 { return Err(bad(&format!("部门不存在: {did}"))); }
+    }
+    Ok(())
+}
+
+async fn role_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let rid = b_i64(body, &["roleId", "role_id"]).ok_or_else(|| bad("roleId 不能为空"))?;
+    let cur = role_row(conn, &auth.tenant_id, rid).await?;
+    if cur.is_null() { return Err(not_found()); }
+    let name = b_str(body, &["roleName", "role_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let key = b_str(body, &["roleKey", "role_key"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let tenant = auth.tenant_id.replace('\'', "''");
+    if cur.get("roleKey").and_then(Value::as_str) == Some("admin") {
+        if let Some(k) = &key { if k != "admin" { return Err(bad("内置管理员角色权限字符不可修改")); } }
+        if let Some(n) = &name { if n != cur.get("roleName").and_then(Value::as_str).unwrap_or("") { return Err(bad("内置管理员角色名称不可修改")); } }
+    }
+    if let Some(n) = &name {
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_role WHERE tenant_id='{tenant}' AND role_name='{}' AND role_id<>{rid} AND COALESCE(del_flag,'0')='0'", n.replace('\'', "''")), &[]).await > 0 { return Err(bad("角色名称已存在")); }
+    }
+    if let Some(k) = &key {
+        if !k.chars().all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '_' || c == '-') { return Err(bad("roleKey 格式不正确")); }
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_role WHERE tenant_id='{tenant}' AND role_key='{}' AND role_id<>{rid} AND COALESCE(del_flag,'0')='0'", k.replace('\'', "''")), &[]).await > 0 { return Err(bad("角色权限字符已存在")); }
+    }
+    let sort = b_i64(body, &["roleSort", "role_sort"]);
+    let data_scope = b_str(body, &["dataScope", "data_scope"]);
+    if let Some(ds) = &data_scope { if !["1","2","3","4","5"].contains(&ds.as_str()) { return Err(bad("数据范围取值必须为 1-5")); } }
+    let status = status_char(body.get("status"));
+    if let Some(st) = &status { if st != "0" && st != "1" { return Err(bad("角色状态仅支持 0 正常 / 1 停用")); } }
+    let mc = body.get("menuCheckStrictly").and_then(Value::as_bool);
+    let dc = body.get("deptCheckStrictly").and_then(Value::as_bool);
+    let remark = b_str(body, &["remark"]);
+    let menu_ids = parse_ids_field(body.get("menuIds").or_else(|| body.get("menu_ids")));
+    let dept_ids = parse_ids_field(body.get("deptIds").or_else(|| body.get("dept_ids")));
+    validate_menu_dept_ids(conn, &auth.tenant_id, &menu_ids, &dept_ids).await?;
+    sqlx::query("UPDATE sys_role SET role_name=COALESCE($1,role_name), role_key=COALESCE($2,role_key), role_sort=COALESCE($3,role_sort), data_scope=COALESCE($4,data_scope), menu_check_strictly=COALESCE($5,menu_check_strictly), dept_check_strictly=COALESCE($6,dept_check_strictly), status=COALESCE($7,status), remark=COALESCE($8,remark), update_by=$9, update_time=now() WHERE tenant_id=$10 AND role_id=$11")
+        .bind(&name).bind(&key).bind(sort.map(|x| x as i32)).bind(&data_scope).bind(mc.map(|v| if v { 1i16 } else { 0i16 })).bind(dc.map(|v| if v { 1i16 } else { 0i16 })).bind(&status).bind(&remark).bind(auth.user_id).bind(&auth.tenant_id).bind(rid)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    if body.get("menuIds").is_some() || body.get("menu_ids").is_some() {
+        sqlx::query("DELETE FROM sys_role_menu WHERE role_id=$1").bind(rid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        for mid in &menu_ids { sqlx::query("INSERT INTO sys_role_menu(role_id, menu_id) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(rid).bind(*mid).execute(&mut *conn).await.map_err(ApiError::from)?; }
+    }
+    if body.get("deptIds").is_some() || body.get("dept_ids").is_some() {
+        sqlx::query("DELETE FROM sys_role_dept WHERE role_id=$1").bind(rid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        for did in &dept_ids { sqlx::query("INSERT INTO sys_role_dept(role_id, dept_id) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(rid).bind(*did).execute(&mut *conn).await.map_err(ApiError::from)?; }
+    }
+    Ok(Value::Null)
+}
+
+async fn role_change_status(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let rid = b_i64(body, &["roleId", "role_id"]).ok_or_else(|| bad("roleId 不能为空"))?;
+    let st = status_char(body.get("status")).ok_or_else(|| bad("status 不能为空"))?;
+    if st != "0" && st != "1" { return Err(bad("角色状态仅支持 0 正常 / 1 停用")); }
+    let cur = role_row(conn, &auth.tenant_id, rid).await?;
+    if cur.is_null() { return Err(not_found()); }
+    if st == "1" && cur.get("roleKey").and_then(Value::as_str) == Some("admin") { return Err(bad("不允许停用内置管理员角色")); }
+    sqlx::query("UPDATE sys_role SET status=$1, update_by=$2, update_time=now() WHERE tenant_id=$3 AND role_id=$4")
+        .bind(&st).bind(auth.user_id).bind(&auth.tenant_id).bind(rid).execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn role_data_scope(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let rid = b_i64(body, &["roleId", "role_id"]).ok_or_else(|| bad("roleId 不能为空"))?;
+    let ds = b_str(body, &["dataScope", "data_scope"]).ok_or_else(|| bad("dataScope 不能为空"))?;
+    if !["1","2","3","4","5"].contains(&ds.as_str()) { return Err(bad("数据范围取值必须为 1-5")); }
+    let cur = role_row(conn, &auth.tenant_id, rid).await?;
+    if cur.is_null() { return Err(not_found()); }
+    if cur.get("roleKey").and_then(Value::as_str) == Some("admin") && ds != "1" { return Err(bad("管理员角色数据范围固定为全部数据")); }
+    let dept_ids = parse_ids_field(body.get("deptIds").or_else(|| body.get("dept_ids")));
+    validate_menu_dept_ids(conn, &auth.tenant_id, &[], &dept_ids).await?;
+    sqlx::query("UPDATE sys_role SET data_scope=$1, update_by=$2, update_time=now() WHERE tenant_id=$3 AND role_id=$4")
+        .bind(&ds).bind(auth.user_id).bind(&auth.tenant_id).bind(rid).execute(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("DELETE FROM sys_role_dept WHERE role_id=$1").bind(rid).execute(&mut *conn).await.map_err(ApiError::from)?;
+    if ds == "2" {
+        for did in &dept_ids { sqlx::query("INSERT INTO sys_role_dept(role_id, dept_id) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(rid).bind(*did).execute(&mut *conn).await.map_err(ApiError::from)?; }
+    }
+    Ok(Value::Null)
+}
+
+async fn role_menu_tree(conn: &mut sqlx::PgConnection, auth: &AuthContext, rid: &str) -> Result<Value, ApiError> {
+    let id: i64 = rid.parse().map_err(|_| not_found())?;
+    let cur = role_row(conn, &auth.tenant_id, id).await?;
+    if cur.is_null() { return Err(not_found()); }
+    let menus = menu_tree(all_menus(conn, auth).await?);
+    let checked: Vec<Value> = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT menu_id FROM sys_role_menu WHERE role_id=CAST($1 AS bigint) ORDER BY menu_id) t", &[util::opt(id.to_string())]).await?.iter().map(|x| json!(x.get("menu_id").and_then(as_i64).unwrap_or(0))).collect();
+    Ok(json!({"menus": menus, "checkedKeys": checked}))
+}
+
+async fn all_menu_tree(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    Ok(json!({"menus": menu_tree(all_menus(conn, auth).await?)}))
+}
+
+async fn role_dept_tree(conn: &mut sqlx::PgConnection, auth: &AuthContext, rid: &str) -> Result<Value, ApiError> {
+    let id: i64 = rid.parse().map_err(|_| not_found())?;
+    let cur = role_row(conn, &auth.tenant_id, id).await?;
+    if cur.is_null() { return Err(not_found()); }
+    let checked: Vec<Value> = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT dept_id FROM sys_role_dept WHERE role_id=CAST($1 AS bigint) ORDER BY dept_id) t", &[util::opt(id.to_string())]).await?.iter().map(|x| json!(x.get("dept_id").and_then(as_i64).unwrap_or(0))).collect();
+    Ok(json!({"depts": dept_tree(conn, auth).await?, "checkedKeys": checked}))
+}
+
+async fn role_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("角色ID无效")); }
+    let mut deleted = 0i64;
+    for rid in list {
+        let cur = role_row(conn, &auth.tenant_id, rid).await?;
+        if cur.is_null() { continue; }
+        if cur.get("roleKey").and_then(Value::as_str) == Some("admin") || rid == 1 { return Err(bad("不允许删除内置管理员角色")); }
+        sqlx::query("UPDATE sys_role SET del_flag='2', status='1', update_by=$1, update_time=now() WHERE tenant_id=$2 AND role_id=$3")
+            .bind(auth.user_id).bind(&auth.tenant_id).bind(rid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        sqlx::query("DELETE FROM sys_role_menu WHERE role_id=$1").bind(rid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        sqlx::query("DELETE FROM sys_role_dept WHERE role_id=$1").bind(rid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        sqlx::query("DELETE FROM sys_user_role WHERE role_id=$1").bind(rid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        deleted += 1;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+
+async fn role_auth_users(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str, allocated: bool) -> Result<Value, ApiError> {
+    let rid: i64 = qp(query, "roleId").parse().map_err(|_| bad("roleId 不能为空"))?;
+    let cur = role_row(conn, &auth.tenant_id, rid).await?;
+    if cur.is_null() { return Err(not_found()); }
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let kw = qp(query, "userName"); let phone = qp(query, "phonenumber");
+    let mut w = format!("WHERE u.tenant_id='{}' AND COALESCE(u.del_flag,'0')='0' AND u.user_id<>1", auth.tenant_id.replace('\'', "''"));
+    if allocated {
+        w.push_str(&format!(" AND EXISTS (SELECT 1 FROM sys_user_role ur WHERE ur.user_id=u.user_id AND ur.role_id={rid})"));
+    } else {
+        w.push_str(&format!(" AND NOT EXISTS (SELECT 1 FROM sys_user_role ur WHERE ur.user_id=u.user_id AND ur.role_id={rid})"));
+    }
+    if !kw.is_empty() {
+        let e = kw.replace('\'', "''");
+        w.push_str(&format!(" AND (u.user_name ILIKE '%{e}%' OR u.nick_name ILIKE '%{e}%')"));
+    }
+    if !phone.is_empty() { w.push_str(&format!(" AND u.phonenumber ILIKE '%{}%'", phone.replace('\'', "''"))); }
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_user u {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT u.user_id, u.user_name, u.nick_name, u.dept_id, d.dept_name, u.email, u.phonenumber, u.sex, u.status, u.create_time FROM sys_user u LEFT JOIN sys_dept d ON d.tenant_id=u.tenant_id AND d.dept_id=u.dept_id {} ORDER BY u.user_id LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    let items: Vec<Value> = list.into_iter().map(|x| json!({
+        "userId": x.get("user_id"), "userName": x.get("user_name"), "nickName": x.get("nick_name"),
+        "deptId": x.get("dept_id"), "deptName": x.get("dept_name"), "email": x.get("email"),
+        "phonenumber": x.get("phonenumber"), "sex": x.get("sex"), "status": x.get("status"), "createTime": x.get("create_time")
+    })).collect();
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s, "roleId": rid}))
+}
+
+async fn role_auth_cancel(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value, is_all: bool) -> Result<Value, ApiError> {
+    let rid = b_i64(body, &["roleId", "role_id"]).ok_or_else(|| bad("roleId 不能为空"))?;
+    let cur = role_row(conn, &auth.tenant_id, rid).await?;
+    if cur.is_null() { return Err(not_found()); }
+    let mut ids = parse_ids_field(body.get("userIds").or_else(|| body.get("user_ids")));
+    if !is_all {
+        if let Some(uid) = b_i64(body, &["userId", "user_id"]) { ids.push(uid); }
+    }
+    ids.sort_unstable(); ids.dedup();
+    if ids.is_empty() {
+        if is_all { return Err(bad("userIds 不能为空")); }
+        return Err(bad("userId 不能为空"));
+    }
+    let mut removed = 0u64;
+    for uid in &ids {
+        let res = sqlx::query("DELETE FROM sys_user_role WHERE role_id=$1 AND user_id=$2").bind(rid).bind(*uid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        removed += res.rows_affected();
+    }
+    Ok(json!({"roleId": rid, "removed": removed}))
+}
+
+async fn role_auth_select_all(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let rid = b_i64(body, &["roleId", "role_id"]).ok_or_else(|| bad("roleId 不能为空"))?;
+    let cur = role_row(conn, &auth.tenant_id, rid).await?;
+    if cur.is_null() { return Err(not_found()); }
+    let mut ids = parse_ids_field(body.get("userIds").or_else(|| body.get("user_ids")));
+    ids.sort_unstable(); ids.dedup();
+    if ids.is_empty() { return Err(bad("userIds 不能为空")); }
+    let tenant = auth.tenant_id.replace('\'', "''");
+    for uid in &ids {
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_user WHERE tenant_id='{tenant}' AND user_id={uid} AND COALESCE(del_flag,'0')='0'"), &[]).await == 0 {
+            return Err(bad(&format!("用户不存在: {uid}")));
+        }
+    }
+    let mut inserted = 0u64;
+    for uid in &ids {
+        let res = sqlx::query("INSERT INTO sys_user_role(user_id, role_id) VALUES ($1,$2) ON CONFLICT DO NOTHING").bind(*uid).bind(rid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        inserted += res.rows_affected();
+    }
+    Ok(json!({"roleId": rid, "inserted": inserted, "userIds": ids}))
 }

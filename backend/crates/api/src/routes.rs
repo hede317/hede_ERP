@@ -204,7 +204,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/system/user/creationRoles", get(cover::dispatch))
         .route("/api/v1/system/user/assignablePosts", get(cover::dispatch))
         .route("/api/v1/system/user/transfer", put(cover::dispatch))
-        .route("/api/v1/system/user/{userIds}", delete(cover::dispatch))
+        .route("/api/v1/system/user/{userIds}", get(cover::dispatch).delete(cover::dispatch))
         .route("/api/v1/system/user/optionselect", get(cover::dispatch))
         .route("/api/v1/system/user/resetPwd", put(cover::dispatch))
         .route("/api/v1/system/user/changeStatus", put(cover::dispatch))

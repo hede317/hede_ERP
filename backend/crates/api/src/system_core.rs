@@ -319,6 +319,13 @@ pub async fn maybe(
         ("PUT", ["tenant"]) => tenant_update(&mut conn, auth, body).await,
         ("DELETE", ["tenant", ids]) => tenant_delete(&mut conn, auth, ids).await,
         ("GET", ["tenant", id]) => tenant_get(&mut conn, auth, id).await,
+        ("GET", ["client", "list"]) => client_list(&mut conn, auth, query).await,
+        ("POST", ["client", "export"]) => client_export(&mut conn, auth, query).await,
+        ("PUT", ["client", "changeStatus"]) => client_change_status(&mut conn, auth, body).await,
+        ("POST", ["client"]) => client_create(&mut conn, auth, body).await,
+        ("PUT", ["client"]) => client_update(&mut conn, auth, body).await,
+        ("DELETE", ["client", ids]) => client_delete(&mut conn, auth, ids).await,
+        ("GET", ["client", id]) => client_get(&mut conn, auth, id).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -2557,4 +2564,135 @@ async fn tenant_sync_config(conn: &mut sqlx::PgConnection, auth: &AuthContext, q
     if count(conn, "SELECT COUNT(*) FROM sys_tenant WHERE tenant_id=$1 AND COALESCE(del_flag,'0')<>'2'", &[util::opt(&tid)]).await == 0 { return Err(not_found()); }
     let configs = count(conn, "SELECT COUNT(*) FROM sys_config WHERE tenant_id=$1", &[util::opt(&tid)]).await;
     Ok(json!({"synced": true, "tenantId": tid, "configs": configs}))
+}
+
+
+// ==================== Day 175 客户端管理 ====================
+
+fn client_json(x: &Value) -> Value {
+    json!({
+        "id": x.get("id"), "clientId": x.get("client_id"), "clientKey": x.get("client_key"),
+        "clientSecret": x.get("client_secret"), "grantType": x.get("grant_type"), "deviceType": x.get("device_type"),
+        "activeTimeout": x.get("active_timeout"), "timeout": x.get("timeout"), "status": x.get("status"),
+        "appid": x.get("appid"), "appSecret": x.get("app_secret"), "createTime": x.get("create_time")
+    })
+}
+
+async fn client_row(conn: &mut sqlx::PgConnection, id: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT id, client_id, client_key, client_secret, grant_type, device_type, active_timeout, timeout, status, appid, app_secret, create_time FROM sys_client WHERE id=CAST($1 AS bigint) AND COALESCE(del_flag,'0')<>'2' LIMIT 1) t", &[util::opt(id.to_string())]).await?;
+    Ok(r.map(|x| client_json(&x)))
+}
+
+async fn client_get(conn: &mut sqlx::PgConnection, _auth: &AuthContext, id: &str) -> Result<Value, ApiError> {
+    let id: i64 = id.parse().map_err(|_| not_found())?;
+    match client_row(conn, id).await? { Some(v) => Ok(v), None => Err(not_found()) }
+}
+
+fn client_where(query: &str) -> String {
+    let mut w = "WHERE COALESCE(del_flag,'0')<>'2'".to_string();
+    for (k, col) in [("clientId", "client_id"), ("clientKey", "client_key"), ("grantType", "grant_type"), ("deviceType", "device_type")] {
+        let v = qp(query, k);
+        if !v.is_empty() { w.push_str(&format!(" AND {col} ILIKE '%{}%'", v.replace('\'', "''"))); }
+    }
+    let st = qp(query, "status"); if !st.is_empty() { w.push_str(&format!(" AND status='{}'", st.replace('\'', "''"))); }
+    w
+}
+
+async fn client_list_rows(conn: &mut sqlx::PgConnection, query: &str) -> Result<(Vec<Value>, i64, i64, i64), ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let w = client_where(query);
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_client {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT id, client_id, client_key, client_secret, grant_type, device_type, active_timeout, timeout, status, appid, app_secret, create_time FROM sys_client {} ORDER BY id LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    Ok((list.iter().map(client_json).collect(), total, p, s))
+}
+
+async fn client_list(conn: &mut sqlx::PgConnection, _auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (items, total, p, s) = client_list_rows(conn, query).await?;
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn client_export(conn: &mut sqlx::PgConnection, _auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let (items, _t, _, _) = client_list_rows(conn, &format!("{}&pageSize=1000&pageNum=1", kept.join("&"))).await?;
+    Ok(json!({"fileName": "client_export.json", "contentType": "application/json", "total": items.len(), "rows": items, "columns": ["id","clientId","clientKey","grantType","deviceType","activeTimeout","timeout","status","appid","createTime"]}))
+}
+
+fn valid_client_token(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+}
+
+async fn client_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let cid = b_str(body, &["clientId", "client_id"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let ckey = b_str(body, &["clientKey", "client_key"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let csec = b_str(body, &["clientSecret", "client_secret"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let grant = b_str(body, &["grantType", "grant_type"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let dev = b_str(body, &["deviceType", "device_type"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if !valid_client_token(&cid) { return Err(bad("clientId 不能为空且仅允许字母、数字、下划线、横线、点（≤100）")); }
+    if !valid_client_token(&ckey) { return Err(bad("clientKey 不能为空且仅允许字母、数字、下划线、横线、点（≤100）")); }
+    if csec.is_empty() { return Err(bad("clientSecret 不能为空")); }
+    if grant.is_empty() { return Err(bad("grantType 不能为空")); }
+    if dev.is_empty() { return Err(bad("deviceType 不能为空")); }
+    let status = b_flag(body, &["status"], "0");
+    if status != "0" && status != "1" { return Err(bad("客户端状态仅支持 0 正常 / 1 停用")); }
+    let active_timeout = b_i64(body, &["activeTimeout", "active_timeout"]).unwrap_or(1800);
+    let timeout = b_i64(body, &["timeout"]).unwrap_or(604800);
+    if active_timeout <= 0 || timeout <= 0 { return Err(bad("activeTimeout/timeout 必须大于 0")); }
+    if count(conn, "SELECT COUNT(*) FROM sys_client WHERE COALESCE(del_flag,'0')<>'2' AND client_id=$1", &[util::opt(&cid)]).await > 0 { return Err(bad("客户端ID已存在")); }
+    if count(conn, "SELECT COUNT(*) FROM sys_client WHERE COALESCE(del_flag,'0')<>'2' AND client_key=$1", &[util::opt(&ckey)]).await > 0 { return Err(bad("客户端Key已存在")); }
+    let appid = b_str(body, &["appid"]).unwrap_or_default();
+    let app_secret = b_str(body, &["appSecret", "app_secret"]).unwrap_or_default();
+    let id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id),0)+1 FROM sys_client").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_client(id, client_id, client_key, client_secret, grant_type, device_type, active_timeout, timeout, status, del_flag, appid, app_secret, create_by, create_time, update_by, update_time) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'0',$10,$11,$12,now(),$12,now())")
+        .bind(id).bind(&cid).bind(&ckey).bind(&csec).bind(&grant).bind(&dev).bind(active_timeout as i32).bind(timeout as i32).bind(&status).bind(&appid).bind(&app_secret).bind(auth.user_id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"id": id}))
+}
+
+async fn client_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["id"]).ok_or_else(|| bad("id 不能为空"))?;
+    let Some(cur) = client_row(conn, id).await? else { return Err(not_found()); };
+    let cid = b_str(body, &["clientId", "client_id"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let ckey = b_str(body, &["clientKey", "client_key"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(c) = &cid {
+        if !valid_client_token(c) { return Err(bad("clientId 格式不正确")); }
+        if c != cur.get("clientId").and_then(Value::as_str).unwrap_or("") && count(conn, "SELECT COUNT(*) FROM sys_client WHERE COALESCE(del_flag,'0')<>'2' AND client_id=$1", &[util::opt(c)]).await > 0 { return Err(bad("客户端ID已存在")); }
+    }
+    if let Some(k) = &ckey {
+        if !valid_client_token(k) { return Err(bad("clientKey 格式不正确")); }
+        if k != cur.get("clientKey").and_then(Value::as_str).unwrap_or("") && count(conn, "SELECT COUNT(*) FROM sys_client WHERE COALESCE(del_flag,'0')<>'2' AND client_key=$1", &[util::opt(k)]).await > 0 { return Err(bad("客户端Key已存在")); }
+    }
+    let csec = b_str(body, &["clientSecret", "client_secret"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let grant = b_str(body, &["grantType", "grant_type"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let dev = b_str(body, &["deviceType", "device_type"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let active_timeout = b_i64(body, &["activeTimeout", "active_timeout"]).map(|x| x as i32);
+    let timeout = b_i64(body, &["timeout"]).map(|x| x as i32);
+    if let Some(v) = active_timeout { if v <= 0 { return Err(bad("activeTimeout 必须大于 0")); } }
+    if let Some(v) = timeout { if v <= 0 { return Err(bad("timeout 必须大于 0")); } }
+    let status = if body.get("status").is_some() { let s = b_flag(body, &["status"], "0"); if s != "0" && s != "1" { return Err(bad("客户端状态仅支持 0 正常 / 1 停用")); } Some(s) } else { None };
+    let appid = b_str(body, &["appid"]); let app_secret = b_str(body, &["appSecret", "app_secret"]);
+    sqlx::query("UPDATE sys_client SET client_id=COALESCE($1,client_id), client_key=COALESCE($2,client_key), client_secret=COALESCE($3,client_secret), grant_type=COALESCE($4,grant_type), device_type=COALESCE($5,device_type), active_timeout=COALESCE($6,active_timeout), timeout=COALESCE($7,timeout), status=COALESCE($8,status), appid=COALESCE($9,appid), app_secret=COALESCE($10,app_secret), update_by=$11, update_time=now() WHERE id=$12")
+        .bind(&cid).bind(&ckey).bind(&csec).bind(&grant).bind(&dev).bind(active_timeout).bind(timeout).bind(&status).bind(&appid).bind(&app_secret).bind(auth.user_id).bind(id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn client_change_status(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["id"]).ok_or_else(|| bad("id 不能为空"))?;
+    if client_row(conn, id).await?.is_none() { return Err(not_found()); }
+    let status = b_flag(body, &["status"], "0");
+    if status != "0" && status != "1" { return Err(bad("客户端状态仅支持 0 正常 / 1 停用")); }
+    sqlx::query("UPDATE sys_client SET status=$1, update_by=$2, update_time=now() WHERE id=$3").bind(&status).bind(auth.user_id).bind(id).execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn client_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("客户端ID无效")); }
+    let mut deleted = 0i64;
+    for id in &list {
+        let n = sqlx::query("UPDATE sys_client SET del_flag='2', status='1', update_by=$1, update_time=now() WHERE id=$2 AND COALESCE(del_flag,'0')<>'2'")
+            .bind(auth.user_id).bind(*id).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
 }

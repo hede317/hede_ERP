@@ -571,6 +571,8 @@ pub async fn maybe(
         "ncr" => Some(ncr_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "release" => Some(release_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "sop" => Some(sop_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "tg" => Some(tg_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "spc" => Some(spc_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         _ => None,
     }
 }
@@ -5179,6 +5181,580 @@ async fn sop_handle(
             let list = ids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
             let res = sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE sop_view_log SET del_flag='1' WHERE tenant_id=$1 AND log_id IN ({})", list))).bind(&auth.tenant_id).execute(&mut *conn).await.map_err(ApiError::from)?;
             return Ok(Json(ApiEnvelope::ok(json!({ "deleted": res.rows_affected(), "ids": ids }))));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+fn jf(v: Option<&Value>) -> Option<f64> {
+    match v? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+async fn tg_log_event(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, tooling_id: i64, event_type: &str,
+    prior: Option<&str>, new: Option<&str>, reason: Option<String>, operator_id: Option<i64>, operator_name: Option<String>,
+    usage_id: Option<i64>, wo_id: Option<i64>, cycle_delta: Option<i64>,
+) -> Result<Value, ApiError> {
+    let cols = load_cols(conn, "tg_tooling_event").await?;
+    let eid = util::next_id(&mut *conn, "tg_tooling_event", "event_id").await?;
+    insert_row(conn, auth, "tg_tooling_event", "event_id", &cols, &json!({
+        "eventId": eid, "toolingId": tooling_id, "eventType": event_type, "priorStatus": prior, "newStatus": new,
+        "reason": reason, "operatorId": operator_id.unwrap_or(auth.user_id),
+        "operatorName": operator_name.or_else(|| Some(auth.user_name.clone())),
+        "occurredAt": "__NOW__", "usageId": usage_id, "woId": wo_id, "cycleDelta": cycle_delta
+    })).await
+}
+
+async fn tg_fetch_tooling(conn: &mut sqlx::PgConnection, auth: &AuthContext, cols: &[Col], id: &str) -> Result<Value, ApiError> {
+    fetch_pk(conn, "tg_tooling", "tooling_id", cols, id, &auth.tenant_id).await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn tg_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    let third = segs.get(2).copied().unwrap_or("");
+    let fourth = segs.get(3).copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+
+    if first == "maintenance-plan" {
+        let table = "tg_maintenance_plan"; let pk = "plan_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && second == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["plan_name", "remark"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if is_num(second) {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, second, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, second).await?)));
+            }
+        }
+        if method == "POST" && segs.len() == 1 {
+            let name = obj_str(body, &["planName","plan_name"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing planName"))?;
+            let ttype = obj_str(body, &["triggerType","trigger_type"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing triggerType"))?;
+            let tid = obj_i64(body, &["toolingId","tooling_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing toolingId"))?;
+            let tcols = load_cols(conn, "tg_tooling").await?;
+            let _ = tg_fetch_tooling(conn, auth, &tcols, &tid.to_string()).await?;
+            let pid = obj_i64(body, &["planId","plan_id"]).unwrap_or(util::next_id(&mut *conn, table, pk).await?);
+            let mut b = body.as_object().cloned().unwrap_or_default();
+            b.insert("planId".into(), json!(pid));
+            b.insert("planName".into(), json!(name));
+            b.insert("triggerType".into(), json!(ttype));
+            b.insert("toolingId".into(), json!(tid));
+            if obj_str(body, &["enabled"]).is_none() { b.insert("enabled".into(), json!("1")); }
+            let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "PUT" && segs.len() == 1 {
+            let id = obj_i64(body, &["planId","plan_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing planId"))?;
+            let _ = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let row = update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+
+    if first == "maintenance-record" {
+        let table = "tg_maintenance_record"; let pk = "record_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && second == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["maintainer_name", "description", "remark"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if is_num(second) {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, second, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, second).await?)));
+            }
+        }
+        if method == "POST" && segs.len() == 1 {
+            let tid = obj_i64(body, &["toolingId","tooling_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing toolingId"))?;
+            let tcols = load_cols(conn, "tg_tooling").await?;
+            let tooling = tg_fetch_tooling(conn, auth, &tcols, &tid.to_string()).await?;
+            let rid = obj_i64(body, &["recordId","record_id"]).unwrap_or(util::next_id(&mut *conn, table, pk).await?);
+            let mtime = obj_str(body, &["maintainTime","maintain_time"]).unwrap_or_else(|| "__NOW__".to_string());
+            let mtype = obj_str(body, &["maintainType","maintain_type"]).unwrap_or_else(|| "PREVENTIVE".to_string());
+            let mc_before = obj_i64(body, &["usedCountBefore","used_count_before"]).or_else(|| tooling.get("used_count").and_then(util::value_as_i64));
+            let mh_before = body.get("usedHoursBefore").or_else(|| body.get("used_hours_before")).cloned().or_else(|| tooling.get("used_hours").cloned());
+            let mut rowb = body.as_object().cloned().unwrap_or_default();
+            for (k, v) in [("recordId", json!(rid)), ("toolingId", json!(tid)), ("maintainTime", json!(mtime)), ("maintainType", json!(mtype))] {
+                rowb.insert(k.into(), v);
+            }
+            if obj_i64(body, &["maintainerId","maintainer_id"]).is_none() { rowb.insert("maintainerId".into(), json!(auth.user_id)); }
+            if obj_str(body, &["maintainerName","maintainer_name"]).is_none() { rowb.insert("maintainerName".into(), json!(auth.user_name)); }
+            if mc_before.is_some() && obj_i64(body, &["usedCountBefore","used_count_before"]).is_none() { rowb.insert("usedCountBefore".into(), json!(mc_before)); }
+            if let Some(v) = mh_before { if body.get("usedHoursBefore").is_none() && body.get("used_hours_before").is_none() { rowb.insert("usedHoursBefore".into(), v); } }
+            let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(rowb)).await?;
+            let _ = update_row(conn, auth, "tg_tooling", "tooling_id", &tcols, &tid.to_string(), &json!({ "lastMaintainTime": mtime.clone() })).await?;
+            let plan_id = obj_i64(body, &["planId","plan_id"]);
+            if let Some(plid) = plan_id {
+                let pcols = load_cols(conn, "tg_maintenance_plan").await?;
+                let mut pp = json!({ "lastMaintainTime": mtime });
+                if let Some(v) = obj_str(body, &["nextMaintainTime","next_maintain_time"]) { pp["nextMaintainTime"] = json!(v); }
+                if let Some(v) = obj_i64(body, &["nextMaintainCount","next_maintain_count"]) { pp["nextMaintainCount"] = json!(v); }
+                if let Some(v) = body.get("nextMaintainHours").or_else(|| body.get("next_maintain_hours")) { pp["nextMaintainHours"] = v.clone(); }
+                let _ = update_row(conn, auth, "tg_maintenance_plan", "plan_id", &pcols, &plid.to_string(), &pp).await?;
+            }
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "PUT" && segs.len() == 1 {
+            let id = obj_i64(body, &["recordId","record_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing recordId"))?;
+            let _ = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+
+    if first == "usage-record" {
+        let table = "tg_usage_record"; let pk = "usage_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && second == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["wo_no", "operator_name", "workstation_name", "remark"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if is_num(second) {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, second, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, second).await?)));
+            }
+        }
+        if method == "POST" && segs.len() == 1 {
+            let tid = obj_i64(body, &["toolingId","tooling_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing toolingId"))?;
+            let tcols = load_cols(conn, "tg_tooling").await?;
+            let _ = tg_fetch_tooling(conn, auth, &tcols, &tid.to_string()).await?;
+            let uid = obj_i64(body, &["usageId","usage_id"]).unwrap_or(util::next_id(&mut *conn, table, pk).await?);
+            let mut b = body.as_object().cloned().unwrap_or_default();
+            b.insert("usageId".into(), json!(uid));
+            b.insert("toolingId".into(), json!(tid));
+            if obj_str(body, &["checkoutTime","checkout_time"]).is_none() { b.insert("checkoutTime".into(), json!("__NOW__")); }
+            if obj_str(body, &["status"]).is_none() { b.insert("status".into(), json!("IN_USE")); }
+            if obj_i64(body, &["usageCount","usage_count"]).is_none() { b.insert("usageCount".into(), json!(0)); }
+            if body.get("usageHours").is_none() && body.get("usage_hours").is_none() { b.insert("usageHours".into(), json!(0)); }
+            if obj_i64(body, &["operatorId","operator_id"]).is_none() { b.insert("operatorId".into(), json!(auth.user_id)); }
+            if obj_str(body, &["operatorName","operator_name"]).is_none() { b.insert("operatorName".into(), json!(auth.user_name)); }
+            let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "PUT" && segs.len() == 1 {
+            let id = obj_i64(body, &["usageId","usage_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing usageId"))?;
+            let _ = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+
+    if first == "tooling" {
+        let table = "tg_tooling"; let pk = "tooling_id";
+        let cols = load_cols(conn, table).await?;
+        let ucols = load_cols(conn, "tg_usage_record").await?;
+        if method == "GET" && second == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["tooling_code", "tooling_name", "spec", "remark"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "GET" && second == "summary" {
+            let by_status = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT COALESCE(status,'UNKNOWN') AS status, COUNT(*)::bigint AS count FROM tg_tooling WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' GROUP BY COALESCE(status,'UNKNOWN') ORDER BY status) t", &[util::opt(&auth.tenant_id)]).await?;
+            let by_type = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT COALESCE(tooling_type,'UNKNOWN') AS tooling_type, COUNT(*)::bigint AS count FROM tg_tooling WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' GROUP BY COALESCE(tooling_type,'UNKNOWN') ORDER BY tooling_type) t", &[util::opt(&auth.tenant_id)]).await?;
+            let total: i64 = by_status.iter().filter_map(|r| r.get("count").and_then(util::value_as_i64)).sum();
+            let cal_due = psql_count(conn, "SELECT COUNT(*) FROM tg_tooling WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND next_calibration_date IS NOT NULL AND next_calibration_date <= CURRENT_DATE AND COALESCE(status,'') NOT IN ('SCRAPPED','DISPOSED')", &[util::opt(&auth.tenant_id)]).await;
+            let in_use = by_status.iter().find(|r| r.get("status").and_then(Value::as_str) == Some("IN_USE")).and_then(|r| r.get("count").and_then(util::value_as_i64)).unwrap_or(0);
+            let maintenance = by_status.iter().find(|r| r.get("status").and_then(Value::as_str) == Some("MAINTENANCE")).and_then(|r| r.get("count").and_then(util::value_as_i64)).unwrap_or(0);
+            return Ok(Json(ApiEnvelope::ok(json!({ "total": total, "byStatus": by_status, "byType": by_type, "calibrationDue": cal_due, "inUse": in_use, "maintenance": maintenance }))));
+        }
+        if method == "GET" && second == "locations" {
+            let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT location_id, MAX(warehouse_id) AS warehouse_id, MAX(workshop_id) AS workshop_id, MAX(workshop_name) AS workshop_name, COUNT(*)::bigint AS tooling_count FROM tg_tooling WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' GROUP BY location_id ORDER BY location_id NULLS LAST) t", &[util::opt(&auth.tenant_id)]).await?;
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+        }
+        if method == "GET" && second == "due" {
+            let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT DISTINCT tl.* FROM tg_tooling tl LEFT JOIN tg_maintenance_plan p ON p.tooling_id=tl.tooling_id AND p.tenant_id=tl.tenant_id AND COALESCE(p.del_flag,'0')='0' AND COALESCE(p.enabled,'1')='1' WHERE tl.tenant_id=$1 AND COALESCE(tl.del_flag,'0')='0' AND COALESCE(tl.status,'') NOT IN ('SCRAPPED','DISPOSED') AND ((p.next_maintain_time IS NOT NULL AND p.next_maintain_time <= now()) OR (p.next_maintain_count IS NOT NULL AND COALESCE(tl.used_count,0) >= p.next_maintain_count) OR (p.next_maintain_hours IS NOT NULL AND COALESCE(tl.used_hours,0) >= p.next_maintain_hours) OR (tl.total_life_count IS NOT NULL AND COALESCE(tl.used_count,0) >= tl.total_life_count) OR (tl.total_life_hours IS NOT NULL AND COALESCE(tl.used_hours,0) >= tl.total_life_hours)) ORDER BY tl.tooling_id) t", &[util::opt(&auth.tenant_id)]).await?;
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+        }
+        if second == "calibration" {
+            if method == "GET" && third == "due" {
+                let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_tooling WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND next_calibration_date IS NOT NULL AND next_calibration_date <= CURRENT_DATE AND COALESCE(status,'') NOT IN ('SCRAPPED','DISPOSED') ORDER BY next_calibration_date, tooling_id) t", &[util::opt(&auth.tenant_id)]).await?;
+                let n = items.len();
+                return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+            }
+            if method == "PUT" && is_num(third) && segs.len() == 3 {
+                let tooling = tg_fetch_tooling(conn, auth, &cols, third).await?;
+                let cur_status = tooling.get("status").and_then(Value::as_str).unwrap_or("IN_STOCK").to_string();
+                let result = obj_str(body, &["calibrationResult","calibration_result"]).unwrap_or_else(|| "PASS".to_string());
+                let cycle = obj_i64(body, &["calibrationCycleDays","calibration_cycle_days"]).or_else(|| tooling.get("calibration_cycle_days").and_then(util::value_as_i64));
+                let last = match obj_str(body, &["calibrationDate","calibration_date","lastCalibrationDate","last_calibration_date"]) {
+                    Some(d) => d,
+                    None => util::rows(conn, "SELECT to_json(CURRENT_DATE)::text", &[]).await?.first().cloned().and_then(|v| v.as_str().map(String::from)).unwrap_or_default(),
+                };
+                let next = match obj_str(body, &["nextCalibrationDate","next_calibration_date"]) {
+                    Some(d) => Some(d),
+                    None => match cycle {
+                        Some(c) => util::rows(conn, "SELECT to_json((CAST($1 AS date) + CAST($2 AS integer))::date)::text", &[util::opt(&last), util::opt(&c.to_string())]).await?.first().and_then(Value::as_str).map(String::from),
+                        None => None,
+                    },
+                };
+                let mut patch = json!({
+                    "lastCalibrationDate": last, "calibrationResult": result,
+                    "calibrationRemark": obj_str(body, &["calibrationRemark","calibration_remark","remark"]),
+                    "calibratedBy": obj_i64(body, &["calibratedBy","calibrated_by"]).unwrap_or(auth.user_id)
+                });
+                if let Some(nx) = next { patch["nextCalibrationDate"] = json!(nx); }
+                if let Some(c) = cycle { patch["calibrationCycleDays"] = json!(c); }
+                let upd = update_row(conn, auth, table, pk, &cols, third, &patch).await?;
+                let ev = tg_log_event(conn, auth, third.parse().unwrap_or(0), "CALIBRATION", Some(&cur_status), Some(&cur_status), obj_str(body, &["calibrationRemark","remark"]), None, None, None, None, None).await?;
+                return Ok(Json(ApiEnvelope::ok(json!({ "tooling": upd, "event": ev }))));
+            }
+        }
+        if second == "checkout" && method == "PUT" && is_num(third) {
+            let tooling = tg_fetch_tooling(conn, auth, &cols, third).await?;
+            let cur = tooling.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+            if cur != "IN_STOCK" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("tooling status {} cannot checkout", cur))); }
+            let tid: i64 = third.parse().unwrap_or(0);
+            let uid = obj_i64(body, &["usageId","usage_id"]).unwrap_or(util::next_id(&mut *conn, "tg_usage_record", "usage_id").await?);
+            let usage = insert_row(conn, auth, "tg_usage_record", "usage_id", &ucols, &json!({
+                "usageId": uid, "toolingId": tid, "woId": obj_i64(body, &["woId","wo_id"]), "woNo": obj_str(body, &["woNo","wo_no"]),
+                "workstationId": obj_i64(body, &["workstationId","workstation_id"]), "workstationName": obj_str(body, &["workstationName","workstation_name"]),
+                "operatorId": obj_i64(body, &["operatorId","operator_id"]).unwrap_or(auth.user_id),
+                "operatorName": obj_str(body, &["operatorName","operator_name"]).or_else(|| Some(auth.user_name.clone())),
+                "checkoutTime": "__NOW__", "usageCount": 0, "usageHours": 0, "status": "IN_USE", "remark": obj_str(body, &["remark"])
+            })).await?;
+            let upd = update_row(conn, auth, table, pk, &cols, third, &json!({ "status": "IN_USE", "blockReason": Value::Null })).await?;
+            let ev = tg_log_event(conn, auth, tid, "CHECKOUT", Some(&cur), Some("IN_USE"), obj_str(body, &["reason","remark"]), None, None, Some(uid), obj_i64(body, &["woId","wo_id"]), None).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "tooling": upd, "usage": usage, "event": ev }))));
+        }
+        if second == "return" && method == "PUT" && is_num(third) {
+            let tooling = tg_fetch_tooling(conn, auth, &cols, third).await?;
+            let cur = tooling.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+            if cur != "IN_USE" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("tooling status {} cannot return", cur))); }
+            let tid: i64 = third.parse().unwrap_or(0);
+            let usage_row: Option<Value> = match obj_i64(body, &["usageId","usage_id"]) {
+                Some(uid) => fetch_pk(conn, "tg_usage_record", "usage_id", &ucols, &uid.to_string(), &auth.tenant_id).await?,
+                None => util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_usage_record WHERE tenant_id=$1 AND tooling_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND COALESCE(status,'')='IN_USE' ORDER BY usage_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&tid.to_string())]).await?.into_iter().next(),
+            };
+            let Some(usage) = usage_row else { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "no active usage record")); };
+            let uid = usage.get("usage_id").and_then(util::value_as_i64).unwrap_or(0);
+            let cnt = obj_i64(body, &["usageCount","usage_count"]).unwrap_or(1).max(0);
+            let hrs = jf(body.get("usageHours").or_else(|| body.get("usage_hours"))).unwrap_or(0.0);
+            let usage_upd = update_row(conn, auth, "tg_usage_record", "usage_id", &ucols, &uid.to_string(), &json!({
+                "returnTime": "__NOW__", "usageCount": cnt, "usageHours": hrs, "status": "RETURNED", "remark": obj_str(body, &["remark"])
+            })).await?;
+            let before_cnt = tooling.get("used_count").and_then(util::value_as_i64).unwrap_or(0);
+            let before_hrs = jf(tooling.get("used_hours")).unwrap_or(0.0);
+            let upd = update_row(conn, auth, table, pk, &cols, third, &json!({
+                "status": "IN_STOCK", "usedCount": before_cnt + cnt, "usedHours": round4(before_hrs + hrs)
+            })).await?;
+            let ev = tg_log_event(conn, auth, tid, "RETURN", Some(&cur), Some("IN_STOCK"), obj_str(body, &["remark"]), None, None, Some(uid), None, Some(cnt)).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "tooling": upd, "usage": usage_upd, "event": ev }))));
+        }
+        if second == "maintain" && (third == "start" || third == "complete") && method == "PUT" && is_num(fourth) {
+            let tooling = tg_fetch_tooling(conn, auth, &cols, fourth).await?;
+            let cur = tooling.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+            let tid: i64 = fourth.parse().unwrap_or(0);
+            if third == "start" {
+                if cur == "MAINTENANCE" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "already in maintenance")); }
+                if cur == "SCRAPPED" || cur == "DISPOSED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "tooling scrapped")); }
+                let upd = update_row(conn, auth, table, pk, &cols, fourth, &json!({ "status": "MAINTENANCE", "blockReason": obj_str(body, &["reason","remark"]) })).await?;
+                let ev = tg_log_event(conn, auth, tid, "MAINTENANCE_START", Some(&cur), Some("MAINTENANCE"), obj_str(body, &["reason","remark"]), None, None, None, None, None).await?;
+                return Ok(Json(ApiEnvelope::ok(json!({ "tooling": upd, "event": ev }))));
+            }
+            if cur != "MAINTENANCE" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "tooling not in MAINTENANCE")); }
+            let rcols = load_cols(conn, "tg_maintenance_record").await?;
+            let rid = obj_i64(body, &["recordId","record_id"]).unwrap_or(util::next_id(&mut *conn, "tg_maintenance_record", "record_id").await?);
+            let before_cnt = tooling.get("used_count").and_then(util::value_as_i64).unwrap_or(0);
+            let before_hrs = jf(tooling.get("used_hours")).unwrap_or(0.0);
+            let reset = body.get("resetCount").and_then(Value::as_bool).unwrap_or(false);
+            let after_cnt = obj_i64(body, &["usedCountAfter","used_count_after"]).unwrap_or(if reset { 0 } else { before_cnt });
+            let after_hrs = jf(body.get("usedHoursAfter").or_else(|| body.get("used_hours_after"))).unwrap_or(if reset { 0.0 } else { before_hrs });
+            let record = insert_row(conn, auth, "tg_maintenance_record", "record_id", &rcols, &json!({
+                "recordId": rid, "toolingId": tid, "planId": obj_i64(body, &["planId","plan_id"]),
+                "maintainType": obj_str(body, &["maintainType","maintain_type"]).unwrap_or_else(|| "PREVENTIVE".into()),
+                "maintainTime": "__NOW__", "maintainerId": obj_i64(body, &["maintainerId","maintainer_id"]).unwrap_or(auth.user_id),
+                "maintainerName": obj_str(body, &["maintainerName","maintainer_name"]).or_else(|| Some(auth.user_name.clone())),
+                "usedCountBefore": before_cnt, "usedCountAfter": after_cnt, "usedHoursBefore": round4(before_hrs), "usedHoursAfter": round4(after_hrs),
+                "description": obj_str(body, &["description"]), "cost": body.get("cost").cloned(), "remark": obj_str(body, &["remark"])
+            })).await?;
+            let upd = update_row(conn, auth, table, pk, &cols, fourth, &json!({
+                "status": "IN_STOCK", "blockReason": Value::Null, "lastMaintainTime": "__NOW__", "usedCount": after_cnt, "usedHours": round4(after_hrs)
+            })).await?;
+            if let Some(plid) = obj_i64(body, &["planId","plan_id"]) {
+                let pcols = load_cols(conn, "tg_maintenance_plan").await?;
+                let mut pp = json!({ "lastMaintainTime": "__NOW__" });
+                if let Some(v) = obj_str(body, &["nextMaintainTime","next_maintain_time"]) { pp["nextMaintainTime"] = json!(v); }
+                if let Some(v) = obj_i64(body, &["nextMaintainCount","next_maintain_count"]) { pp["nextMaintainCount"] = json!(v); }
+                if let Some(v) = body.get("nextMaintainHours").or_else(|| body.get("next_maintain_hours")) { pp["nextMaintainHours"] = v.clone(); }
+                let _ = update_row(conn, auth, "tg_maintenance_plan", "plan_id", &pcols, &plid.to_string(), &pp).await?;
+            }
+            let ev = tg_log_event(conn, auth, tid, "MAINTENANCE_COMPLETE", Some(&cur), Some("IN_STOCK"), obj_str(body, &["description","remark"]), None, None, None, None, None).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "tooling": upd, "record": record, "event": ev }))));
+        }
+        if second == "scrap" && method == "PUT" && is_num(third) {
+            let tooling = tg_fetch_tooling(conn, auth, &cols, third).await?;
+            let cur = tooling.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+            if cur == "SCRAPPED" || cur == "DISPOSED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "already scrapped")); }
+            let tid: i64 = third.parse().unwrap_or(0);
+            let reason = obj_str(body, &["reason","remark"]).unwrap_or_else(|| "SCRAPPED".into());
+            let upd = update_row(conn, auth, table, pk, &cols, third, &json!({ "status": "SCRAPPED", "blockReason": reason })).await?;
+            let ev = tg_log_event(conn, auth, tid, "SCRAP", Some(&cur), Some("SCRAPPED"), Some(reason), None, None, None, None, None).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "tooling": upd, "event": ev }))));
+        }
+        if second == "check" && method == "GET" && is_num(third) {
+            let tooling = tg_fetch_tooling(conn, auth, &cols, third).await?;
+            let tid: i64 = third.parse().unwrap_or(0);
+            let cur = tooling.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+            let active_usage = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_usage_record WHERE tenant_id=$1 AND tooling_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND COALESCE(status,'')='IN_USE' ORDER BY usage_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&tid.to_string())]).await?.into_iter().next();
+            let cal_due = psql_count(conn, "SELECT COUNT(*) FROM tg_tooling WHERE tenant_id=$1 AND tooling_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND next_calibration_date IS NOT NULL AND next_calibration_date <= CURRENT_DATE", &[util::opt(&auth.tenant_id), util::opt(&tid.to_string())]).await > 0;
+            let due_cnt = psql_count(conn, &format!("SELECT COUNT(*) FROM tg_tooling tl WHERE tl.tenant_id=$1 AND tl.tooling_id=CAST($2 AS bigint) AND COALESCE(tl.del_flag,'0')='0' AND (EXISTS (SELECT 1 FROM tg_maintenance_plan p WHERE p.tooling_id=tl.tooling_id AND p.tenant_id=tl.tenant_id AND COALESCE(p.del_flag,'0')='0' AND COALESCE(p.enabled,'1')='1' AND ((p.next_maintain_time IS NOT NULL AND p.next_maintain_time <= now()) OR (p.next_maintain_count IS NOT NULL AND COALESCE(tl.used_count,0) >= p.next_maintain_count) OR (p.next_maintain_hours IS NOT NULL AND COALESCE(tl.used_hours,0) >= p.next_maintain_hours))) OR (tl.total_life_count IS NOT NULL AND COALESCE(tl.used_count,0) >= tl.total_life_count) OR (tl.total_life_hours IS NOT NULL AND COALESCE(tl.used_hours,0) >= tl.total_life_hours))"), &[util::opt(&auth.tenant_id), util::opt(&tid.to_string())]).await > 0;
+            let mut issues: Vec<String> = Vec::new();
+            if cal_due { issues.push("CALIBRATION_DUE".into()); }
+            if due_cnt { issues.push("MAINTENANCE_DUE".into()); }
+            if cur == "SCRAPPED" || cur == "DISPOSED" { issues.push("SCRAPPED".into()); }
+            if cur == "MAINTENANCE" { issues.push("IN_MAINTENANCE".into()); }
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "tooling": tooling, "canCheckout": cur == "IN_STOCK" && !cal_due, "canMaintain": cur != "SCRAPPED" && cur != "DISPOSED" && cur != "MAINTENANCE",
+                "calibrationDue": cal_due, "maintenanceDue": due_cnt, "activeUsage": active_usage, "issues": issues, "result": if issues.is_empty() { "OK" } else { "ATTENTION" }
+            }))));
+        }
+        if is_num(second) && segs.len() == 3 && third == "fits" {
+            let tid: i64 = second.parse().unwrap_or(0);
+            let _ = tg_fetch_tooling(conn, auth, &cols, second).await?;
+            let fcols = load_cols(conn, "tg_tooling_fit").await?;
+            if method == "GET" {
+                let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_tooling_fit WHERE tenant_id=$1 AND tooling_id=CAST($2 AS bigint) ORDER BY fit_id) t", &[util::opt(&auth.tenant_id), util::opt(&tid.to_string())]).await?;
+                let n = items.len();
+                return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+            }
+            if method == "PUT" {
+                let arr = body.get("items").or_else(|| body.get("fits")).and_then(Value::as_array).cloned().or_else(|| body.as_array().cloned()).unwrap_or_default();
+                for f in &arr {
+                    if obj_i64(f, &["materialId","material_id"]).is_none() || obj_i64(f, &["processId","process_id"]).is_none() || obj_i64(f, &["equipmentId","equipment_id"]).is_none() || jf(f.get("unitsPerCycle").or_else(|| f.get("units_per_cycle"))).unwrap_or(0.0) <= 0.0 {
+                        return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "fit requires materialId, processId, equipmentId and unitsPerCycle>0"));
+                    }
+                }
+                sqlx::query("DELETE FROM tg_tooling_fit WHERE tenant_id=$1 AND tooling_id=$2").bind(&auth.tenant_id).bind(tid).execute(&mut *conn).await.map_err(ApiError::from)?;
+                for f in &arr {
+                    insert_row(conn, auth, "tg_tooling_fit", "fit_id", &fcols, &json!({
+                        "fitId": obj_i64(f, &["fitId","fit_id"]), "toolingId": tid,
+                        "materialId": obj_i64(f, &["materialId","material_id"]), "processId": obj_i64(f, &["processId","process_id"]),
+                        "equipmentId": obj_i64(f, &["equipmentId","equipment_id"]), "unitsPerCycle": f.get("unitsPerCycle").or_else(|| f.get("units_per_cycle")).cloned()
+                    })).await?;
+                }
+                let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_tooling_fit WHERE tenant_id=$1 AND tooling_id=CAST($2 AS bigint) ORDER BY fit_id) t", &[util::opt(&auth.tenant_id), util::opt(&tid.to_string())]).await?;
+                let n = items.len();
+                return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+            }
+        }
+        if is_num(second) && segs.len() == 3 && third == "planned" && method == "GET" {
+            let tooling = tg_fetch_tooling(conn, auth, &cols, second).await?;
+            let tid: i64 = second.parse().unwrap_or(0);
+            let plans = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_maintenance_plan WHERE tenant_id=$1 AND tooling_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' AND COALESCE(enabled,'1')='1' ORDER BY plan_id) t", &[util::opt(&auth.tenant_id), util::opt(&tid.to_string())]).await?;
+            let n = plans.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "tooling": tooling, "plans": plans, "total": n }))));
+        }
+        if is_num(second) && segs.len() == 3 && third == "events" && method == "GET" {
+            let tid: i64 = second.parse().unwrap_or(0);
+            let _ = tg_fetch_tooling(conn, auth, &cols, second).await?;
+            let ev_type = qp(query, "eventType");
+            let items = if ev_type.is_empty() {
+                util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_tooling_event WHERE tenant_id=$1 AND tooling_id=CAST($2 AS bigint) ORDER BY occurred_at DESC, event_id DESC LIMIT 500) t", &[util::opt(&auth.tenant_id), util::opt(&tid.to_string())]).await?
+            } else {
+                util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM tg_tooling_event WHERE tenant_id=$1 AND tooling_id=CAST($2 AS bigint) AND event_type=$3 ORDER BY occurred_at DESC, event_id DESC LIMIT 500) t", &[util::opt(&auth.tenant_id), util::opt(&tid.to_string()), util::opt(&ev_type)]).await?
+            };
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+        }
+        if is_num(second) && segs.len() == 3 && third == "disposition" && method == "PUT" {
+            let tooling = tg_fetch_tooling(conn, auth, &cols, second).await?;
+            let cur = tooling.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+            let tid: i64 = second.parse().unwrap_or(0);
+            let status = obj_str(body, &["status","disposition","targetStatus","target_status"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing status"))?;
+            let allowed = ["IN_STOCK", "IN_USE", "MAINTENANCE", "CALIBRATION", "LOCKED", "SCRAPPED", "DISPOSED"];
+            if !allowed.contains(&status.as_str()) { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "invalid disposition status")); }
+            let reason = obj_str(body, &["reason","remark"]);
+            let upd = update_row(conn, auth, table, pk, &cols, second, &json!({ "status": status, "blockReason": reason })).await?;
+            let ev = tg_log_event(conn, auth, tid, "DISPOSITION", Some(&cur), Some(&status), reason, None, None, None, None, None).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "tooling": upd, "event": ev }))));
+        }
+        if is_num(second) && segs.len() == 2 {
+            if method == "GET" {
+                let row = tg_fetch_tooling(conn, auth, &cols, second).await?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, second).await?)));
+            }
+        }
+        if method == "POST" && segs.len() == 1 {
+            for (k, ks) in [("toolingCode", vec!["toolingCode","tooling_code"]), ("toolingName", vec!["toolingName","tooling_name"]), ("toolingType", vec!["toolingType","tooling_type"])] {
+                if obj_str(body, &ks).filter(|s| !s.is_empty()).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("missing {}", k))); }
+            }
+            let code = obj_str(body, &["toolingCode","tooling_code"]).unwrap_or_default();
+            let dup = psql_count(conn, "SELECT COUNT(*) FROM tg_tooling WHERE tenant_id=$1 AND tooling_code=$2 AND COALESCE(del_flag,'0')='0'", &[util::opt(&auth.tenant_id), util::opt(&code)]).await;
+            if dup > 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "toolingCode already exists")); }
+            let mut b = body.as_object().cloned().unwrap_or_default();
+            if obj_i64(body, &["controlEnabled","control_enabled"]).is_none() { b.insert("controlEnabled".into(), json!(0)); }
+            if obj_str(body, &["status"]).is_none() { b.insert("status".into(), json!("IN_STOCK")); }
+            if obj_i64(body, &["usedCount","used_count"]).is_none() { b.insert("usedCount".into(), json!(0)); }
+            if body.get("usedHours").is_none() && body.get("used_hours").is_none() { b.insert("usedHours".into(), json!(0)); }
+            if obj_i64(body, &["cycleTotal","cycle_total"]).is_none() { b.insert("cycleTotal".into(), json!(0)); }
+            if obj_i64(body, &["cycleBaseline","cycle_baseline"]).is_none() { b.insert("cycleBaseline".into(), json!(0)); }
+            let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "PUT" && segs.len() == 1 {
+            let id = obj_i64(body, &["toolingId","tooling_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing toolingId"))?;
+            let _ = tg_fetch_tooling(conn, auth, &cols, &id.to_string()).await?;
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn spc_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let first = segs.first().copied().unwrap_or("");
+    let second = segs.get(1).copied().unwrap_or("");
+    let third = segs.get(2).copied().unwrap_or("");
+    let is_num = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit());
+    if first == "control-chart" {
+        let table = "spc_control_chart"; let pk = "chart_id";
+        let cols = load_cols(conn, table).await?;
+        let pcols = load_cols(conn, "spc_data_point").await?;
+        if method == "GET" && second == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["chart_name", "chart_type", "analysis_property_code", "remark"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "GET" && second == "analysis-properties" && is_num(third) {
+            let items = json!([
+                { "code": "XBAR_R", "name": "均值-极差控制图", "chartType": "XBAR_R", "minSamples": 2 },
+                { "code": "XBAR_S", "name": "均值-标准差控制图", "chartType": "XBAR_S", "minSamples": 2 },
+                { "code": "I_MR", "name": "单值-移动极差控制图", "chartType": "I_MR", "minSamples": 1 },
+                { "code": "P", "name": "不合格品率控制图", "chartType": "P", "minSamples": 1 },
+                { "code": "NP", "name": "不合格品数控制图", "chartType": "NP", "minSamples": 1 },
+                { "code": "C", "name": "缺陷数控制图", "chartType": "C", "minSamples": 1 },
+                { "code": "U", "name": "单位缺陷数控制图", "chartType": "U", "minSamples": 1 }
+            ]);
+            return Ok(Json(ApiEnvelope::ok(json!({ "pointId": third.parse::<i64>().unwrap_or(0), "items": items, "total": 7 }))));
+        }
+        if method == "POST" && second == "analyze" && is_num(third) {
+            let chart = fetch_pk(conn, table, pk, &cols, third, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let cid: i64 = third.parse().unwrap_or(0);
+            let points = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM spc_data_point WHERE tenant_id=$1 AND chart_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sample_group, sample_index, data_id) t", &[util::opt(&auth.tenant_id), util::opt(&cid.to_string())]).await?;
+            let vals: Vec<f64> = points.iter().filter_map(|p| jf(p.get("value"))).collect();
+            let n = vals.len();
+            if n == 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "no data points to analyze")); }
+            let mean = vals.iter().sum::<f64>() / n as f64;
+            let var_s: f64 = if n > 1 { vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1) as f64 } else { 0.0 };
+            let var_p: f64 = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n as f64;
+            let sd = var_s.sqrt();
+            let sdp = var_p.sqrt();
+            let vmin = vals.iter().cloned().fold(f64::INFINITY, f64::min);
+            let vmax = vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            let usl = jf(chart.get("usl"));
+            let lsl = jf(chart.get("lsl"));
+            let cp = match (usl, lsl) { (Some(u), Some(l)) if sd > 0.0 => Some((u - l) / (6.0 * sd)), _ => None };
+            let cpk = match (usl, lsl) {
+                (Some(u), Some(l)) if sd > 0.0 => Some(((u - mean).min(mean - l)) / (3.0 * sd)),
+                (Some(u), None) if sd > 0.0 => Some((u - mean) / (3.0 * sd)),
+                (None, Some(l)) if sd > 0.0 => Some((mean - l) / (3.0 * sd)),
+                _ => None,
+            };
+            let pp = match (usl, lsl) { (Some(u), Some(l)) if sdp > 0.0 => Some((u - l) / (6.0 * sdp)), _ => None };
+            let ppk = match (usl, lsl) {
+                (Some(u), Some(l)) if sdp > 0.0 => Some(((u - mean).min(mean - l)) / (3.0 * sdp)),
+                (Some(u), None) if sdp > 0.0 => Some((u - mean) / (3.0 * sdp)),
+                (None, Some(l)) if sdp > 0.0 => Some((mean - l) / (3.0 * sdp)),
+                _ => None,
+            };
+            let grade = match cpk.unwrap_or(0.0) {
+                x if x >= 1.67 => "A+", x if x >= 1.33 => "A", x if x >= 1.0 => "B", x if x >= 0.67 => "C", _ => "D"
+            };
+            let ucl = round4(mean + 3.0 * sd);
+            let cl = round4(mean);
+            let lcl = round4(mean - 3.0 * sd);
+            let ooc_up = jf(chart.get("ucl")).unwrap_or(mean + 3.0 * sd);
+            let ooc_low = jf(chart.get("lcl")).unwrap_or(mean - 3.0 * sd);
+            let mut ooc_count = 0i64;
+            for p in &points {
+                if let (Some(did), Some(v)) = (p.get("data_id").and_then(util::value_as_i64), jf(p.get("value"))) {
+                    let is_ooc = v > ooc_up || v < ooc_low;
+                    if is_ooc { ooc_count += 1; }
+                    let patch_point = if is_ooc { json!({ "isOoc": "1", "oocRule": "RULE1_3SIGMA" }) } else { json!({ "isOoc": "0", "oocRule": Value::Null }) };
+                    let _ = update_row(conn, auth, "spc_data_point", "data_id", &pcols, &did.to_string(), &patch_point).await?;
+                }
+            }
+            let mut patch = json!({ "ucl": ucl, "cl": cl, "lcl": lcl });
+            if let Some(v) = cp { patch["cp"] = json!(round4(v)); }
+            if let Some(v) = cpk { patch["cpk"] = json!(round4(v)); patch["cpkGrade"] = json!(grade); }
+            if let Some(v) = pp { patch["pp"] = json!(round4(v)); }
+            if let Some(v) = ppk { patch["ppk"] = json!(round4(v)); }
+            let updated = update_row(conn, auth, table, pk, &cols, third, &patch).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "chartId": cid, "chart": updated, "count": n, "mean": round4(mean), "std": round4(sd), "min": round4(vmin), "max": round4(vmax),
+                "ucl": ucl, "cl": cl, "lcl": lcl, "cp": cp.map(round4), "cpk": cpk.map(round4), "pp": pp.map(round4), "ppk": ppk.map(round4),
+                "cpkGrade": if cpk.is_some() { Some(grade) } else { None }, "oocCount": ooc_count, "points": n
+            }))));
+        }
+        if is_num(second) && segs.len() == 2 {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, second, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                let cid: i64 = second.parse().unwrap_or(0);
+                let _ = sqlx::query("UPDATE spc_data_point SET del_flag='1' WHERE tenant_id=$1 AND chart_id=$2 AND COALESCE(del_flag,'0')='0'").bind(&auth.tenant_id).bind(cid).execute(&mut *conn).await.map_err(ApiError::from)?;
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, second).await?)));
+            }
+        }
+        if method == "POST" && segs.len() == 1 {
+            let name = obj_str(body, &["chartName","chart_name"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing chartName"))?;
+            let ctype = obj_str(body, &["chartType","chart_type"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing chartType"))?;
+            let mut b = body.as_object().cloned().unwrap_or_default();
+            b.insert("chartName".into(), json!(name)); b.insert("chartType".into(), json!(ctype));
+            if obj_str(body, &["status"]).is_none() { b.insert("status".into(), json!("ACTIVE")); }
+            if obj_i64(body, &["sampleSize","sample_size"]).is_none() { b.insert("sampleSize".into(), json!(5)); }
+            let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "PUT" && segs.len() == 1 {
+            let id = obj_i64(body, &["chartId","chart_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing chartId"))?;
+            let _ = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if first == "data-point" {
+        let table = "spc_data_point"; let pk = "data_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && second == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["ooc_rule"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "GET" && second == "by-chart" && is_num(third) {
+            let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM spc_data_point WHERE tenant_id=$1 AND chart_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sample_group, sample_index, data_id) t", &[util::opt(&auth.tenant_id), util::opt(third)]).await?;
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "chartId": third.parse::<i64>().unwrap_or(0), "items": items, "total": n }))));
+        }
+        if method == "GET" && is_num(second) && segs.len() == 2 {
+            let row = fetch_pk(conn, table, pk, &cols, second, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
         }
         return Err(util::not_found(Locale::Zh, "bill.not_found"));
     }

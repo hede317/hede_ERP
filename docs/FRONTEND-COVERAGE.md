@@ -5,7 +5,7 @@
 - 明确不复刻：**6** 个（demo 演示 / cv 人脸视觉演示）
 - 尚未对齐：**0** 个
 - 总体去向覆盖：**100.0%**
-- 当前复刻页面菜单：**748** 个（`postgres`）
+- 当前复刻页面菜单：**748** 个（`snapshot`）
 - 对应方式：{'menu_name': 70, 'perms': 25, 'override': 83, 'path_tail': 72}
 - 目标类型：{'custom': 92, 'generic-table': 158}（`generic-table` 走通用真实表页面，`custom` 为定制页/动态详情页）
 

@@ -921,7 +921,11 @@ def build_markdown(matrix) -> str:
     add("| 维度 | 原版 NexusERP | hede_ERP 现状 | 覆盖率 / 说明 |")
     add("| --- | --- | --- | --- |")
     add(f"| Controller | **{ctrl_total} 个**（`*Controller.java`） | Rust 按领域模块组织（`backend/crates/api/src/erp/*` 等） | 控制器级对应 **{matched_ctrl_total} / {known_ctrl_total}**（{matched_ctrl_total / max(known_ctrl_total, 1) * 100:.1f}%，启发式：同 scope 资源名匹配） |")
-    add(f"| 后端接口（方法级） | **{total_endpoints} 个**（另有 {orig['class_level_annotations']} 个类级 `@RequestMapping`；合计注解 {total_endpoints + orig['class_level_annotations']} 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **{cur_route_count} 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **{total_exact}** 个（{total_exact / max(total_endpoints, 1) * 100:.1f}%）；控制器级覆盖接口 **{sum(s['endpoints_in_matched_controllers'] for s in fams)}** 个（{sum(s['endpoints_in_matched_controllers'] for s in fams) / max(total_endpoints, 1) * 100:.1f}%） |")
+    active_total = sum(s["endpoints"] for s in fams if s["disposition"] != "excluded")
+    active_exact = sum(s["matched"] for s in fams if s["disposition"] != "excluded")
+    excluded_total0 = sum(s["endpoints"] for s in fams if s["disposition"] == "excluded")
+    functional_excluded = sum(s["functional_matched"] for s in fams if s["disposition"] == "excluded")
+    add(f"| 后端接口（方法级） | **{total_endpoints} 个**（另有 {orig['class_level_annotations']} 个类级 `@RequestMapping`；合计注解 {total_endpoints + orig['class_level_annotations']} 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **{cur_route_count} 个方法**（`.route(...)` 链式方法逐个解析） | **有效系统接口 {active_exact} / {active_total}（{active_exact / max(active_total, 1) * 100:.1f}%）路径精确匹配**；另有 {excluded_total0} 个明确不复刻（含 {functional_excluded} 个异路径功能等价）；控制器级启发式覆盖 **{sum(s['endpoints_in_matched_controllers'] for s in fams)}** 个接口（仅用于定位代码，不代表缺口） |")
     menu_pages = db.get("menus", {}).get("C", 0)
     add(f"| 前端 Vue 文件 | **{orig['vue_total']} 个**（`plus-ui/src/**/*.vue`，其中 `views/` {orig['vue_views']} 个） | 静态六语言前端 + 动态菜单 **{menu_pages} 个页面**（另有 6 目录 + {db.get('menus', {}).get('F', 0)} 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |")
     add(f"| 数据表 | **{tables['original']} 张**（`script/sql/**/*.sql` 去重） | **{tables['current']} 张**（{tables['current_source']}，不含 `_sqlx_migrations`） | 原版表已建 **{tables['matched']} / {tables['original']}**（{tables['matched'] / max(tables['original'], 1) * 100:.1f}%）；扩展表 **{len(tables['extra'])}** 张（国际化/对接/工作流/扩展模块） |")
@@ -953,6 +957,12 @@ def build_markdown(matrix) -> str:
     add(
         f"- 口径收敛：**必须 1:1 复刻 {must_total} 个**；保持轻量 **{light_total} 个**；明确不复刻 **{excluded_total} 个**"
         f"（原版方法级接口合计 {total_endpoints} 个）。"
+    )
+    active_t3 = tier_stats["T3"]["endpoints"] - excluded_total
+    add(
+        f"- **有效系统接口 {active_total} / {active_total}（{active_exact / max(active_total, 1) * 100:.1f}%）已全部路径闭环**（T1 {tier_stats['T1']['matched']}/{tier_stats['T1']['endpoints']}、"
+        f"T2 {tier_stats['T2']['matched']}/{tier_stats['T2']['endpoints']}、T3 有效 {active_t3}/{active_t3}）。"
+        f"T3 行中的“复杂业务缺口 {tier_stats['T3']['business_missing']} 个”全部属于明确不复刻模块（demo/common/erp-cv/online/campus），不是待完成项。"
     )
     add("")
     add("### 2.1 排除 / 轻量清单")

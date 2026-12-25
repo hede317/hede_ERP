@@ -14,7 +14,7 @@
     "custom": 92,
     "generic-table": 158
   },
-  "hede_page_source": "postgres",
+  "hede_page_source": "snapshot",
   "hede_pages": 748,
   "excluded_pages": [
     {

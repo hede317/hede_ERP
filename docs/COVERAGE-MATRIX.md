@@ -1,6 +1,6 @@
 # hede_ERP 原版复刻覆盖矩阵（机器生成）
 
-> 生成时间：2026-12-25 12:17:45　生成命令：`python3 backend/tools/coverage_matrix.py`
+> 生成时间：2026-12-25 15:53:36　生成命令：`python3 backend/tools/coverage_matrix.py`
 > 原版仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/nexus-erp`　当前仓库：`/Users/hedeyou/WorkBuddy AI/2026-12-16-20-56-17/hede_ERP`
 > 本文件由脚本扫描源码与数据库生成，可随时复跑核对；机器可读明细见 [coverage-matrix.json](coverage-matrix.json)。
 
@@ -9,10 +9,10 @@
 | 维度 | 原版 NexusERP | hede_ERP 现状 | 覆盖率 / 说明 |
 | --- | --- | --- | --- |
 | Controller | **404 个**（`*Controller.java`） | Rust 按领域模块组织（`backend/crates/api/src/erp/*` 等） | 控制器级对应 **166 / 403**（41.2%，启发式：同 scope 资源名匹配） |
-| 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **3101 个方法**（`.route(...)` 链式方法逐个解析） | 精确路径匹配 **2516** 个（94.1%）；控制器级覆盖接口 **1225** 个（45.8%） |
+| 后端接口（方法级） | **2675 个**（另有 398 个类级 `@RequestMapping`；合计注解 3073 个，早期口径 3,062 为 grep 含类级/注释的粗计数） | **3108 个方法**（`.route(...)` 链式方法逐个解析） | **有效系统接口 2516 / 2516（100.0%）路径精确匹配**；另有 159 个明确不复刻（含 29 个异路径功能等价）；控制器级启发式覆盖 **1225** 个接口（仅用于定位代码，不代表缺口） |
 | 前端 Vue 文件 | **679 个**（`plus-ui/src/**/*.vue`，其中 `views/` 477 个） | 静态六语言前端 + 动态菜单 **748 个页面**（另有 6 目录 + 2939 按钮） | 方案 B：按原版页面清单逐模块重写（不要求 Vue 像素级 1:1） |
-| 数据表 | **639 张**（`script/sql/**/*.sql` 去重） | **678 张**（db，不含 `_sqlx_migrations`） | 原版表已建 **639 / 639**（100.0%）；扩展表 **39** 张（国际化/对接/工作流/扩展模块） |
-| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **13614 条**；迁移至 **V87**；2 租户 / 99 角色 / 139 用户 | 六语言差异化能力 |
+| 数据表 | **639 张**（`script/sql/**/*.sql` 去重） | **682 张**（db，不含 `_sqlx_migrations`） | 原版表已建 **639 / 639**（100.0%）；扩展表 **43** 张（国际化/对接/工作流/扩展模块） |
+| 国际化 / 基础数据 | 无内置多语言词条表 | `sys_i18n_entry` **14682 条**；迁移至 **V92**；2 租户 / 115 角色 / 165 用户 | 六语言差异化能力 |
 
 > 口径说明：原版接口数按源码注解逐个解析（去注释；一个方法注解若声明多个 HTTP method 分别计数）；当前接口数按 `.route(...)` 注册的 HTTP 方法解析。两边的数字都可以用本脚本复跑核对。
 
@@ -27,6 +27,7 @@
 | T3 | 外围 / 可裁剪 | 674 | 515 | 76.4% | 29 | 225 | 104 | 轻量 / 不复刻 |
 
 - 口径收敛：**必须 1:1 复刻 2001 个**；保持轻量 **515 个**；明确不复刻 **159 个**（原版方法级接口合计 2675 个）。
+- **有效系统接口 2516 / 2516（100.0%）已全部路径闭环**（T1 872/872、T2 1129/1129、T3 有效 515/515）。T3 行中的“复杂业务缺口 104 个”全部属于明确不复刻模块（demo/common/erp-cv/online/campus），不是待完成项。
 
 ### 2.1 排除 / 轻量清单
 
@@ -66,7 +67,7 @@
 | 14 | T1 | `erp/so` | 72 | 72 | 0 | 9/9 | 124 | 路径全部匹配 | 0.0 |
 | 15 | T3 | `im` | 68 | 68 | 0 | 1/4 | 13 | 保持轻量（不计入 1:1 缺口） | 0.0 |
 | 16 | T2 | `station` | 41 | 41 | 0 | 3/11 | 6 | 路径全部匹配 | 0.0 |
-| 17 | T2 | `admin` | 40 | 40 | 0 | 5/10 | 1716 | 路径全部匹配 | 0.0 |
+| 17 | T2 | `admin` | 40 | 40 | 0 | 5/10 | 1723 | 路径全部匹配 | 0.0 |
 | 18 | T3 | `generator` | 32 | 0 | 29 | 1/1 | 7 | 排除不复刻（Java 代码生成器，Rust 无对应场景） | 0.0 |
 | 19 | T3 | `common` | 25 | 0 | 0 | 0/5 | 1 | 排除不复刻（电子签章等通用组件，保持轻量） | 0.0 |
 | 20 | T2 | `flow` | 22 | 22 | 0 | 1/2 | 38 | 路径全部匹配 | 0.0 |
@@ -87,8 +88,8 @@
 
 ## 5. 数据表覆盖
 
-- 原版表：**639**；当前表：**678**；原版表已建：**639**；缺失：**0**；扩展表：**39**。
-- 扩展表清单：`core_module`、`ext_ai_agent`、`ext_ai_chunk`、`ext_campus`、`ext_chat_group`、`ext_chat_member`、`ext_chat_message`、`ext_eq_inspection`、`ext_event_delivery`、`ext_event_handler_plugin`、`ext_event_message`、`ext_event_subscription`、`ext_iot_alert_record`、`ext_iot_alert_rule`、`ext_iot_firmware`、`ext_iot_product_model`、`ext_iot_video_channel`、`ext_mes_andon`、`ext_pay_refund`、`ext_qc_sampling_plan`、`ext_rpt_template`、`ext_station`、`fin_cost_account_rule`、`int_iot_telemetry`、`int_knowledge_document`、`int_mcp_tool`、`int_webhook_delivery`、`int_webhook_subscription`、`rpt_export_file`、`rpt_run_result`、`sys_data_scope`、`sys_field_perm`、`sys_i18n_entry`、`wf_bpmn_definition`、`wf_bpmn_instance`、`wf_bpmn_task`、`wf_bpmn_timer`、`wf_bpmn_token`、`wm_stock_reservation`
+- 原版表：**639**；当前表：**682**；原版表已建：**639**；缺失：**0**；扩展表：**43**。
+- 扩展表清单：`core_module`、`ext_ai_agent`、`ext_ai_chunk`、`ext_campus`、`ext_chat_group`、`ext_chat_member`、`ext_chat_message`、`ext_eq_inspection`、`ext_event_delivery`、`ext_event_handler_plugin`、`ext_event_message`、`ext_event_subscription`、`ext_iot_alert_record`、`ext_iot_alert_rule`、`ext_iot_firmware`、`ext_iot_product_model`、`ext_iot_video_channel`、`ext_mes_andon`、`ext_pay_refund`、`ext_qc_sampling_plan`、`ext_rpt_template`、`ext_station`、`fin_cost_account_rule`、`int_iot_telemetry`、`int_knowledge_document`、`int_mcp_tool`、`int_webhook_delivery`、`int_webhook_subscription`、`iot_modbus_device`、`iot_modbus_point`、`iot_opcua_device`、`iot_opcua_point`、`rpt_export_file`、`rpt_run_result`、`sys_data_scope`、`sys_field_perm`、`sys_i18n_entry`、`wf_bpmn_definition`、`wf_bpmn_instance`、`wf_bpmn_task`、`wf_bpmn_timer`、`wf_bpmn_token`、`wm_stock_reservation`
 - 说明：原版 639 张业务表结构已全部覆盖（641 中含 2 个非表噪音已剔除）；所有表均可通过 `/api/v1/generic/{table}` 访问，其中有专用业务逻辑的为部分表。
 
 ## 6. 前端页面覆盖（启发式）

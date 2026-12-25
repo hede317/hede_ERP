@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-25 12:17:45",
+  "generated_at": "2026-12-25 15:53:36",
   "totals": {
     "original_controllers": 404,
     "original_class_level_annotations": 398,
@@ -7,8 +7,8 @@
     "original_vue": 679,
     "original_vue_views": 477,
     "original_tables": 639,
-    "current_routes": 3101,
-    "current_tables": 678,
+    "current_routes": 3108,
+    "current_tables": 682,
     "current_menu_pages": 748,
     "exact_matched_endpoints": 2516,
     "controller_matched_endpoints": 1225,
@@ -178,7 +178,7 @@
       "exact_matched": 40,
       "functional_matched": 0,
       "missing": 0,
-      "cur_family_endpoints": 1716,
+      "cur_family_endpoints": 1723,
       "status": "路径全部匹配",
       "tier": "T2",
       "disposition": "must",
@@ -7792,6 +7792,36 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/iot/device/{deviceId}/modbus/config",
+      "file": "routes.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/iot/device/{deviceId}/modbus/config",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/iot/device/{deviceId}/modbus/poll",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/iot/device/{deviceId}/opcua/config",
+      "file": "routes.rs"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/iot/device/{deviceId}/opcua/config",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/iot/device/{deviceId}/opcua/poll",
+      "file": "routes.rs"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/iot/product/list",
       "file": "routes.rs"
     },
@@ -8507,6 +8537,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/pay/{channel}/notify",
+      "file": "routes.rs"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/pay/{channel}/notify",
       "file": "routes.rs"
     },
@@ -17185,8 +17220,8 @@
     "admin|ai": 267,
     "ai|certifiedsource": 4,
     "admin|im": 68,
-    "admin|iot": 180,
-    "admin|pay": 17,
+    "admin|iot": 186,
+    "admin|pay": 18,
     "system|profile": 1,
     "system|operlog": 3,
     "system|loginlog": 1,
@@ -21823,7 +21858,7 @@
   ],
   "tables": {
     "original": 639,
-    "current": 678,
+    "current": 682,
     "matched": 639,
     "missing": [],
     "extra": [
@@ -21855,6 +21890,10 @@
       "int_mcp_tool",
       "int_webhook_delivery",
       "int_webhook_subscription",
+      "iot_modbus_device",
+      "iot_modbus_point",
+      "iot_opcua_device",
+      "iot_opcua_point",
       "rpt_export_file",
       "rpt_run_result",
       "sys_data_scope",

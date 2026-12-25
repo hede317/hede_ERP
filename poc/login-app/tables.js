@@ -10,9 +10,36 @@
   var esc = root.escapeHtml;
   var api = root.api;
 
+  var LOC = ["zh", "en", "pt", "fr", "ur", "bn"];
+  var TABLE_TEXTS = {
+    tblSearchColumns: ["搜索列", "Search columns", "Pesquisar colunas", "Rechercher des colonnes", "کالم تلاش کریں", "কলাম খুঁজুন"],
+    tblClearSelection: ["清空", "Clear", "Limpar", "Effacer", "صاف کریں", "মুছুন"],
+    tblSelectedCount: ["已选 {n}", "{n} selected", "{n} selecionadas", "{n} sélectionnées", "{n} منتخب", "{n} নির্বাচিত"],
+    tblNoWritableColumns: ["该表没有可编辑字段", "This table has no editable columns", "Esta tabela não tem colunas editáveis", "Cette table n'a aucune colonne modifiable", "اس جدول میں قابل ترمیم کالم نہیں", "এই টেবিলে সম্পাদনাযোগ্য কলাম নেই"],
+    tblYes: ["是", "Yes", "Sim", "Oui", "ہاں", "হ্যাঁ"],
+    tblNo: ["否", "No", "Não", "Non", "نہیں", "না"],
+    tblDetailTitle: ["记录详情 · {table}", "Record Details · {table}", "Detalhes do Registro · {table}", "Détails de l'enregistrement · {table}", "ریکارڈ تفصیلات · {table}", "রেকর্ড বিবরণ · {table}"],
+    tblInvalidNumber: ["{field} 必须是数字", "{field} must be a number", "{field} deve ser um número", "{field} doit être un nombre", "{field} نمبر ہونا چاہیے", "{field} একটি সংখ্যা হতে হবে"],
+    tblInvalidInteger: ["{field} 必须是整数", "{field} must be an integer", "{field} deve ser um número inteiro", "{field} doit être un entier", "{field} مکمل عدد ہونا چاہیے", "{field} একটি পূর্ণসংখ্যা হতে হবে"],
+    tblInvalidJson: ["{field} 必须是合法 JSON", "{field} must be valid JSON", "{field} deve ser JSON válido", "{field} doit être un JSON valide", "{field} درست JSON ہونا چاہیے", "{field} বৈধ JSON হতে হবে"],
+    tblInvalidDate: ["{field} 日期格式无效", "{field} has an invalid date", "{field} tem data inválida", "{field} a une date invalide", "{field} کی تاریخ درست نہیں", "{field}-এর তারিখ অবৈধ"],
+    tblNoMatchedColumns: ["无匹配列", "No matching columns", "Nenhuma coluna correspondente", "Aucune colonne correspondante", "کوئی مماثل کالم نہیں", "কোনো মিলে যাওয়া কলাম নেই"],
+    tblShowingColumns: ["当前显示 {shown} / {total} 列", "Showing {shown} / {total} columns", "Exibindo {shown} / {total} colunas", "Affichage de {shown} / {total} colonnes", "{shown} / {total} کالم دکھائے جا رہے ہیں", "{shown} / {total}টি কলাম দেখানো হচ্ছে"],
+    tblFieldCount: ["字段数", "Fields", "Campos", "Champs", "فیلڈز", "ক্ষেত্র"],
+  };
+  if (i18n && i18n.extend) {
+    var tblDict = {};
+    LOC.forEach(function (code) { tblDict[code] = {}; });
+    Object.keys(TABLE_TEXTS).forEach(function (key) {
+      LOC.forEach(function (code, idx) { tblDict[code][key] = TABLE_TEXTS[key][idx]; });
+    });
+    i18n.extend(tblDict);
+  }
+
   var listState = { keyword: "", module: "all" };
   var tableState = { page: 1, pageSize: 20, keyword: "", sortBy: "", sortDir: "desc" };
   var PREF_KEY = "hede_erp_table_prefs_v1";
+  var NUMERIC_RE = /^-?\d+(\.\d+)?$/;
 
   function loadPrefs() {
     try {
@@ -37,6 +64,36 @@
     var size = Number(prefs.pageSize);
     if (size === 20 || size === 50 || size === 100) tableState.pageSize = size;
   })();
+
+  // 列名没有词条时，显示更易读的标题式名称；原始列名仍保留在 tooltip / CSV 中。
+  function columnLabel(col) {
+    var raw = col && col.name ? String(col.name) : "";
+    var label = col && col.label ? String(col.label) : "";
+    if (label && label !== raw) return label;
+    var human = raw.replace(/_+$/g, "").replace(/_/g, " ").trim();
+    if (!human) return raw;
+    return human.replace(/\b[a-z]/g, function (ch) { return ch.toUpperCase(); });
+  }
+
+  function isNumericColumn(col) {
+    return /^(int|numeric|decimal|real|double|float|money|serial|smallserial|bigserial)/.test(String(col && col.udt || ""));
+  }
+
+  function isIntegerColumn(col) {
+    return /^(int|serial|smallserial|bigserial)/.test(String(col && col.udt || ""));
+  }
+
+  function isJsonColumn(col) {
+    return /^(json|jsonb)$/.test(String(col && col.udt || ""));
+  }
+
+  function isDateColumn(col) {
+    return String(col && col.udt || "") === "date";
+  }
+
+  function isTimestampColumn(col) {
+    return /^timestamp/.test(String(col && col.udt || ""));
+  }
 
   function csvCell(value) {
     if (value === null || value === undefined) return "";
@@ -75,6 +132,9 @@
         modules.push(seen[item.module]);
       }
       seen[item.module].count += 1;
+    });
+    modules.sort(function (a, b) {
+      return String(a.label || a.value).localeCompare(String(b.label || b.value));
     });
 
     var moduleOptions = [{ value: "all", label: t("allModules") }].concat(
@@ -157,8 +217,23 @@
   }
 
   // ==================== 单表记录浏览 ====================
-  function cellHtml(value) {
+  function displayValue(col, value) {
+    if (value === null || value === undefined) return "—";
+    if (typeof value === "object") return JSON.stringify(value, null, 2);
+    if (typeof value === "boolean") return value ? t("tblYes") : t("tblNo");
+    var text = String(value);
+    if (text === "") return "—";
+    if ((isTimestampColumn(col) || isDateColumn(col)) && /^\d{4}-\d{2}-\d{2}/.test(text)) {
+      try { return i18n.formatDateTime(text); } catch (error) { return text; }
+    }
+    return text;
+  }
+
+  function cellHtml(value, col) {
     if (value === null || value === undefined) return '<span class="cell-null">—</span>';
+    if (typeof value === "boolean") {
+      return '<span class="tag ' + (value ? "tag--ok" : "tag--muted") + '">' + esc(value ? t("tblYes") : t("tblNo")) + "</span>";
+    }
     if (typeof value === "object") {
       var json = JSON.stringify(value);
       return '<span class="cell-clip" title="' + esc(json) + '">' + esc(json) + "</span>";
@@ -166,7 +241,7 @@
     var text = String(value);
     if (text === "") return '<span class="cell-null">—</span>';
     var shown = text;
-    if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+    if ((isTimestampColumn(col) || isDateColumn(col)) && /^\d{4}-\d{2}-\d{2}/.test(text)) {
       try {
         shown = i18n.formatDateTime(text);
       } catch (error) {
@@ -200,11 +275,67 @@
     return active;
   }
 
-  function valueToInput(value) {
+  function localDateTimeText(date) {
+    var pad = function (n) { return n < 10 ? "0" + n : String(n); };
+    return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) + "T" +
+      pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
+  }
+
+  function valueToInput(col, value) {
     if (value === null || value === undefined) return "";
     if (typeof value === "boolean") return value ? "true" : "false";
-    if (typeof value === "object") return JSON.stringify(value);
-    return String(value);
+    if (typeof value === "object") return JSON.stringify(value, null, 2);
+    var text = String(value);
+    if (isDateColumn(col)) {
+      var dm = text.match(/^(\d{4}-\d{2}-\d{2})/);
+      return dm ? dm[1] : text;
+    }
+    if (isTimestampColumn(col)) {
+      if (col.udt === "timestamptz" || /Z$|[+-]\d{2}:?\d{2}$/.test(text)) {
+        var parsed = new Date(text);
+        if (!isNaN(parsed.getTime())) return localDateTimeText(parsed);
+      }
+      var tm = text.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?/);
+      if (tm) return tm[1] + "T" + tm[2] + ":" + (tm[3] || "00");
+    }
+    return text;
+  }
+
+  function fromInput(col, raw) {
+    if (isTimestampColumn(col)) {
+      if (col.udt === "timestamptz") {
+        var date = new Date(raw);
+        if (!isNaN(date.getTime())) return date.toISOString();
+      }
+      var normalized = raw.replace("T", " ");
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(normalized)) normalized += ":00";
+      return normalized;
+    }
+    return raw;
+  }
+
+  function openDetailModal(meta, row) {
+    var cols = (meta.columns || []).filter(function (c) { return c.name !== "del_flag"; });
+    var rowsHtml = cols.map(function (col) {
+      var value = row[col.name];
+      var text = displayValue(col, value);
+      var valueHtml = typeof value === "object" && value !== null
+        ? '<pre class="log-detail-json">' + esc(text) + "</pre>"
+        : '<strong>' + esc(text) + "</strong>";
+      return (
+        '<div class="detail-row">' +
+        '<div class="panel-note">' + esc(columnLabel(col)) +
+        ' <span class="field-hint mono">' + esc(col.name) + "</span></div>" +
+        valueHtml +
+        "</div>"
+      );
+    }).join("");
+    root.openModal({
+      title: t("tblDetailTitle", { table: meta.label || meta.table }),
+      size: "lg",
+      body: '<div class="detail-grid">' + rowsHtml + "</div>",
+      footer: [{ label: t("close"), onClick: function (h) { h.close(); } }],
+    });
   }
 
   function openRecordModal(meta, singlePk, row, onDone) {
@@ -216,41 +347,51 @@
       return true;
     });
     if (!columns.length) {
-      root.toast(t("noPrimaryKey"), "error");
+      root.toast(t("tblNoWritableColumns"), "error");
       return;
     }
 
     var fields = columns
       .map(function (col) {
         var id = "gf-" + col.name;
-        var value = isEdit ? valueToInput(row[col.name]) : "";
+        var value = isEdit ? valueToInput(col, row[col.name]) : "";
         var required = !col.nullable && !col.hasDefault && !col.isPk;
         var hint = "";
         var placeholder = "";
-        if (col.udt === "bool") {
-          hint = "";
-        } else if (!isEdit && col.isPk) {
+        if (!isEdit && col.isPk) {
           hint = t("pkAutoHint");
         } else if (col.nullable) {
           placeholder = t("formNullHint");
         }
-        var wide = /remark|desc|note|content|address/i.test(col.name) && col.udt !== "bool";
+        var wide = isJsonColumn(col) || (/remark|desc|note|content|address/i.test(col.name) && col.udt !== "bool");
         var control;
+        var attrs = ' id="' + esc(id) + '" autocomplete="off"';
         if (col.udt === "bool") {
           control =
-            '<select class="select" id="' + esc(id) + '">' +
+            '<select class="select"' + attrs + ">" +
             '<option value=""' + (value === "" ? " selected" : "") + ">" + esc(t("formNullHint")) + "</option>" +
-            '<option value="true"' + (value === "true" ? " selected" : "") + ">true</option>" +
-            '<option value="false"' + (value === "false" ? " selected" : "") + ">false</option>" +
+            '<option value="true"' + (value === "true" ? " selected" : "") + ">" + esc(t("tblYes")) + "</option>" +
+            '<option value="false"' + (value === "false" ? " selected" : "") + ">" + esc(t("tblNo")) + "</option>" +
             "</select>";
+        } else if (isJsonColumn(col)) {
+          control = '<textarea class="textarea mono" rows="4"' + attrs + ' placeholder="{ }">' + esc(value) + "</textarea>";
+        } else if (isDateColumn(col)) {
+          control = '<input class="input" type="date"' + attrs + ' value="' + esc(value) + '">';
+        } else if (isTimestampColumn(col)) {
+          control = '<input class="input" type="datetime-local" step="1"' + attrs + ' value="' + esc(value) + '">';
+        } else if (isNumericColumn(col)) {
+          control = '<input class="input" type="number" step="' + (isIntegerColumn(col) ? "1" : "any") + '"' + attrs + ' value="' + esc(value) + '"' + (placeholder ? ' placeholder="' + esc(placeholder) + '"' : "") + ">";
         } else if (wide) {
-          control = '<textarea class="textarea" id="' + esc(id) + '" placeholder="' + esc(placeholder) + '">' + esc(value) + "</textarea>";
+          control = '<textarea class="textarea" rows="3"' + attrs + (placeholder ? ' placeholder="' + esc(placeholder) + '"' : "") + ">" + esc(value) + "</textarea>";
         } else {
-          control = '<input class="input" id="' + esc(id) + '" value="' + esc(value) + '" placeholder="' + esc(placeholder) + '">';
+          var extra = "";
+          if (col.udt === "uuid") extra = ' placeholder="UUID"';
+          else if (placeholder) extra = ' placeholder="' + esc(placeholder) + '"';
+          control = '<input class="input"' + attrs + ' value="' + esc(value) + '"' + extra + ">";
         }
         return (
           '<label class="field-row' + (wide ? " field-row--full" : "") + '">' +
-          '<span class="field-label">' + esc(col.label || col.name) + (required ? '<span class="req">*</span>' : "") +
+          '<span class="field-label">' + esc(columnLabel(col)) + (required ? '<span class="req">*</span>' : "") +
           ' <span class="field-hint mono">' + esc(col.name) + "</span></span>" +
           control +
           (hint ? '<span class="field-hint">' + esc(hint) + "</span>" : "") +
@@ -285,15 +426,16 @@
               var input = h.body.querySelector('[id="gf-' + col.name + '"]');
               var raw = input ? String(input.value).trim() : "";
               var required = !col.nullable && !col.hasDefault && !col.isPk;
+              var label = columnLabel(col);
               if (raw === "") {
                 if (required) {
-                  errEl.textContent = t("requiredField", { field: col.label || col.name });
+                  errEl.textContent = t("requiredField", { field: label });
                   return;
                 }
                 if (isEdit) {
                   if (col.nullable) payload[col.name] = null;
                   else if (!col.hasDefault) {
-                    errEl.textContent = t("requiredField", { field: col.label || col.name });
+                    errEl.textContent = t("requiredField", { field: label });
                     return;
                   }
                   continue;
@@ -302,8 +444,41 @@
                 // - 自动生成主键 / 可空列 / 有默认值的列都交给数据库默认值
                 continue;
               }
-              if (col.udt === "bool") payload[col.name] = raw === "true";
-              else payload[col.name] = raw;
+              if (col.udt === "bool") {
+                payload[col.name] = raw === "true";
+              } else if (isJsonColumn(col)) {
+                try {
+                  JSON.parse(raw);
+                } catch (error) {
+                  errEl.textContent = t("tblInvalidJson", { field: label });
+                  return;
+                }
+                payload[col.name] = raw;
+              } else if (isNumericColumn(col)) {
+                if (isIntegerColumn(col) && !/^-?\d+$/.test(raw)) {
+                  errEl.textContent = t("tblInvalidInteger", { field: label });
+                  return;
+                }
+                if (!isIntegerColumn(col) && !NUMERIC_RE.test(raw)) {
+                  errEl.textContent = t("tblInvalidNumber", { field: label });
+                  return;
+                }
+                payload[col.name] = raw;
+              } else if (isDateColumn(col)) {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+                  errEl.textContent = t("tblInvalidDate", { field: label });
+                  return;
+                }
+                payload[col.name] = raw;
+              } else if (isTimestampColumn(col)) {
+                if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw)) {
+                  errEl.textContent = t("tblInvalidDate", { field: label });
+                  return;
+                }
+                payload[col.name] = fromInput(col, raw);
+              } else {
+                payload[col.name] = raw;
+              }
             }
             btn.disabled = true;
             try {
@@ -332,16 +507,27 @@
     currentCols.forEach(function (c) { picked[c.name] = true; });
     var listHtml = allCols.map(function (c) {
       var locked = c.isPk ? " disabled" : "";
+      var label = columnLabel(c);
       return (
-        '<label class="check-row"><input type="checkbox" class="col-toggle" value="' + esc(c.name) + '"' +
+        '<label class="check-row" data-col-row="1" data-search="' + esc((label + " " + c.name).toLowerCase()) + '">' +
+        '<input type="checkbox" class="col-toggle" value="' + esc(c.name) + '"' +
         (picked[c.name] || c.isPk ? " checked" : "") + locked + ">" +
-        "<span>" + esc(c.label || c.name) + ' <span class="field-hint mono">' + esc(c.name) + "</span></span></label>"
+        "<span>" + esc(label) + ' <span class="field-hint mono">' + esc(c.name) + "</span></span></label>"
       );
     }).join("");
-    root.openModal({
+    var modal = root.openModal({
       title: t("columns") + " · " + (meta.label || meta.table),
       size: "md",
-      body: '<div class="check-list">' + listHtml + "</div>",
+      body:
+        '<div class="toolbar toolbar--compact">' +
+        '<input class="input input--search input--sm" id="col-search" placeholder="' + esc(t("tblSearchColumns")) + '">' +
+        '<div class="toolbar-group">' +
+        '<button type="button" class="btn btn--sm" id="col-select-all">' + esc(t("selectAll")) + "</button>" +
+        '<button type="button" class="btn btn--sm" id="col-clear-all">' + esc(t("tblClearSelection")) + "</button>" +
+        '<span class="panel-note" id="col-count"></span>' +
+        "</div></div>" +
+        '<div class="check-list" id="col-list">' + listHtml + "</div>" +
+        '<p class="search-empty" id="col-empty" style="display:none">' + esc(t("tblNoMatchedColumns")) + "</p>",
       footer: [
         { label: t("cancel"), onClick: function (h) { h.close(); } },
         {
@@ -372,6 +558,42 @@
         },
       ],
     });
+    var countEl = modal.body.querySelector("#col-count");
+    var searchEl = modal.body.querySelector("#col-search");
+    var emptyEl = modal.body.querySelector("#col-empty");
+    var refreshCount = function () {
+      var checked = modal.body.querySelectorAll(".col-toggle:checked").length;
+      if (countEl) countEl.textContent = t("tblSelectedCount", { n: checked });
+    };
+    var applyFilter = function () {
+      var kw = String(searchEl && searchEl.value || "").trim().toLowerCase();
+      var visible = 0;
+      Array.prototype.forEach.call(modal.body.querySelectorAll("[data-col-row]"), function (row) {
+        var hit = !kw || String(row.getAttribute("data-search") || "").indexOf(kw) >= 0;
+        row.style.display = hit ? "" : "none";
+        if (hit) visible += 1;
+      });
+      if (emptyEl) emptyEl.style.display = visible ? "none" : "";
+    };
+    if (searchEl) searchEl.addEventListener("input", applyFilter);
+    var selectAllBtn = modal.body.querySelector("#col-select-all");
+    if (selectAllBtn) {
+      selectAllBtn.addEventListener("click", function () {
+        Array.prototype.forEach.call(modal.body.querySelectorAll(".col-toggle:not(:disabled)"), function (input) { input.checked = true; });
+        refreshCount();
+      });
+    }
+    var clearBtn = modal.body.querySelector("#col-clear-all");
+    if (clearBtn) {
+      clearBtn.addEventListener("click", function () {
+        Array.prototype.forEach.call(modal.body.querySelectorAll(".col-toggle:not(:disabled)"), function (input) { input.checked = false; });
+        refreshCount();
+      });
+    }
+    Array.prototype.forEach.call(modal.body.querySelectorAll(".col-toggle"), function (input) {
+      input.addEventListener("change", refreshCount);
+    });
+    refreshCount();
   }
 
   async function exportCsv(tableName, meta, cols) {
@@ -397,7 +619,8 @@
       root.toast(t("exportEmpty"), "error");
       return;
     }
-    var lines = [cols.map(function (c) { return csvCell(c.label || c.name); }).join(",")];
+    // CSV 表头保留数据库列名，便于下游系统直接识别字段。
+    var lines = [cols.map(function (c) { return csvCell(c.name); }).join(",")];
     allRows.forEach(function (row) {
       lines.push(cols.map(function (c) { return csvCell(row[c.name]); }).join(","));
     });
@@ -439,6 +662,7 @@
     var reload = function () { return renderTable(container, route, componentTable); };
 
     var cols = visibleColumns(meta, items, tableName);
+    var allVisibleCols = (meta.columns || []).filter(function (c) { return c.name !== "del_flag"; });
     var sortArrow = function (name) {
       if (tableState.sortBy !== name) return "";
       return tableState.sortDir === "asc" ? " ▲" : " ▼";
@@ -447,14 +671,16 @@
       ? '<th class="select-cell"><input type="checkbox" id="table-select-all" aria-label="' + esc(t("selectAll")) + '"></th>'
       : "";
     var headCols = selectTh + cols.map(function (c) {
-      return '<th class="sortable" data-sort="' + esc(c.name) + '" title="' + esc(c.name) + '">' +
-        esc(c.label || c.name) + sortArrow(c.name) + "</th>";
+      var label = columnLabel(c);
+      return '<th class="sortable' + (isNumericColumn(c) ? " num" : "") + '" data-sort="' + esc(c.name) + '" title="' + esc(c.name) + '">' +
+        esc(label) + sortArrow(c.name) + "</th>";
     }).join("");
     var rowsHtml = items
       .map(function (row) {
         var cells = cols
           .map(function (c) {
-            return "<td>" + cellHtml(row[c.name]) + "</td>";
+            var cls = isNumericColumn(c) ? ' class="num"' : "";
+            return "<td" + cls + ">" + cellHtml(row[c.name], c) + "</td>";
           })
           .join("");
         var actions = "";
@@ -464,6 +690,7 @@
           selectTd = '<td class="select-cell"><input type="checkbox" class="table-row-check" data-id="' + esc(id) + '"></td>';
           actions =
             '<td class="actions-cell">' +
+            '<button type="button" class="btn-link" data-act="detail" data-id="' + esc(id) + '">' + esc(t("detail")) + "</button>" +
             '<button type="button" class="btn-link" data-act="edit" data-id="' + esc(id) + '">' + esc(t("editRecord")) + "</button>" +
             '<button type="button" class="btn-link btn-link--danger" data-act="delete" data-id="' + esc(id) + '">' + esc(t("deleteRecord")) + "</button>" +
             "</td>";
@@ -504,6 +731,7 @@
       (singlePk ? '<button type="button" class="btn btn-link--danger" id="btn-batch-delete" disabled>' + esc(t("batchDelete")) + "</button>" : "") +
       "</div>" +
       '<div class="toolbar-group">' +
+      '<span class="panel-note" id="table-cols-note">' + esc(t("tblShowingColumns", { shown: cols.length, total: allVisibleCols.length })) + "</span>" +
       '<label class="panel-note">' + esc(t("pageSize")) + ' <select class="select select--sm" id="table-page-size">' + sizeOptions + "</select></label>" +
       '<span class="panel-note">' + esc(t("totalRecords", { n: total })) + "</span>" +
       "</div>" +
@@ -647,7 +875,12 @@
         var id = button.getAttribute("data-id");
         var row = byId[String(id)];
         if (!row) return;
-        if (button.getAttribute("data-act") === "edit") {
+        var act = button.getAttribute("data-act");
+        if (act === "detail") {
+          openDetailModal(meta, row);
+          return;
+        }
+        if (act === "edit") {
           openRecordModal(meta, singlePk, row, reload);
           return;
         }

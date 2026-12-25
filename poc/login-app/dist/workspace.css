@@ -1866,3 +1866,72 @@ td.actions-cell .btn-link + .btn-link {
     display: none;
   }
 }
+
+/* ==================== Day 183：元数据表格详情 / 列筛选 / RTL ==================== */
+.toolbar--compact {
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.input--sm {
+  height: 34px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.detail-row {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.detail-row strong {
+  display: block;
+  margin-top: 4px;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.detail-row .log-detail-json {
+  margin-top: 6px;
+  max-height: 140px;
+}
+
+[dir="rtl"] .table-wrap table,
+[dir="rtl"] .field-row,
+[dir="rtl"] .check-row,
+[dir="rtl"] .detail-row,
+[dir="rtl"] .page-head,
+[dir="rtl"] .search-empty,
+[dir="rtl"] .empty {
+  text-align: right;
+}
+
+[dir="rtl"] .field-hint,
+[dir="rtl"] .cell-clip {
+  text-align: right;
+}
+
+[dir="rtl"] .actions-cell {
+  white-space: nowrap;
+}
+
+[dir="rtl"] .modal-head,
+[dir="rtl"] .modal-foot,
+[dir="rtl"] .panel-head,
+[dir="rtl"] .toolbar {
+  direction: rtl;
+}
+
+[dir="rtl"] .modal-close {
+  margin-inline-start: auto;
+  margin-inline-end: 0;
+}

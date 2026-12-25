@@ -169,7 +169,18 @@ pub async fn maybe(
     query: &str,
     body: &Value,
 ) -> Option<ApiResult<Value>> {
-    let rest = path.strip_prefix("/api/v1/system/")?;
+    let rest_owned: String;
+    let rest = if let Some(r) = path.strip_prefix("/api/v1/system/") {
+        r
+    } else if path == "/api/v1/app/notice/latest" {
+        rest_owned = "app/notice/latest".to_string();
+        rest_owned.as_str()
+    } else if path == "/api/v1/app/agreement/agreed" {
+        rest_owned = "app/agreement/agreed".to_string();
+        rest_owned.as_str()
+    } else {
+        return None;
+    };
     let segs: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
     let mut conn = match state.pool.acquire().await {
         Ok(c) => c,
@@ -272,6 +283,22 @@ pub async fn maybe(
         ("PUT", ["dict", "type"]) => dict_type_update(&mut conn, auth, body).await,
         ("DELETE", ["dict", "type", ids]) => dict_type_delete(&mut conn, auth, ids).await,
         ("GET", ["dict", "type", id]) => dict_type_get(&mut conn, auth, id).await,
+        ("GET", ["config", "list"]) => config_list(&mut conn, auth, query).await,
+        ("POST", ["config", "export"]) => config_export(&mut conn, auth, query).await,
+        ("GET", ["config", "configKey", key]) => config_get_by_key(&mut conn, auth, key).await,
+        ("PUT", ["config", "updateByKey"]) => config_update_by_key(&mut conn, auth, body).await,
+        ("DELETE", ["config", "refreshCache"]) => config_refresh(&mut conn, auth).await,
+        ("POST", ["config"]) => config_create(&mut conn, auth, body).await,
+        ("PUT", ["config"]) => config_update(&mut conn, auth, body).await,
+        ("DELETE", ["config", ids]) => config_delete(&mut conn, auth, ids).await,
+        ("GET", ["config", id]) => config_get(&mut conn, auth, id).await,
+        ("GET", ["notice", "list"]) => notice_list(&mut conn, auth, query).await,
+        ("POST", ["notice"]) => notice_create(&mut conn, auth, body).await,
+        ("PUT", ["notice"]) => notice_update(&mut conn, auth, body).await,
+        ("DELETE", ["notice", ids]) => notice_delete(&mut conn, auth, ids).await,
+        ("GET", ["notice", id]) => notice_get(&mut conn, auth, id).await,
+        ("GET", ["app", "notice", "latest"]) => app_notice_latest(&mut conn, auth).await,
+        ("GET", ["app", "agreement", "agreed"]) => app_agreement_agreed(&mut conn, auth, query).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -1976,4 +2003,220 @@ async fn dict_data_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids
         deleted += n as i64;
     }
     Ok(json!({"deleted": deleted}))
+}
+
+
+fn config_json(x: &Value) -> Value {
+    json!({
+        "configId": x.get("config_id"), "tenantId": x.get("tenant_id"), "configName": x.get("config_name"),
+        "configKey": x.get("config_key"), "configValue": x.get("config_value"), "configType": x.get("config_type"),
+        "createTime": x.get("create_time"), "remark": x.get("remark")
+    })
+}
+
+async fn config_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT config_id, tenant_id, config_name, config_key, config_value, config_type, create_time, remark FROM sys_config WHERE tenant_id=$1 AND config_id=CAST($2 AS bigint) LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(id.to_string())]).await?;
+    Ok(r.map(|x| config_json(&x)))
+}
+
+async fn config_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: &str) -> Result<Value, ApiError> {
+    let id: i64 = id.parse().map_err(|_| not_found())?;
+    match config_row(conn, auth, id).await? { Some(v) => Ok(v), None => Err(not_found()) }
+}
+
+async fn config_get_by_key(conn: &mut sqlx::PgConnection, auth: &AuthContext, key: &str) -> Result<Value, ApiError> {
+    let key = percent_decode(key);
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT config_id, tenant_id, config_name, config_key, config_value, config_type, create_time, remark FROM sys_config WHERE tenant_id=$1 AND config_key=$2 LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&key)]).await?;
+    match r { Some(x) => Ok(config_json(&x)), None => Err(not_found()) }
+}
+
+fn config_where(auth: &AuthContext, query: &str) -> String {
+    let mut w = format!("WHERE tenant_id='{}'", auth.tenant_id.replace('\'', "''"));
+    for (k, col) in [("configName", "config_name"), ("configKey", "config_key"), ("configValue", "config_value")] {
+        let v = qp(query, k);
+        if !v.is_empty() { w.push_str(&format!(" AND {col} ILIKE '%{}%'", v.replace('\'', "''"))); }
+    }
+    let ct = qp(query, "configType"); if !ct.is_empty() { w.push_str(&format!(" AND config_type='{}'", ct.replace('\'', "''"))); }
+    w
+}
+
+async fn config_list_rows(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<(Vec<Value>, i64, i64, i64), ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let w = config_where(auth, query);
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_config {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT config_id, tenant_id, config_name, config_key, config_value, config_type, create_time, remark FROM sys_config {} ORDER BY config_id LIMIT {s} OFFSET {offset}) t", w), &[]).await?;
+    Ok((list.iter().map(config_json).collect(), total, p, s))
+}
+
+async fn config_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (items, total, p, s) = config_list_rows(conn, auth, query).await?;
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn config_export(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kept: Vec<&str> = query.split('&').filter(|p| !p.starts_with("pageNum=") && !p.starts_with("pageSize=") && !p.is_empty()).collect();
+    let (items, _t, _, _) = config_list_rows(conn, auth, &format!("{}&pageSize=1000&pageNum=1", kept.join("&"))).await?;
+    Ok(json!({"fileName": "config_export.json", "contentType": "application/json", "total": items.len(), "rows": items, "columns": ["configId","configName","configKey","configValue","configType","remark","createTime"]}))
+}
+
+fn valid_config_key(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+}
+
+async fn config_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let name = b_str(body, &["configName", "config_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let key = b_str(body, &["configKey", "config_key"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if name.is_empty() { return Err(bad("configName 不能为空")); }
+    if !valid_config_key(&key) { return Err(bad("configKey 不能为空且仅允许字母、数字、点、下划线、横线（≤100）")); }
+    let val = b_str(body, &["configValue", "config_value"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if val.is_empty() { return Err(bad("configValue 不能为空")); }
+    let ct = b_flag(body, &["configType", "config_type"], "N").to_uppercase();
+    if ct != "Y" && ct != "N" { return Err(bad("configType 仅支持 Y / N")); }
+    if count(conn, "SELECT COUNT(*) FROM sys_config WHERE tenant_id=$1 AND config_key=$2", &[util::opt(&auth.tenant_id), util::opt(&key)]).await > 0 { return Err(bad("参数键名已存在")); }
+    let remark = b_str(body, &["remark"]).unwrap_or_default();
+    let id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(config_id),0)+1 FROM sys_config").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_config(config_id, tenant_id, config_name, config_key, config_value, config_type, create_by, create_time, update_by, update_time, remark) VALUES ($1,$2,$3,$4,$5,$6,$7,now(),$7,now(),$8)")
+        .bind(id).bind(&auth.tenant_id).bind(&name).bind(&key).bind(&val).bind(&ct).bind(auth.user_id).bind(&remark)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"configId": id}))
+}
+
+async fn config_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["configId", "config_id"]).ok_or_else(|| bad("configId 不能为空"))?;
+    let Some(cur) = config_row(conn, auth, id).await? else { return Err(not_found()); };
+    let name = b_str(body, &["configName", "config_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let key = b_str(body, &["configKey", "config_key"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(k) = &key {
+        if !valid_config_key(k) { return Err(bad("configKey 格式不正确")); }
+        if k != cur.get("configKey").and_then(Value::as_str).unwrap_or("") && count(conn, "SELECT COUNT(*) FROM sys_config WHERE tenant_id=$1 AND config_key=$2", &[util::opt(&auth.tenant_id), util::opt(k)]).await > 0 {
+            return Err(bad("参数键名已存在"));
+        }
+    }
+    let val = b_str(body, &["configValue", "config_value"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let ct = if body.get("configType").is_some() || body.get("config_type").is_some() { let v = b_flag(body, &["configType", "config_type"], "N").to_uppercase(); if v != "Y" && v != "N" { return Err(bad("configType 仅支持 Y / N")); } Some(v) } else { None };
+    let remark = b_str(body, &["remark"]);
+    sqlx::query("UPDATE sys_config SET config_name=COALESCE($1,config_name), config_key=COALESCE($2,config_key), config_value=COALESCE($3,config_value), config_type=COALESCE($4,config_type), remark=COALESCE($5,remark), update_by=$6, update_time=now() WHERE tenant_id=$7 AND config_id=$8")
+        .bind(&name).bind(&key).bind(&val).bind(&ct).bind(&remark).bind(auth.user_id).bind(&auth.tenant_id).bind(id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn config_update_by_key(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let key = b_str(body, &["configKey", "config_key"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if !valid_config_key(&key) { return Err(bad("configKey 不能为空")); }
+    let val = b_str(body, &["configValue", "config_value"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if val.is_empty() { return Err(bad("configValue 不能为空")); }
+    let n = sqlx::query("UPDATE sys_config SET config_value=$1, update_by=$2, update_time=now() WHERE tenant_id=$3 AND config_key=$4")
+        .bind(&val).bind(auth.user_id).bind(&auth.tenant_id).bind(&key).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+    if n == 0 { return Err(not_found()); }
+    Ok(Value::Null)
+}
+
+async fn config_refresh(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let _ = count(conn, "SELECT COUNT(*) FROM sys_config WHERE tenant_id=$1", &[util::opt(&auth.tenant_id)]).await;
+    Ok(json!({"refreshed": true}))
+}
+
+async fn config_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("参数ID无效")); }
+    let mut deleted = 0i64;
+    for id in &list {
+        let n = sqlx::query("DELETE FROM sys_config WHERE tenant_id=$1 AND config_id=$2").bind(&auth.tenant_id).bind(*id).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+fn notice_json(x: &Value) -> Value {
+    json!({
+        "noticeId": x.get("notice_id"), "tenantId": x.get("tenant_id"), "noticeTitle": x.get("notice_title"),
+        "noticeType": x.get("notice_type"), "noticeContent": x.get("notice_content"), "status": x.get("status"),
+        "createTime": x.get("create_time"), "remark": x.get("remark")
+    })
+}
+
+const NOTICE_SELECT: &str = "SELECT notice_id, tenant_id, notice_title, notice_type, convert_from(COALESCE(notice_content,''::bytea),'UTF8') AS notice_content, status, create_time, remark FROM sys_notice";
+
+async fn notice_row(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, &format!("SELECT row_to_json(t)::text FROM ({} WHERE tenant_id=$1 AND notice_id=CAST($2 AS bigint) LIMIT 1) t", NOTICE_SELECT), &[util::opt(&auth.tenant_id), util::opt(id.to_string())]).await?;
+    Ok(r.map(|x| notice_json(&x)))
+}
+
+async fn notice_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, id: &str) -> Result<Value, ApiError> {
+    let id: i64 = id.parse().map_err(|_| not_found())?;
+    match notice_row(conn, auth, id).await? { Some(v) => Ok(v), None => Err(not_found()) }
+}
+
+async fn notice_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let (p, s) = page(query); let offset = (p - 1) * s;
+    let mut w = format!("WHERE tenant_id='{}'", auth.tenant_id.replace('\'', "''"));
+    let kw = qp(query, "noticeTitle"); if !kw.is_empty() { w.push_str(&format!(" AND notice_title ILIKE '%{}%'", kw.replace('\'', "''"))); }
+    let nt = qp(query, "noticeType"); if !nt.is_empty() { w.push_str(&format!(" AND notice_type='{}'", nt.replace('\'', "''"))); }
+    let stf = qp(query, "status"); if !stf.is_empty() { w.push_str(&format!(" AND status='{}'", stf.replace('\'', "''"))); }
+    let total = count(conn, &format!("SELECT COUNT(*) FROM sys_notice {}", w), &[]).await;
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM ({} {} ORDER BY notice_id DESC LIMIT {s} OFFSET {offset}) t", NOTICE_SELECT, w), &[]).await?;
+    let items: Vec<Value> = list.iter().map(notice_json).collect();
+    Ok(json!({"items": items, "total": total, "pageNum": p, "pageSize": s}))
+}
+
+async fn notice_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let title = b_str(body, &["noticeTitle", "notice_title"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if title.is_empty() { return Err(bad("noticeTitle 不能为空")); }
+    if title.chars().count() > 100 { return Err(bad("noticeTitle 不能超过100个字符")); }
+    let ntype = b_str(body, &["noticeType", "notice_type"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    if ntype.is_empty() { return Err(bad("noticeType 不能为空")); }
+    let content = b_str(body, &["noticeContent", "notice_content"]).unwrap_or_default();
+    let status = b_flag(body, &["status"], "0");
+    if status != "0" && status != "1" { return Err(bad("公告状态仅支持 0 正常 / 1 关闭")); }
+    let remark = b_str(body, &["remark"]).unwrap_or_default();
+    let id: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(notice_id),0)+1 FROM sys_notice").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_notice(notice_id, tenant_id, notice_title, notice_type, notice_content, status, create_by, create_time, update_by, update_time, remark) VALUES ($1,$2,$3,$4,convert_to($5,'UTF8'),$6,$7,now(),$7,now(),$8)")
+        .bind(id).bind(&auth.tenant_id).bind(&title).bind(&ntype).bind(&content).bind(&status).bind(auth.user_id).bind(&remark)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"noticeId": id}))
+}
+
+async fn notice_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let id = b_i64(body, &["noticeId", "notice_id"]).ok_or_else(|| bad("noticeId 不能为空"))?;
+    if notice_row(conn, auth, id).await?.is_none() { return Err(not_found()); }
+    let title = b_str(body, &["noticeTitle", "notice_title"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(t) = &title { if t.chars().count() > 100 { return Err(bad("noticeTitle 不能超过100个字符")); } }
+    let ntype = b_str(body, &["noticeType", "notice_type"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let has_content = body.get("noticeContent").is_some() || body.get("notice_content").is_some();
+    let content = b_str(body, &["noticeContent", "notice_content"]);
+    let status = if body.get("status").is_some() { let s = b_flag(body, &["status"], "0"); if s != "0" && s != "1" { return Err(bad("公告状态仅支持 0 正常 / 1 关闭")); } Some(s) } else { None };
+    let remark = b_str(body, &["remark"]);
+    sqlx::query("UPDATE sys_notice SET notice_title=COALESCE($1,notice_title), notice_type=COALESCE($2,notice_type), notice_content=CASE WHEN $3 THEN convert_to(COALESCE($4,''),'UTF8') ELSE notice_content END, status=COALESCE($5,status), remark=COALESCE($6,remark), update_by=$7, update_time=now() WHERE tenant_id=$8 AND notice_id=$9")
+        .bind(&title).bind(&ntype).bind(has_content).bind(&content).bind(&status).bind(&remark).bind(auth.user_id).bind(&auth.tenant_id).bind(id)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(Value::Null)
+}
+
+async fn notice_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("公告ID无效")); }
+    let mut deleted = 0i64;
+    for id in &list {
+        let n = sqlx::query("DELETE FROM sys_notice WHERE tenant_id=$1 AND notice_id=$2").bind(&auth.tenant_id).bind(*id).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+async fn app_notice_latest(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let r = util::one(conn, &format!("SELECT row_to_json(t)::text FROM ({} WHERE tenant_id=$1 AND status='0' ORDER BY notice_id DESC LIMIT 1) t", NOTICE_SELECT), &[util::opt(&auth.tenant_id)]).await?;
+    Ok(r.map(|x| notice_json(&x)).unwrap_or(Value::Null))
+}
+
+async fn app_agreement_agreed(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let key = qp(query, "agreementKey");
+    let mut w = format!("WHERE tenant_id='{}' AND user_id={} AND COALESCE(del_flag,'0')='0'", auth.tenant_id.replace('\'', "''"), auth.user_id);
+    if !key.is_empty() { w.push_str(&format!(" AND agreement_key='{}'", key.replace('\'', "''"))); }
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT id, tenant_id, user_id, agreement_key, agreement_version, agree_time, remark FROM app_user_agreement {} ORDER BY agree_time DESC NULLS LAST, id DESC) t", w), &[]).await?;
+    let items: Vec<Value> = list.iter().map(|x| json!({
+        "id": x.get("id"), "agreementKey": x.get("agreement_key"), "agreementVersion": x.get("agreement_version"),
+        "agreeTime": x.get("agree_time"), "remark": x.get("remark")
+    })).collect();
+    Ok(Value::Array(items))
 }

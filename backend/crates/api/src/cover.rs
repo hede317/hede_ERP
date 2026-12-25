@@ -96,7 +96,10 @@ pub async fn dispatch(
             return result;
         }
     }
-    if path.starts_with("/api/v1/system/") {
+    if path.starts_with("/api/v1/system/")
+        || path == "/api/v1/app/notice/latest"
+        || path == "/api/v1/app/agreement/agreed"
+    {
         if let Some(result) =
             crate::system_core::maybe(&state, &auth, method.as_str(), &path, &query, &body).await
         {

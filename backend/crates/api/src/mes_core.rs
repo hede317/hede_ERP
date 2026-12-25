@@ -569,6 +569,8 @@ pub async fn maybe(
         "label" => Some(label_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "lt" => Some(lt_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         "ncr" => Some(ncr_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "release" => Some(release_handle(&mut conn, auth, method, &segs[1..], query, body).await),
+        "sop" => Some(sop_handle(&mut conn, auth, method, &segs[1..], query, body).await),
         _ => None,
     }
 }
@@ -4727,6 +4729,456 @@ async fn ncr_handle(
             if method == "DELETE" {
                 return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
             }
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+async fn release_children(conn: &mut sqlx::PgConnection, tenant: &str, pid: i64) -> Result<Value, ApiError> {
+    let p = util::opt(tenant); let id = util::opt(&pid);
+    let configs = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM mes_release_pkg_config WHERE tenant_id=$1 AND package_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY config_group, sort_order, config_id) t", &[p.clone(), id.clone()]).await?;
+    let firmware = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM mes_release_pkg_firmware WHERE tenant_id=$1 AND package_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sort_order, mapping_id) t", &[p.clone(), id.clone()]).await?;
+    let bom = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM mes_release_pkg_bom_item WHERE tenant_id=$1 AND package_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY sort_order, item_id) t", &[p, id]).await?;
+    Ok(json!({ "configs": configs, "firmware": firmware, "bomItems": bom }))
+}
+
+fn validate_release_children(body: &Value) -> Result<(), ApiError> {
+    if let Some(arr) = body.get("configs").and_then(Value::as_array) {
+        for c in arr {
+            if obj_str(c, &["configGroup","config_group"]).is_none() || obj_str(c, &["configKey","config_key"]).is_none() {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "config missing configGroup or configKey"));
+            }
+        }
+    }
+    if let Some(arr) = body.get("firmware").and_then(Value::as_array) {
+        for f in arr {
+            if obj_i64(f, &["firmwareId","firmware_id"]).is_none() {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "firmware missing firmwareId"));
+            }
+        }
+    }
+    if let Some(arr) = body.get("bomItems").or_else(|| body.get("bom_items")).and_then(Value::as_array) {
+        for b in arr {
+            if obj_str(b, &["actionType","action_type"]).is_none() {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "bom item missing actionType"));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn release_save_children(conn: &mut sqlx::PgConnection, auth: &AuthContext, pid: i64, body: &Value) -> Result<(), ApiError> {
+    if let Some(arr) = body.get("configs").and_then(Value::as_array) {
+        sqlx::query("DELETE FROM mes_release_pkg_config WHERE tenant_id=$1 AND package_id=$2").bind(&auth.tenant_id).bind(pid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        let cols = load_cols(conn, "mes_release_pkg_config").await?;
+        for (i, c) in arr.iter().enumerate() {
+            let group = obj_str(c, &["configGroup","config_group"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "config missing configGroup"))?;
+            let key = obj_str(c, &["configKey","config_key"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "config missing configKey"))?;
+            insert_row(conn, auth, "mes_release_pkg_config", "config_id", &cols, &json!({
+                "configId": obj_i64(c, &["configId","config_id"]), "packageId": pid, "configGroup": group, "configKey": key,
+                "configValue": c.get("configValue").or_else(|| c.get("config_value")).and_then(Value::as_str),
+                "configType": obj_str(c, &["configType","config_type"]).unwrap_or_else(|| "STRING".into()),
+                "processId": obj_i64(c, &["processId","process_id"]), "processCode": obj_str(c, &["processCode","process_code"]),
+                "sortOrder": obj_i64(c, &["sortOrder","sort_order"]).unwrap_or(i as i64), "remark": obj_str(c, &["remark"])
+            })).await?;
+        }
+    }
+    if let Some(arr) = body.get("firmware").and_then(Value::as_array) {
+        sqlx::query("DELETE FROM mes_release_pkg_firmware WHERE tenant_id=$1 AND package_id=$2").bind(&auth.tenant_id).bind(pid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        let cols = load_cols(conn, "mes_release_pkg_firmware").await?;
+        let fcols = load_cols(conn, "mes_firmware").await?;
+        for (i, f) in arr.iter().enumerate() {
+            let fid = obj_i64(f, &["firmwareId","firmware_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "firmware missing firmwareId"))?;
+            let fw = fetch_pk(conn, "mes_firmware", "firmware_id", &fcols, &fid.to_string(), &auth.tenant_id).await?;
+            insert_row(conn, auth, "mes_release_pkg_firmware", "mapping_id", &cols, &json!({
+                "mappingId": obj_i64(f, &["mappingId","mapping_id"]), "packageId": pid, "routingStepId": obj_i64(f, &["routingStepId","routing_step_id"]),
+                "processId": obj_i64(f, &["processId","process_id"]), "processCode": obj_str(f, &["processCode","process_code"]), "processName": obj_str(f, &["processName","process_name"]),
+                "pcbaMaterialId": obj_i64(f, &["pcbaMaterialId","pcba_material_id"]), "pcbaMaterialCode": obj_str(f, &["pcbaMaterialCode","pcba_material_code"]), "pcbaMaterialName": obj_str(f, &["pcbaMaterialName","pcba_material_name"]),
+                "firmwareId": fid, "firmwareCode": obj_str(f, &["firmwareCode","firmware_code"]).or_else(|| fw.as_ref().and_then(|x| x.get("firmware_code")).and_then(Value::as_str).map(String::from)),
+                "firmwareName": obj_str(f, &["firmwareName","firmware_name"]).or_else(|| fw.as_ref().and_then(|x| x.get("firmware_name")).and_then(Value::as_str).map(String::from)),
+                "firmwareVersion": obj_str(f, &["firmwareVersion","firmware_version"]).or_else(|| fw.as_ref().and_then(|x| x.get("version")).and_then(Value::as_str).map(String::from)),
+                "sortOrder": obj_i64(f, &["sortOrder","sort_order"]).unwrap_or(i as i64), "remark": obj_str(f, &["remark"])
+            })).await?;
+        }
+    }
+    if let Some(arr) = body.get("bomItems").or_else(|| body.get("bom_items")).and_then(Value::as_array) {
+        sqlx::query("DELETE FROM mes_release_pkg_bom_item WHERE tenant_id=$1 AND package_id=$2").bind(&auth.tenant_id).bind(pid).execute(&mut *conn).await.map_err(ApiError::from)?;
+        let cols = load_cols(conn, "mes_release_pkg_bom_item").await?;
+        for (i, b) in arr.iter().enumerate() {
+            let action = obj_str(b, &["actionType","action_type"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "bom item missing actionType"))?;
+            insert_row(conn, auth, "mes_release_pkg_bom_item", "item_id", &cols, &json!({
+                "itemId": obj_i64(b, &["itemId","item_id"]), "packageId": pid, "actionType": action,
+                "childMaterialId": obj_i64(b, &["childMaterialId","child_material_id"]), "childMaterialCode": obj_str(b, &["childMaterialCode","child_material_code"]), "childMaterialName": obj_str(b, &["childMaterialName","child_material_name"]),
+                "bomDetailId": obj_i64(b, &["bomDetailId","bom_detail_id"]), "targetMaterialId": obj_i64(b, &["targetMaterialId","target_material_id"]),
+                "targetMaterialCode": obj_str(b, &["targetMaterialCode","target_material_code"]), "targetMaterialName": obj_str(b, &["targetMaterialName","target_material_name"]),
+                "quantityPerParent": b.get("quantityPerParent").or_else(|| b.get("quantity_per_parent")).cloned(),
+                "sortOrder": obj_i64(b, &["sortOrder","sort_order"]).unwrap_or(i as i64), "remark": obj_str(b, &["remark"])
+            })).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn release_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    if segs.first().copied().unwrap_or("") != "package" { return Err(util::not_found(Locale::Zh, "bill.not_found")); }
+    let segs = &segs[1..];
+    let table = "mes_release_package"; let pk = "package_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.first().copied().unwrap_or("");
+    if method == "GET" && first == "list" {
+        let data = list_rows(conn, table, pk, &cols, query, &["package_code", "material_code", "material_name", "client_name", "customer_product_code", "version"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "list-by-client-material" {
+        let data = list_rows(conn, table, pk, &cols, query, &["package_code", "material_code", "version"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if method == "GET" && first == "flows" {
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT select_flow_id AS flow_id, COUNT(*)::bigint AS package_count FROM mes_release_package WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND select_flow_id IS NOT NULL GROUP BY select_flow_id ORDER BY select_flow_id) t", &[util::opt(&auth.tenant_id)]).await?;
+        let n = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+    }
+    if method == "GET" && first == "match" {
+        let cid = qp(query, "clientId"); let mid = qp(query, "materialId");
+        if cid.is_empty() || mid.is_empty() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing clientId or materialId")); }
+        let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM mes_release_package WHERE tenant_id=$1 AND client_id=CAST($2 AS bigint) AND material_id=CAST($3 AS bigint) AND COALESCE(del_flag,'0')='0' AND status='APPROVED' ORDER BY CASE WHEN is_default='t' THEN 0 ELSE 1 END, publish_time DESC NULLS LAST, package_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&cid), util::opt(&mid)]).await?;
+        let pkg = items.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let pid = pkg.get("package_id").and_then(util::value_as_i64).unwrap_or(0);
+        let ch = release_children(conn, &auth.tenant_id, pid).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "package": pkg, "configs": ch["configs"], "firmware": ch["firmware"], "bomItems": ch["bomItems"] }))));
+    }
+    if method == "POST" && first == "submit" && segs.len() == 2 {
+        let id = segs[1];
+        let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let st = cur.get("status").and_then(Value::as_str).unwrap_or("");
+        if st == "SUBMITTED" { return Ok(Json(ApiEnvelope::ok(cur))); }
+        if st != "DRAFT" && st != "REJECTED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "package not submittable")); }
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &json!({ "status": "SUBMITTED" })).await?)));
+    }
+    if method == "PUT" && first == "approve" && segs.len() == 2 {
+        let id = segs[1];
+        let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if cur.get("status").and_then(Value::as_str) != Some("SUBMITTED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "package not SUBMITTED")); }
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &json!({ "status": "APPROVED", "publishedBy": auth.user_id, "publishTime": "__NOW__", "remark": obj_str(body, &["remark"]).or_else(|| cur.get("remark").and_then(Value::as_str).map(String::from)) })).await?)));
+    }
+    if method == "PUT" && first == "reject" && segs.len() == 2 {
+        let id = segs[1];
+        let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if cur.get("status").and_then(Value::as_str) != Some("SUBMITTED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "package not SUBMITTED")); }
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &json!({ "status": "REJECTED", "remark": obj_str(body, &["reason","remark"]).or_else(|| cur.get("remark").and_then(Value::as_str).map(String::from)) })).await?)));
+    }
+    if method == "PUT" && first == "archive" && segs.len() == 2 {
+        let id = segs[1];
+        let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if cur.get("status").and_then(Value::as_str) != Some("APPROVED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "package not APPROVED")); }
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &json!({ "status": "ARCHIVED", "isDefault": "f" })).await?)));
+    }
+    if method == "PUT" && first == "default" && segs.len() == 2 {
+        let id = segs[1];
+        let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if cur.get("status").and_then(Value::as_str) != Some("APPROVED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "only APPROVED package can be default")); }
+        let cid = cur.get("client_id").and_then(util::value_as_i64).unwrap_or(0);
+        let mid = cur.get("material_id").and_then(util::value_as_i64).unwrap_or(0);
+        sqlx::query("UPDATE mes_release_package SET is_default='f' WHERE tenant_id=$1 AND client_id=$2 AND material_id=$3 AND package_id<>$4 AND COALESCE(del_flag,'0')='0'").bind(&auth.tenant_id).bind(cid).bind(mid).bind(id.parse::<i64>().unwrap_or(0)).execute(&mut *conn).await.map_err(ApiError::from)?;
+        return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &json!({ "isDefault": "t" })).await?)));
+    }
+    if method == "GET" && segs.len() == 2 && segs[1] == "proc" {
+        let id = segs[0];
+        let pkg = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let pid = pkg.get("package_id").and_then(util::value_as_i64).unwrap_or(0);
+        let flow_id = pkg.get("select_flow_id").and_then(util::value_as_i64);
+        let flow_count = if let Some(f) = flow_id {
+            psql_count(conn, "SELECT COUNT(*) FROM mes_release_package WHERE tenant_id=$1 AND select_flow_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0'", &[util::opt(&auth.tenant_id), util::opt(&f)]).await
+        } else { 0 };
+        let ch = release_children(conn, &auth.tenant_id, pid).await?;
+        return Ok(Json(ApiEnvelope::ok(json!({ "package": pkg, "flowId": flow_id, "flowPackageCount": flow_count, "configs": ch["configs"], "firmware": ch["firmware"], "bomItems": ch["bomItems"] }))));
+    }
+    if segs.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+        if method == "GET" {
+            let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" {
+            return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+        }
+    }
+    if method == "POST" && segs.is_empty() {
+        validate_release_children(body)?;
+        let cid = obj_i64(body, &["clientId","client_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing clientId"))?;
+        let mid = obj_i64(body, &["materialId","material_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing materialId"))?;
+        let version = obj_str(body, &["version"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing version"))?;
+        let explicit = obj_i64(body, &["packageId","package_id"]);
+        let nid = match explicit { Some(v) => v, None => util::next_id(&mut *conn, table, pk).await? };
+        let code = obj_str(body, &["packageCode","package_code"]).unwrap_or_else(|| format!("PKG-{:06}", nid));
+        let row = insert_row(conn, auth, table, pk, &cols, &json!({
+            "packageId": nid, "packageCode": code, "clientId": cid, "clientName": obj_str(body, &["clientName","client_name"]),
+            "materialId": mid, "materialCode": obj_str(body, &["materialCode","material_code"]), "materialName": obj_str(body, &["materialName","material_name"]),
+            "customerProductCode": obj_str(body, &["customerProductCode","customer_product_code"]), "customerProductName": obj_str(body, &["customerProductName","customer_product_name"]),
+            "version": version, "releaseNotes": obj_str(body, &["releaseNotes","release_notes"]), "status": "DRAFT", "isDefault": "f",
+            "effectiveDate": obj_str(body, &["effectiveDate","effective_date"]), "expiryDate": obj_str(body, &["expiryDate","expiry_date"]),
+            "selectFlowId": obj_i64(body, &["selectFlowId","select_flow_id"]), "remark": obj_str(body, &["remark"])
+        })).await?;
+        release_save_children(conn, auth, nid, body).await?;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    if method == "PUT" && segs.is_empty() {
+        validate_release_children(body)?;
+        let id = obj_i64(body, &["packageId","package_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing packageId"))?;
+        let cur = fetch_pk(conn, table, pk, &cols, &id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        let row = update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?;
+        release_save_children(conn, auth, id, body).await?;
+        let _ = cur;
+        return Ok(Json(ApiEnvelope::ok(row)));
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+
+async fn psql_count(conn: &mut sqlx::PgConnection, sql: &str, binds: &[Option<String>]) -> i64 {
+    let q = format!("SELECT to_json(({})::bigint)::text", sql);
+    util::rows(conn, &q, binds).await.ok().and_then(|v| v.first().and_then(util::value_as_i64)).unwrap_or(0)
+}
+
+async fn sop_lookup_binding(conn: &mut sqlx::PgConnection, auth: &AuthContext, process_id: i64) -> Result<Option<Value>, ApiError> {
+    let binds = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM sop_process_binding WHERE tenant_id=$1 AND process_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY CASE WHEN is_default='t' THEN 0 ELSE 1 END, binding_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&process_id.to_string())]).await?;
+    let Some(binding) = binds.into_iter().next() else { return Ok(None); };
+    let sop_id = binding.get("sop_id").and_then(util::value_as_i64).unwrap_or(0);
+    let dcols = load_cols(conn, "sop_document").await?;
+    let Some(doc) = fetch_pk(conn, "sop_document", "sop_id", &dcols, &sop_id.to_string(), &auth.tenant_id).await? else { return Ok(None); };
+    let vcols = load_cols(conn, "sop_version").await?;
+    let vno = binding.get("version_no").and_then(Value::as_str).map(String::from).filter(|x| !x.is_empty())
+        .or_else(|| doc.get("current_version").and_then(Value::as_str).map(String::from)).unwrap_or_default();
+    let vrows = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM sop_version WHERE tenant_id=$1 AND sop_id=CAST($2 AS bigint) AND version_no=$3 AND COALESCE(del_flag,'0')='0' ORDER BY version_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(&sop_id.to_string()), util::opt(&vno)]).await?;
+    let _ = vcols;
+    let version = vrows.into_iter().next();
+    Ok(Some(json!({ "binding": binding, "document": doc, "version": version })))
+}
+
+async fn sop_handle(
+    conn: &mut sqlx::PgConnection, auth: &AuthContext, method: &str, segs: &[&str], query: &str, body: &Value,
+) -> ApiResult<Value> {
+    let sub = segs.first().copied().unwrap_or("");
+    let rest = if segs.is_empty() { &segs[..] } else { &segs[1..] };
+    let first = rest.first().copied().unwrap_or("");
+    if sub == "document" {
+        let table = "sop_document"; let pk = "sop_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && first == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["sop_code", "sop_name", "description", "remark"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "POST" && first == "version" {
+            let sop_id = obj_i64(body, &["sopId","sop_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing sopId"))?;
+            let doc = fetch_pk(conn, table, pk, &cols, &sop_id.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "sop not found"))?;
+            let vno = obj_str(body, &["versionNo","version_no"]).filter(|s| !s.is_empty()).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing versionNo"))?;
+            let oss = obj_i64(body, &["fileOssId","file_oss_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing fileOssId"))?;
+            let dup = psql_count(conn, "SELECT COUNT(*) FROM sop_version WHERE tenant_id=$1 AND sop_id=CAST($2 AS bigint) AND version_no=$3 AND COALESCE(del_flag,'0')='0'", &[util::opt(&auth.tenant_id), util::opt(&sop_id.to_string()), util::opt(&vno)]).await;
+            if dup > 0 { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "version already exists")); }
+            let vcols = load_cols(conn, "sop_version").await?;
+            let vid = obj_i64(body, &["versionId","version_id"]).unwrap_or(util::next_id(&mut *conn, "sop_version", "version_id").await?);
+            let row = insert_row(conn, auth, "sop_version", "version_id", &vcols, &json!({
+                "versionId": vid, "sopId": sop_id, "versionNo": vno, "fileOssId": oss, "fileType": obj_str(body, &["fileType","file_type"]),
+                "fileHash": obj_str(body, &["fileHash","file_hash"]), "changeLog": obj_str(body, &["changeLog","change_log"]), "status": "PENDING", "remark": obj_str(body, &["remark"])
+            })).await?;
+            let _ = update_row(conn, auth, table, pk, &cols, &sop_id.to_string(), &json!({ "currentVersion": vno })).await?;
+            let _ = doc;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "POST" && first == "submit" && rest.len() == 2 {
+            let id = rest[1];
+            let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let st = cur.get("status").and_then(Value::as_str).unwrap_or("");
+            if st == "SUBMITTED" { return Ok(Json(ApiEnvelope::ok(cur))); }
+            if st == "ARCHIVED" { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "archived sop cannot submit")); }
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &json!({ "status": "SUBMITTED" })).await?)));
+        }
+        if method == "PUT" && first == "approve" && rest.len() == 2 {
+            let id = rest[1];
+            let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if cur.get("status").and_then(Value::as_str) != Some("SUBMITTED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "sop not SUBMITTED")); }
+            let vno = cur.get("current_version").and_then(Value::as_str).unwrap_or("").to_string();
+            let vcols = load_cols(conn, "sop_version").await?;
+            if let Some(v) = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM sop_version WHERE tenant_id=$1 AND sop_id=CAST($2 AS bigint) AND version_no=$3 AND COALESCE(del_flag,'0')='0' ORDER BY version_id DESC LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(id), util::opt(&vno)]).await?.into_iter().next() {
+                let vid = v.get("version_id").and_then(util::value_as_i64).unwrap_or(0);
+                update_row(conn, auth, "sop_version", "version_id", &vcols, &vid.to_string(), &json!({ "status": "PUBLISHED", "publishedBy": auth.user_id, "publishedTime": "__NOW__" })).await?;
+            }
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &json!({ "status": "APPROVED", "approvalBy": auth.user_id, "approvalTime": "__NOW__", "approvalRemark": obj_str(body, &["remark","approvalRemark","approval_remark"]) })).await?)));
+        }
+        if method == "PUT" && first == "reject" && rest.len() == 2 {
+            let id = rest[1];
+            let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if cur.get("status").and_then(Value::as_str) != Some("SUBMITTED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "sop not SUBMITTED")); }
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &json!({ "status": "REJECTED", "approvalRemark": obj_str(body, &["reason","remark","approvalRemark"]).or_else(|| Some("REJECTED".into())) })).await?)));
+        }
+        if method == "PUT" && first == "archive" && rest.len() == 2 {
+            let id = rest[1];
+            let cur = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            if cur.get("status").and_then(Value::as_str) != Some("APPROVED") { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "sop not APPROVED")); }
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, id, &json!({ "status": "ARCHIVED", "archiveReason": obj_str(body, &["reason","archiveReason","archive_reason"]) })).await?)));
+        }
+        if method == "GET" && first == "by-process" && rest.len() == 2 {
+            let pid: i64 = rest[1].parse().map_err(|_| util::bad_msg(Locale::Zh, "sys.bad_request", "bad processId"))?;
+            let out = sop_lookup_binding(conn, auth, pid).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            return Ok(Json(ApiEnvelope::ok(out)));
+        }
+        if method == "GET" && first == "by-step" && rest.len() == 2 {
+            let scols = load_cols(conn, "pro_flow_card_step").await?;
+            let step = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card_step WHERE tenant_id=$1 AND step_record_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(rest[1])]).await?.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let _ = scols;
+            let pid = step.get("process_id").and_then(util::value_as_i64).unwrap_or(0);
+            let out = sop_lookup_binding(conn, auth, pid).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let mut o = out.as_object().cloned().unwrap_or_default(); o.insert("step".into(), step);
+            return Ok(Json(ApiEnvelope::ok(Value::Object(o))));
+        }
+        if method == "GET" && first == "by-material" && rest.len() == 2 {
+            let mid = rest[1];
+            let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT DISTINCT d.* FROM bd_routing r JOIN bd_routing_step rs ON rs.routing_id=r.routing_id JOIN sop_process_binding b ON b.process_id=rs.process_id AND COALESCE(b.del_flag,'0')='0' AND b.tenant_id=$1 JOIN sop_document d ON d.sop_id=b.sop_id AND COALESCE(d.del_flag,'0')='0' WHERE r.tenant_id=$1 AND r.material_id=CAST($2 AS bigint) AND COALESCE(r.del_flag,'0')='0' ORDER BY d.sop_id) t", &[util::opt(&auth.tenant_id), util::opt(mid)]).await?;
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "materialId": mid, "items": items, "total": n }))));
+        }
+        if method == "POST" && first == "push" && rest.len() == 2 {
+            let step = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_flow_card_step WHERE tenant_id=$1 AND step_record_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(&auth.tenant_id), util::opt(rest[1])]).await?.into_iter().next().ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let pid = step.get("process_id").and_then(util::value_as_i64).unwrap_or(0);
+            let found = sop_lookup_binding(conn, auth, pid).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let doc = found.get("document").cloned().unwrap_or(Value::Null);
+            let sop_id = doc.get("sop_id").and_then(util::value_as_i64).unwrap_or(0);
+            let vno = found.get("binding").and_then(|b| b.get("version_no")).and_then(Value::as_str).map(String::from).or_else(|| doc.get("current_version").and_then(Value::as_str).map(String::from));
+            let vcols = load_cols(conn, "sop_view_log").await?;
+            let lid = util::next_id(&mut *conn, "sop_view_log", "log_id").await?;
+            let log = insert_row(conn, auth, "sop_view_log", "log_id", &vcols, &json!({
+                "logId": lid, "sopId": sop_id, "versionNo": vno, "viewerId": auth.user_id, "viewerName": auth.user_name, "viewTime": "__NOW__",
+                "woId": step.get("mes_wo_id").and_then(util::value_as_i64), "processId": pid,
+                "processName": step.get("process_name").and_then(Value::as_str), "workstationId": step.get("workcenter_id").and_then(util::value_as_i64),
+                "signatureId": obj_i64(body, &["signatureId","signature_id"]), "ipAddress": obj_str(body, &["ipAddress","ip_address"]), "userAgent": obj_str(body, &["userAgent","user_agent"])
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "step": step, "document": doc, "binding": found.get("binding"), "version": found.get("version"), "viewLog": log }))));
+        }
+        if rest.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+            }
+        }
+        if method == "POST" && rest.is_empty() {
+            for (k, ks) in [("sop_code", vec!["sopCode","sop_code"]), ("sop_name", vec!["sopName","sop_name"]), ("sop_type", vec!["sopType","sop_type"])] {
+                if obj_str(body, &ks).filter(|s| !s.is_empty()).is_none() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("missing {}", k))); }
+            }
+            let mut b = body.as_object().cloned().unwrap_or_default();
+            if obj_str(body, &["currentVersion","current_version"]).is_none() { b.insert("currentVersion".into(), json!("1.0")); }
+            if obj_str(body, &["status"]).is_none() { b.insert("status".into(), json!("DRAFT")); }
+            return Ok(Json(ApiEnvelope::ok(insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?)));
+        }
+        if method == "PUT" && rest.is_empty() {
+            let id = obj_i64(body, &["sopId","sop_id","id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing sopId"))?;
+            return Ok(Json(ApiEnvelope::ok(update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if sub == "binding" {
+        let table = "sop_process_binding"; let pk = "binding_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && first == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["process_code", "process_name", "version_no"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "GET" && first == "by-process" && rest.len() == 2 {
+            let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM sop_process_binding WHERE tenant_id=$1 AND process_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY CASE WHEN is_default='t' THEN 0 ELSE 1 END, binding_id DESC) t", &[util::opt(&auth.tenant_id), util::opt(rest[1])]).await?;
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+        }
+        if rest.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+            }
+        }
+        if method == "POST" && rest.is_empty() {
+            let pid = obj_i64(body, &["processId","process_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing processId"))?;
+            let sid = obj_i64(body, &["sopId","sop_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing sopId"))?;
+            let dcols = load_cols(conn, "sop_document").await?;
+            let doc = fetch_pk(conn, "sop_document", "sop_id", &dcols, &sid.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "sop not found"))?;
+            let vno = obj_str(body, &["versionNo","version_no"]).or_else(|| doc.get("current_version").and_then(Value::as_str).map(String::from));
+            let is_def = match body.get("isDefault").or_else(|| body.get("is_default")) {
+                Some(Value::Bool(true)) => "t", Some(Value::String(s)) if s == "t" || s == "1" || s == "true" => "t", _ => "f"
+            };
+            if is_def == "t" {
+                sqlx::query("UPDATE sop_process_binding SET is_default='f' WHERE tenant_id=$1 AND process_id=$2 AND COALESCE(del_flag,'0')='0'").bind(&auth.tenant_id).bind(pid).execute(&mut *conn).await.map_err(ApiError::from)?;
+            }
+            let row = insert_row(conn, auth, table, pk, &cols, &json!({
+                "bindingId": obj_i64(body, &["bindingId","binding_id"]), "processId": pid, "processCode": obj_str(body, &["processCode","process_code"]),
+                "processName": obj_str(body, &["processName","process_name"]), "processCategory": obj_str(body, &["processCategory","process_category"]),
+                "sopId": sid, "versionNo": vno, "isDefault": is_def, "sortOrder": obj_i64(body, &["sortOrder","sort_order"]).unwrap_or(0), "remark": obj_str(body, &["remark"])
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if sub == "version" {
+        let table = "sop_version"; let pk = "version_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && first == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["version_no", "change_log", "file_type"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "GET" && first == "by-sop" && rest.len() == 2 {
+            let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM sop_version WHERE tenant_id=$1 AND sop_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY version_id DESC) t", &[util::opt(&auth.tenant_id), util::opt(rest[1])]).await?;
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+        }
+        if rest.len() == 1 && !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+            if method == "GET" {
+                let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id).await?.ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            if method == "DELETE" {
+                return Ok(Json(ApiEnvelope::ok(delete_row(conn, auth, table, pk, &cols, first).await?)));
+            }
+        }
+        return Err(util::not_found(Locale::Zh, "bill.not_found"));
+    }
+    if sub == "view-log" {
+        let table = "sop_view_log"; let pk = "log_id";
+        let cols = load_cols(conn, table).await?;
+        if method == "GET" && first == "list" {
+            let data = list_rows(conn, table, pk, &cols, query, &["viewer_name", "wo_no", "process_name", "version_no"], &[("__tenant__", auth.tenant_id.clone())]).await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+        if method == "GET" && first == "acknowledged" {
+            let items = util::rows(conn, "SELECT row_to_json(t)::text FROM (SELECT * FROM sop_view_log WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND signature_id IS NOT NULL ORDER BY log_id DESC LIMIT 500) t", &[util::opt(&auth.tenant_id)]).await?;
+            let n = items.len();
+            return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": n }))));
+        }
+        if method == "POST" && rest.is_empty() {
+            let sid = obj_i64(body, &["sopId","sop_id"]).ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing sopId"))?;
+            let dcols = load_cols(conn, "sop_document").await?;
+            let doc = fetch_pk(conn, "sop_document", "sop_id", &dcols, &sid.to_string(), &auth.tenant_id).await?.ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "sop not found"))?;
+            let vid = obj_i64(body, &["viewerId","viewer_id"]).unwrap_or(auth.user_id);
+            let vno = obj_str(body, &["versionNo","version_no"]).or_else(|| doc.get("current_version").and_then(Value::as_str).map(String::from));
+            let row = insert_row(conn, auth, table, pk, &cols, &json!({
+                "logId": obj_i64(body, &["logId","log_id"]), "sopId": sid, "versionNo": vno, "viewerId": vid,
+                "viewerName": obj_str(body, &["viewerName","viewer_name"]).or_else(|| Some(auth.user_name.clone())), "viewTime": "__NOW__",
+                "woId": obj_i64(body, &["woId","wo_id"]), "woNo": obj_str(body, &["woNo","wo_no"]), "processId": obj_i64(body, &["processId","process_id"]),
+                "processName": obj_str(body, &["processName","process_name"]), "workstationId": obj_i64(body, &["workstationId","workstation_id"]),
+                "signatureId": obj_i64(body, &["signatureId","signature_id"]), "ipAddress": obj_str(body, &["ipAddress","ip_address"]), "userAgent": obj_str(body, &["userAgent","user_agent"])
+            })).await?;
+            return Ok(Json(ApiEnvelope::ok(row)));
+        }
+        if method == "DELETE" && rest.len() == 1 {
+            let ids: Vec<i64> = rest[0].split(',').filter_map(|x| x.trim().parse::<i64>().ok()).collect();
+            if ids.is_empty() { return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "bad ids")); }
+            let list = ids.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+            let res = sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE sop_view_log SET del_flag='1' WHERE tenant_id=$1 AND log_id IN ({})", list))).bind(&auth.tenant_id).execute(&mut *conn).await.map_err(ApiError::from)?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "deleted": res.rows_affected(), "ids": ids }))));
         }
         return Err(util::not_found(Locale::Zh, "bill.not_found"));
     }

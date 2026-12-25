@@ -1,5 +1,7 @@
 # hede_ERP 复刻差距核对报告（原版 NexusERP vs hede_ERP）
 
+> Day 140 / MES 设备域真实化（2026-12-25）：新增 `mes_core.rs` 承接 `/api/v1/mes/eq/*`，设备台账 CRUD/汇总/IoT 绑定与解绑审计/遥测/点检/保养收尾/事件核验恢复转工单全部真实落库，`phase141_test.py` 36/0；冒烟 50/0。
+
 > Day 139 / 租户隔离与全量回归收尾（2026-12-25）：工作流通用读写/模型/任务动作全部加租户范围校验，`phase140_test.py` 29/0；全量 134 套件 6617 passed / 10 failed（7 个历史无关套件：phase16/18/24/29/30/37/124，日期/期望值/数据状态原因），Day120–139 新批次全绿。
 
 > Day 138 / 流程配置与规则（2026-12-25）：flowConfig CRUD/过滤、getConfigRule/editConfigRule 整表替换与级联删除真实化，`phase139_test.py` 25/0。

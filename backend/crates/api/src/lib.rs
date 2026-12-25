@@ -13,6 +13,7 @@ pub mod cover;
 pub mod erp;
 pub mod flow;
 pub mod im_core;
+pub mod mes_core;
 pub mod minio;
 pub mod mqtt_broker;
 pub mod error;

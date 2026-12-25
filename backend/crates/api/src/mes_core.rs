@@ -1,0 +1,1169 @@
+//! Day 140：MES 设备域（/api/v1/mes/eq/*）真实数据库实现。
+//! 覆盖设备台账查询/创建/更新/删除/汇总、IoT 绑定与最新遥测、点检与保养收尾、设备事件核验/恢复/转工单。
+
+use axum::Json;
+use serde_json::{json, Map, Value};
+
+use hede_ERP_common::i18n::Locale;
+use hede_ERP_common::ApiEnvelope;
+
+use crate::error::{ApiError, ApiResult};
+use crate::erp::util;
+use crate::rbac::AuthContext;
+use crate::routes::AppState;
+
+#[derive(Clone, Debug)]
+struct Col {
+    name: String,
+    dt: String,
+    nullable: bool,
+    default: Option<String>,
+    identity: bool,
+}
+
+fn qp(query: &str, key: &str) -> String {
+    for part in query.split('&') {
+        if let Some((k, v)) = part.split_once('=') {
+            if k == key {
+                return percent_decode(&v.replace('+', " "));
+            }
+        }
+    }
+    String::new()
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(x) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(x);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn snake_case(s: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if ch.is_ascii_uppercase() {
+            if i > 0 && !out.ends_with('_') {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn stamp() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+        .to_string()
+}
+
+fn cast_type(dt: &str) -> &str {
+    match dt {
+        "ARRAY" => "text[]",
+        "USER-DEFINED" => "text",
+        other => other,
+    }
+}
+
+fn sql_value(v: &Value, dt: &str) -> Option<String> {
+    match v {
+        Value::Null => None,
+        _ if dt == "json" || dt == "jsonb" => {
+            if let Some(s) = v.as_str() {
+                Some(s.to_string())
+            } else {
+                Some(v.to_string())
+            }
+        }
+        _ if dt == "ARRAY" => {
+            if let Some(arr) = v.as_array() {
+                let parts: Vec<String> = arr
+                    .iter()
+                    .map(|x| match x {
+                        Value::String(s) => s.replace('"', "\\\""),
+                        other => other.to_string(),
+                    })
+                    .collect();
+                Some(format!("{{{}}}", parts.join(",")))
+            } else {
+                Some(v.to_string())
+            }
+        }
+        Value::String(s) => Some(s.clone()),
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        other => Some(other.to_string()),
+    }
+}
+
+async fn load_cols(conn: &mut sqlx::PgConnection, table: &str) -> Result<Vec<Col>, ApiError> {
+    let rows: Vec<(String, String, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT column_name, data_type, is_nullable, column_default, is_identity \
+         FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 \
+         ORDER BY ordinal_position",
+    )
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(name, dt, nullable, default, identity)| Col {
+            name,
+            dt,
+            nullable: nullable == "YES",
+            default,
+            identity: identity == "YES",
+        })
+        .collect())
+}
+
+fn has_col(cols: &[Col], name: &str) -> bool {
+    cols.iter().any(|c| c.name == name)
+}
+
+fn col_of<'a>(cols: &'a [Col], name: &str) -> Option<&'a Col> {
+    cols.iter().find(|c| c.name == name)
+}
+
+fn dt_of<'a>(cols: &'a [Col], name: &str) -> &'a str {
+    col_of(cols, name).map(|c| c.dt.as_str()).unwrap_or("text")
+}
+
+fn is_numeric_dt(dt: &str) -> bool {
+    dt.contains("int") || dt.contains("numeric") || dt.contains("decimal") || dt.contains("double") || dt.contains("real")
+}
+
+fn pk_cond(pk: &str, cols: &[Col], idx: usize) -> String {
+    let num = col_of(cols, pk).map(|c| is_numeric_dt(&c.dt)).unwrap_or(true);
+    if num {
+        format!("{} = CAST(${} AS bigint)", pk, idx)
+    } else {
+        format!("{} = CAST(${} AS varchar)", pk, idx)
+    }
+}
+
+fn pk_is_auto(col: &Col) -> bool {
+    col.identity
+        || col
+            .default
+            .as_deref()
+            .map(|d| d.to_ascii_lowercase().contains("nextval"))
+            .unwrap_or(false)
+}
+
+async fn fetch_pk(
+    conn: &mut sqlx::PgConnection,
+    table: &str,
+    pk: &str,
+    cols: &[Col],
+    id: &str,
+    tenant: &str,
+) -> Result<Option<Value>, ApiError> {
+    let mut wh = vec![pk_cond(pk, cols, 1)];
+    let mut params = vec![util::opt(id)];
+    if has_col(cols, "tenant_id") {
+        params.push(util::opt(tenant));
+        wh.push(format!("tenant_id = CAST(${} AS varchar)", params.len()));
+    }
+    if has_col(cols, "del_flag") {
+        wh.push("COALESCE(del_flag, '0') = '0'".into());
+    }
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM {} WHERE {}) t",
+        table,
+        wh.join(" AND ")
+    );
+    util::one(&mut *conn, &sql, &params).await.map_err(ApiError::from)
+}
+
+async fn list_rows(
+    conn: &mut sqlx::PgConnection,
+    table: &str,
+    pk: &str,
+    cols: &[Col],
+    query: &str,
+    keyword_cols: &[&str],
+    fixed: &[(&str, String)],
+) -> Result<Value, ApiError> {
+    let mut wh: Vec<String> = Vec::new();
+    let mut params: Vec<Option<String>> = Vec::new();
+    if has_col(cols, "tenant_id") {
+        params.push(util::opt(tenant_from_fixed(fixed)));
+        wh.push(format!("tenant_id = CAST(${} AS varchar)", params.len()));
+    }
+    if has_col(cols, "del_flag") {
+        wh.push("COALESCE(del_flag, '0') = '0'".to_string());
+    }
+    for (c, v) in fixed {
+        if *c == "__tenant__" || v.is_empty() || !has_col(cols, c) {
+            continue;
+        }
+        params.push(util::opt(v));
+        wh.push(format!("CAST({} AS text) = ${}", c, params.len()));
+    }
+    let skip = [
+        "lang", "page", "pageNum", "pageNum", "pageSize", "page_size", "keyword", "sort", "sortBy", "orderBy",
+        "orderDir", "order", "total", "ids", "__tenant__",
+    ];
+    for part in query.split('&') {
+        let Some((k, v)) = part.split_once('=') else { continue };
+        if v.is_empty() || skip.contains(&k) {
+            continue;
+        }
+        let sn = snake_case(k);
+        if !has_col(cols, &sn) || sn == "tenant_id" || sn == "del_flag" || sn == "create_time" {
+            continue;
+        }
+        let val = percent_decode(&v.replace('+', " "));
+        params.push(Some(val));
+        wh.push(format!("CAST({} AS text) = ${}", sn, params.len()));
+    }
+    let kw = {
+        let raw = qp(query, "keyword");
+        percent_decode(&raw.replace('+', " ")).trim().to_string()
+    };
+    if !kw.is_empty() {
+        let cand: Vec<&str> = keyword_cols.iter().copied().filter(|c| has_col(cols, c)).collect();
+        if !cand.is_empty() {
+            params.push(util::opt(&kw));
+            let n = params.len();
+            let ors: Vec<String> = cand
+                .iter()
+                .map(|c| format!("COALESCE({}::text, '') ILIKE '%' || ${} || '%'", c, n))
+                .collect();
+            wh.push(format!("({})", ors.join(" OR ")));
+        }
+    }
+    let where_sql = if wh.is_empty() { "1=1".to_string() } else { wh.join(" AND ") };
+    let page: i64 = qp(query, "pageNum").parse().ok().or_else(|| qp(query, "page").parse().ok()).unwrap_or(1).max(1);
+    let size: i64 = qp(query, "pageSize").parse().ok().or_else(|| qp(query, "page_size").parse().ok()).unwrap_or(500).clamp(1, 500);
+    let total_sql = format!("SELECT COUNT(*)::text FROM {} WHERE {}", table, where_sql);
+    let total: i64 = util::scalar(&mut *conn, &total_sql, &params)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let mut dparams = params.clone();
+    dparams.push(util::opt(size));
+    let limit_idx = dparams.len();
+    dparams.push(util::opt((page - 1) * size));
+    let offset_idx = dparams.len();
+    let sql = format!(
+        "SELECT row_to_json(t)::text FROM (SELECT * FROM {} WHERE {} ORDER BY {} DESC LIMIT CAST(${} AS bigint) OFFSET CAST(${} AS bigint)) t",
+        table, where_sql, pk, limit_idx, offset_idx
+    );
+    let items = util::rows(&mut *conn, &sql, &dparams).await.map_err(ApiError::from)?;
+    Ok(json!({ "items": items, "total": total, "pageNum": page, "pageSize": size }))
+}
+
+fn tenant_from_fixed(fixed: &[(&str, String)]) -> String {
+    fixed
+        .iter()
+        .find(|(c, _)| *c == "__tenant__")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+}
+
+async fn insert_row(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    table: &str,
+    pk: &str,
+    cols: &[Col],
+    body: &Value,
+) -> Result<Value, ApiError> {
+    let obj = body.as_object().cloned().unwrap_or_default();
+    let mut provided: Vec<(String, Value)> = Vec::new();
+    for (k, v) in &obj {
+        let sn = snake_case(k);
+        if v.is_null() || sn == pk || !has_col(cols, &sn) {
+            continue;
+        }
+        if matches!(sn.as_str(), "tenant_id" | "create_by" | "create_dept" | "create_time" | "update_by" | "update_time") {
+            continue;
+        }
+        if provided.iter().any(|(n, _)| *n == sn) {
+            continue;
+        }
+        provided.push((sn, v.clone()));
+    }
+    let pk_col = col_of(cols, pk).ok_or_else(|| util::bad(Locale::Zh, "gen.column_invalid"))?;
+    let explicit_pk: Option<Value> = obj
+        .iter()
+        .find(|(k, _)| snake_case(k) == pk)
+        .map(|(_, v)| v.clone())
+        .filter(|v| !v.is_null());
+    let auto_pk = pk_is_auto(pk_col) || pk_col.default.is_some();
+    let mut pk_fetch: Option<String> = None;
+    if explicit_pk.is_none() {
+        if auto_pk {
+            pk_fetch = Some("RETURNING".into());
+        } else if is_numeric_dt(&pk_col.dt) {
+            let id = util::next_id(&mut *conn, table, pk).await?;
+            provided.push((pk.to_string(), json!(id)));
+            pk_fetch = Some(id.to_string());
+        } else {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("missing {}", pk)));
+        }
+    } else if let Some(v) = &explicit_pk {
+        if let Some(s) = sql_value(v, &pk_col.dt) {
+            pk_fetch = Some(s);
+            provided.push((pk.to_string(), v.clone()));
+        }
+    }
+    for c in cols {
+        if c.name == pk || c.identity || c.default.is_some() || provided.iter().any(|(n, _)| *n == c.name) {
+            continue;
+        }
+        if matches!(c.name.as_str(), "tenant_id" | "create_by" | "create_dept" | "create_time" | "update_by" | "update_time" | "del_flag") {
+            continue;
+        }
+        if c.dt.contains("timestamp") && (c.name == "create_time" || c.name == "update_time" || !c.nullable) {
+            provided.push((c.name.clone(), json!("__NOW__")));
+            continue;
+        }
+        if !c.nullable {
+            return Err(util::bad_msg(Locale::Zh, "sys.bad_request", &format!("missing {}", c.name)));
+        }
+    }
+    if has_col(cols, "del_flag") && !provided.iter().any(|(n, _)| n == "del_flag") {
+        provided.push(("del_flag".into(), json!("0")));
+    }
+    let mut names: Vec<String> = Vec::new();
+    let mut ph: Vec<String> = Vec::new();
+    let mut binds: Vec<String> = Vec::new();
+    for (name, v) in &provided {
+        let dt = dt_of(cols, name);
+        if v.as_str() == Some("__NOW__") {
+            names.push(name.clone());
+            ph.push("now()".into());
+            continue;
+        }
+        if let Some(s) = sql_value(v, dt) {
+            names.push(name.clone());
+            binds.push(s);
+            ph.push(format!("CAST(${} AS {})", binds.len(), cast_type(dt)));
+        }
+    }
+    if has_col(cols, "tenant_id") && !names.iter().any(|n| n == "tenant_id") {
+        let idx = binds.len() + 1;
+        let dt = cast_type(dt_of(cols, "tenant_id")).to_string();
+        names.push("tenant_id".into());
+        binds.push(auth.tenant_id.clone());
+        ph.push(format!("CAST(${} AS {})", idx, dt));
+    }
+    let auto_cols: [(&str, Option<String>, bool); 4] = [
+        ("create_by", Some(auth.user_id.to_string()), false),
+        ("create_dept", Some(auth.user_id.to_string()), false),
+        ("create_time", None, true),
+        ("update_time", None, true),
+    ];
+    for (name, val, now) in auto_cols {
+        if has_col(cols, name) && !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+            if now {
+                ph.push("now()".into());
+            } else if let Some(v) = val {
+                binds.push(v);
+                ph.push(format!("CAST(${} AS {})", binds.len(), cast_type(dt_of(cols, name))));
+            }
+        }
+    }
+    if has_col(cols, "update_by") && !names.iter().any(|n| n == "update_by") {
+        names.push("update_by".into());
+        binds.push(auth.user_id.to_string());
+        ph.push(format!("CAST(${} AS {})", binds.len(), cast_type(dt_of(cols, "update_by"))));
+    }
+    let sql = format!("INSERT INTO {} ({}) VALUES ({})", table, names.join(", "), ph.join(", "));
+    if pk_fetch.as_deref() == Some("RETURNING") {
+        let ret_sql = format!("{} RETURNING {}::text", sql, pk);
+        let mut q = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(ret_sql));
+        for b in &binds {
+            q = q.bind(b.clone());
+        }
+        let id = q.fetch_one(&mut *conn).await?;
+        return fetch_pk(conn, table, pk, cols, &id, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| ApiError::from(sqlx::Error::RowNotFound));
+    }
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for b in &binds {
+        q = q.bind(b.clone());
+    }
+    q.execute(&mut *conn).await?;
+    let id = pk_fetch.unwrap_or_default();
+    fetch_pk(conn, table, pk, cols, &id, &auth.tenant_id)
+        .await?
+        .ok_or_else(|| ApiError::from(sqlx::Error::RowNotFound))
+}
+
+async fn update_row(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    table: &str,
+    pk: &str,
+    cols: &[Col],
+    id: &str,
+    patch: &Value,
+) -> Result<Value, ApiError> {
+    let existing = fetch_pk(conn, table, pk, cols, id, &auth.tenant_id)
+        .await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let obj = patch.as_object().cloned().unwrap_or_default();
+    let mut sets: Vec<String> = Vec::new();
+    let mut binds: Vec<String> = Vec::new();
+    for (k, v) in &obj {
+        let sn = snake_case(k);
+        if sn == pk || !has_col(cols, &sn) {
+            continue;
+        }
+        if matches!(sn.as_str(), "tenant_id" | "create_by" | "create_dept" | "create_time" | "update_by" | "update_time") {
+            continue;
+        }
+        let dt = dt_of(cols, &sn);
+        if v.is_null() {
+            sets.push(format!("{} = NULL", sn));
+        } else if let Some(s) = sql_value(v, dt) {
+            binds.push(s);
+            sets.push(format!("{} = CAST(${} AS {})", sn, binds.len(), cast_type(dt)));
+        }
+    }
+    if has_col(cols, "update_by") {
+        binds.push(auth.user_id.to_string());
+        sets.push(format!(
+            "update_by = CAST(${} AS {})",
+            binds.len(),
+            cast_type(dt_of(cols, "update_by"))
+        ));
+    }
+    if has_col(cols, "update_time") {
+        sets.push("update_time = now()".into());
+    }
+    if sets.is_empty() {
+        return Ok(existing);
+    }
+    binds.push(id.to_string());
+    let id_idx = binds.len();
+    let mut wh = vec![pk_cond(pk, cols, id_idx)];
+    if has_col(cols, "tenant_id") {
+        binds.push(auth.tenant_id.clone());
+        wh.push(format!("tenant_id = CAST(${} AS varchar)", binds.len()));
+    }
+    let sql = format!("UPDATE {} SET {} WHERE {}", table, sets.join(", "), wh.join(" AND "));
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for b in &binds {
+        q = q.bind(b.clone());
+    }
+    q.execute(&mut *conn).await?;
+    fetch_pk(conn, table, pk, cols, id, &auth.tenant_id)
+        .await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn delete_row(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    table: &str,
+    pk: &str,
+    cols: &[Col],
+    id: &str,
+) -> Result<Value, ApiError> {
+    let _ = fetch_pk(conn, table, pk, cols, id, &auth.tenant_id)
+        .await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let mut binds: Vec<String> = vec![id.to_string()];
+    let mut wh = vec![pk_cond(pk, cols, 1)];
+    if has_col(cols, "tenant_id") {
+        binds.push(auth.tenant_id.clone());
+        wh.push(format!("tenant_id = CAST(${} AS varchar)", binds.len()));
+    }
+    let sql = if has_col(cols, "del_flag") {
+        let sets = if has_col(cols, "update_time") {
+            "del_flag = '1', update_time = now()"
+        } else {
+            "del_flag = '1'"
+        };
+        format!("UPDATE {} SET {} WHERE {}", table, sets, wh.join(" AND "))
+    } else {
+        format!("DELETE FROM {} WHERE {}", table, wh.join(" AND "))
+    };
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for b in &binds {
+        q = q.bind(b.clone());
+    }
+    q.execute(&mut *conn).await?;
+    Ok(json!({ "deleted": 1, "id": id }))
+}
+
+fn obj_i64(body: &Value, keys: &[&str]) -> Option<i64> {
+    for k in keys {
+        if let Some(v) = body.get(*k).and_then(util::value_as_i64) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn obj_str(body: &Value, keys: &[&str]) -> Option<String> {
+    for k in keys {
+        if let Some(v) = body.get(*k) {
+            if let Some(s) = v.as_str() {
+                if !s.trim().is_empty() {
+                    return Some(s.trim().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub async fn maybe(
+    state: &AppState,
+    auth: &AuthContext,
+    method: &str,
+    path: &str,
+    query: &str,
+    body: &Value,
+) -> Option<ApiResult<Value>> {
+    if !path.starts_with("/api/v1/mes/") {
+        return None;
+    }
+    let rel = path.trim_start_matches("/api/v1/mes/");
+    let segs: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
+    if segs.is_empty() {
+        return None;
+    }
+    let mut conn = state.pool.acquire().await.ok()?;
+    match segs[0] {
+        "eq" => eq_handle(&mut conn, auth, method, &segs[1..], query, body).await,
+        _ => None,
+    }
+}
+
+async fn eq_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> Option<ApiResult<Value>> {
+    match segs.first().copied().unwrap_or("") {
+        "equipment" => equipment_handle(conn, auth, method, segs, query, body).await,
+        "incident" => incident_handle(conn, auth, method, segs, body).await,
+        _ => None,
+    }
+}
+
+async fn equipment_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> Option<ApiResult<Value>> {
+    Some(equipment_inner(conn, auth, method, segs, query, body).await)
+}
+
+async fn equipment_inner(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    query: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "eq_equipment";
+    let pk = "equipment_id";
+    let cols = load_cols(conn, table).await?;
+    let first = segs.get(1).copied().unwrap_or("");
+    // static collection routes
+    if segs.len() == 2 && first == "list" && method == "GET" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            query,
+            &["equipment_code", "equipment_name", "equipment_type", "location"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if segs.len() == 2 && first == "summary" && method == "GET" {
+        let rows = util::rows(
+            conn,
+            "SELECT json_build_object('status', COALESCE(status,'UNKNOWN'), 'count', COUNT(*))::text \
+             FROM eq_equipment WHERE tenant_id = $1 AND COALESCE(del_flag,'0')='0' GROUP BY status ORDER BY status",
+            &[util::opt(&auth.tenant_id)],
+        )
+        .await?;
+        let total: i64 = rows
+            .iter()
+            .filter_map(|r| r.get("count").and_then(Value::as_i64))
+            .sum();
+        let by_status = rows;
+        let active = by_status
+            .iter()
+            .find(|r| r.get("status").and_then(Value::as_str) == Some("ACTIVE"))
+            .and_then(|r| r.get("count").and_then(Value::as_i64))
+            .unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "total": total,
+            "active": active,
+            "byStatus": by_status
+        }))));
+    }
+    if segs.len() == 2 && first == "workcenters" && method == "GET" {
+        let items = util::rows(
+            conn,
+            "SELECT row_to_json(t)::text FROM (SELECT DISTINCT workcenter_id, workcenter_code \
+             FROM eq_equipment WHERE tenant_id = $1 AND COALESCE(del_flag,'0')='0' AND workcenter_id IS NOT NULL \
+             ORDER BY workcenter_id) t",
+            &[util::opt(&auth.tenant_id)],
+        )
+        .await?;
+        let total = items.len();
+        return Ok(Json(ApiEnvelope::ok(json!({ "items": items, "total": total }))));
+    }
+    if segs.len() == 2 && first == "batchIotStatus" && method == "GET" {
+        let bcols = load_cols(conn, "eq_iot_binding").await?;
+        let data = list_rows(
+            conn,
+            "eq_iot_binding",
+            "binding_id",
+            &bcols,
+            query,
+            &["binding_id", "binding_state"],
+            &[("__tenant__", auth.tenant_id.clone()), ("binding_state", "ACTIVE".into())],
+        )
+        .await?;
+        return Ok(Json(ApiEnvelope::ok(data)));
+    }
+    if segs.len() == 2 && first == "export" && method == "POST" {
+        let data = list_rows(
+            conn,
+            table,
+            pk,
+            &cols,
+            "pageSize=500",
+            &["equipment_code", "equipment_name", "equipment_type", "location"],
+            &[("__tenant__", auth.tenant_id.clone())],
+        )
+        .await?;
+        let total = data.get("total").and_then(Value::as_i64).unwrap_or(0);
+        return Ok(Json(ApiEnvelope::ok(json!({
+            "fileName": "equipment.csv",
+            "total": total,
+            "items": data.get("items").cloned().unwrap_or_else(|| json!([]))
+        }))));
+    }
+    // root /{equipmentId}
+    if segs.len() == 2 && first == "list" {
+        return Err(util::bad(Locale::Zh, "sys.bad_request"));
+    }
+    if segs.len() == 2 && first.chars().all(|c| c.is_ascii_digit()) && !first.is_empty() {
+        match method {
+            "GET" => {
+                let row = fetch_pk(conn, table, pk, &cols, first, &auth.tenant_id)
+                    .await?
+                    .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            "DELETE" => {
+                let data = delete_row(conn, auth, table, pk, &cols, first).await?;
+                return Ok(Json(ApiEnvelope::ok(data)));
+            }
+            _ => return Err(util::bad(Locale::Zh, "sys.bad_request")),
+        }
+    }
+    if segs.len() == 1 {
+        match method {
+            "POST" => {
+                let mut b = body.as_object().cloned().unwrap_or_default();
+                if obj_str(body, &["equipmentName", "equipment_name"]).is_none() {
+                    return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentName"));
+                }
+                if obj_str(body, &["equipmentCode", "equipment_code"]).is_none() {
+                    let id = util::next_id(conn, table, pk).await?;
+                    b.insert("equipmentCode".into(), json!(format!("EQ-{:05}", id)));
+                }
+                if obj_str(body, &["status"]).is_none() {
+                    b.insert("status".into(), json!("ACTIVE"));
+                }
+                let row = insert_row(conn, auth, table, pk, &cols, &Value::Object(b)).await?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            "PUT" => {
+                let id = obj_i64(body, &["equipmentId", "equipment_id", "id"])
+                    .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing equipmentId"))?;
+                let row = update_row(conn, auth, table, pk, &cols, &id.to_string(), body).await?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+            _ => return Err(util::bad(Locale::Zh, "sys.bad_request")),
+        }
+    }
+    // /equipment/{equipmentId}/...
+    if segs.len() >= 3 {
+        let id = first;
+        let action = segs[2];
+        let existing = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id)
+            .await?
+            .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+        if segs.len() == 3 && action == "iotStatus" && method == "GET" {
+            let binding = util::one(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_iot_binding WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND binding_state='ACTIVE' ORDER BY create_time DESC NULLS LAST LIMIT 1) t",
+                &[util::opt(&auth.tenant_id), util::opt(id)],
+            )
+            .await?;
+            let device = if let Some(dev_id) = binding
+                .as_ref()
+                .and_then(|b| b.get("iot_device_id").and_then(util::value_as_i64))
+            {
+                let dcols = load_cols(conn, "iot_device").await?;
+                fetch_pk(conn, "iot_device", "device_id", &dcols, &dev_id.to_string(), &auth.tenant_id).await?
+            } else {
+                None
+            };
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "equipmentId": existing.get("equipment_id"),
+                "bound": binding.is_some(),
+                "binding": binding,
+                "device": device
+            }))));
+        }
+        if segs.len() == 3 && action == "iotLatest" && method == "GET" {
+            let binding = util::one(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_iot_binding WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND binding_state='ACTIVE' ORDER BY create_time DESC NULLS LAST LIMIT 1) t",
+                &[util::opt(&auth.tenant_id), util::opt(id)],
+            )
+            .await?;
+            let dev_id = binding
+                .as_ref()
+                .and_then(|b| b.get("iot_device_id"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let latest = if let Some(n) = dev_id.as_i64() {
+                util::one(
+                    conn,
+                    "SELECT row_to_json(t)::text FROM (SELECT * FROM iot_device_data WHERE device_id=CAST($1 AS bigint) ORDER BY collect_time DESC NULLS LAST, data_id DESC LIMIT 1) t",
+                    &[util::opt(n)],
+                )
+                .await?
+            } else {
+                None
+            };
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "equipmentId": existing.get("equipment_id"),
+                "deviceId": dev_id,
+                "latest": latest
+            }))));
+        }
+        if segs.len() == 3 && action == "currentWorkOrder" && method == "GET" {
+            let wo = util::one(
+                conn,
+                "SELECT row_to_json(t)::text FROM (SELECT * FROM pro_work_order WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY mes_wo_id DESC LIMIT 1) t",
+                &[util::opt(&auth.tenant_id), util::opt(id)],
+            )
+            .await?;
+            return Ok(Json(ApiEnvelope::ok(json!({
+                "equipmentId": existing.get("equipment_id"),
+                "workOrder": wo
+            }))));
+        }
+        if segs.len() == 3 && action == "iotLink" && method == "PUT" {
+            let dev = obj_i64(body, &["iotDeviceId", "iot_device_id", "deviceId"])
+                .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing iotDeviceId"))?;
+            let dcols = load_cols(conn, "iot_device").await?;
+            let drow = fetch_pk(conn, "iot_device", "device_id", &dcols, &dev.to_string(), &auth.tenant_id)
+                .await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            util::exec(
+                conn,
+                "UPDATE eq_iot_binding SET binding_state='INACTIVE', effective_to=now(), update_time=now() \
+                 WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND binding_state='ACTIVE'",
+                &[util::opt(&auth.tenant_id), util::opt(id)],
+            )
+            .await?;
+            let bcols = load_cols(conn, "eq_iot_binding").await?;
+            let bid = format!("BND-{}-{}", id, stamp());
+            let row = insert_row(
+                conn,
+                auth,
+                "eq_iot_binding",
+                "binding_id",
+                &bcols,
+                &json!({
+                    "bindingId": bid,
+                    "equipmentId": existing.get("equipment_id"),
+                    "iotDeviceId": dev,
+                    "bindingRole": obj_str(body, &["bindingRole", "binding_role"]).unwrap_or_else(|| "PRIMARY".into()),
+                    "bindingState": "ACTIVE",
+                    "effectiveFrom": null,
+                    "version": 1,
+                    "createdBy": auth.user_name,
+                    "updatedBy": auth.user_name
+                }),
+            )
+            .await?;
+            let eq = update_row(conn, auth, table, pk, &cols, id, &json!({ "iotDeviceId": dev })).await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "equipment": eq, "binding": row, "device": drow }))));
+        }
+        if segs.len() == 3 && action == "inspect" && method == "POST" {
+            let icols = load_cols(conn, "eq_inspection_record").await?;
+            let results = match body.get("results") {
+                Some(v) if v.is_string() => v.as_str().unwrap().to_string(),
+                Some(v) => v.to_string(),
+                None => "{}".into(),
+            };
+            let record = insert_row(
+                conn,
+                auth,
+                "eq_inspection_record",
+                "record_id",
+                &icols,
+                &json!({
+                    "equipmentId": existing.get("equipment_id"),
+                    "stationCode": obj_str(body, &["stationCode", "station_code"]).unwrap_or_default(),
+                    "inspectorId": auth.user_id,
+                    "inspectorName": obj_str(body, &["inspectorName", "inspector_name"]).unwrap_or_else(|| auth.user_name.clone()),
+                    "inspectTime": null,
+                    "results": results,
+                    "overallPass": obj_str(body, &["overallPass", "overall_pass"]).unwrap_or_else(|| "1".into()),
+                    "remark": obj_str(body, &["remark"]).unwrap_or_default()
+                }),
+            )
+            .await?;
+            let _ = update_row(conn, auth, table, pk, &cols, id, &json!({ "lastInspection": body })).await?;
+            return Ok(Json(ApiEnvelope::ok(record)));
+        }
+        if segs.len() == 3 && action == "finishMaintenance" && method == "PUT" {
+            let rid = obj_i64(body, &["recordId", "record_id"]);
+            let mcols = load_cols(conn, "eq_maintenance_record").await?;
+            let rec = if let Some(r) = rid {
+                update_row(
+                    conn,
+                    auth,
+                    "eq_maintenance_record",
+                    "record_id",
+                    &mcols,
+                    &r.to_string(),
+                    &json!({
+                        "result": obj_str(body, &["result"]).unwrap_or_else(|| "COMPLETED".into()),
+                        "executeTime": null,
+                        "remark": obj_str(body, &["remark"]).unwrap_or_default()
+                    }),
+                )
+                .await?
+            } else {
+                let latest = util::one(
+                    conn,
+                    "SELECT row_to_json(t)::text FROM (SELECT * FROM eq_maintenance_record WHERE tenant_id=$1 AND equipment_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' ORDER BY record_id DESC LIMIT 1) t",
+                    &[util::opt(&auth.tenant_id), util::opt(id)],
+                )
+                .await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+                let ridv = latest.get("record_id").and_then(util::value_as_i64).unwrap_or(0);
+                update_row(
+                    conn,
+                    auth,
+                    "eq_maintenance_record",
+                    "record_id",
+                    &mcols,
+                    &ridv.to_string(),
+                    &json!({ "result": obj_str(body, &["result"]).unwrap_or_else(|| "COMPLETED".into()) }),
+                )
+                .await?
+            };
+            let eq = update_row(
+                conn,
+                auth,
+                table,
+                pk,
+                &cols,
+                id,
+                &json!({ "status": "ACTIVE", "lastInspection": body }),
+            )
+            .await?;
+            return Ok(Json(ApiEnvelope::ok(json!({ "equipment": eq, "record": rec }))));
+        }
+        if segs.len() == 3 && action == "bindings" {
+            let bcols = load_cols(conn, "eq_iot_binding").await?;
+            if method == "GET" {
+                let data = list_rows(
+                    conn,
+                    "eq_iot_binding",
+                    "binding_id",
+                    &bcols,
+                    query,
+                    &["binding_id", "binding_state"],
+                    &[("__tenant__", auth.tenant_id.clone()), ("equipment_id", id.to_string())],
+                )
+                .await?;
+                return Ok(Json(ApiEnvelope::ok(data)));
+            }
+            if method == "POST" {
+                let dev = obj_i64(body, &["iotDeviceId", "iot_device_id", "deviceId"])
+                    .ok_or_else(|| util::bad_msg(Locale::Zh, "sys.bad_request", "missing iotDeviceId"))?;
+                let bid = obj_str(body, &["bindingId", "binding_id"]).unwrap_or_else(|| format!("BND-{}-{}", id, stamp()));
+                let row = insert_row(
+                    conn,
+                    auth,
+                    "eq_iot_binding",
+                    "binding_id",
+                    &bcols,
+                    &json!({
+                        "bindingId": bid,
+                        "equipmentId": existing.get("equipment_id"),
+                        "iotDeviceId": dev,
+                        "bindingRole": obj_str(body, &["bindingRole", "binding_role"]).unwrap_or_else(|| "PRIMARY".into()),
+                        "bindingState": "ACTIVE",
+                        "version": 1,
+                        "createdBy": auth.user_name,
+                        "updatedBy": auth.user_name
+                    }),
+                )
+                .await?;
+                return Ok(Json(ApiEnvelope::ok(row)));
+            }
+        }
+        if segs.len() == 5 && action == "bindings" && segs[4] == "unbind" && method == "POST" {
+            let bid = segs[3];
+            let bcols = load_cols(conn, "eq_iot_binding").await?;
+            let binding = fetch_pk(conn, "eq_iot_binding", "binding_id", &bcols, bid, &auth.tenant_id)
+                .await?
+                .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+            let beq = binding.get("equipment_id").and_then(util::value_as_i64).unwrap_or(0);
+            if beq != existing.get("equipment_id").and_then(util::value_as_i64).unwrap_or(-1) {
+                return Err(util::not_found(Locale::Zh, "bill.not_found"));
+            }
+            let updated = update_row(
+                conn,
+                auth,
+                "eq_iot_binding",
+                "binding_id",
+                &bcols,
+                bid,
+                &json!({ "bindingState": "UNBOUND", "effectiveTo": null, "updatedBy": auth.user_name }),
+            )
+            .await?;
+            let acols = load_cols(conn, "eq_iot_binding_audit").await?;
+            let audit = insert_row(
+                conn,
+                auth,
+                "eq_iot_binding_audit",
+                "audit_id",
+                &acols,
+                &json!({
+                    "auditId": format!("AUD-B-{}", stamp()),
+                    "requestId": format!("REQ-{}", stamp()),
+                    "payloadHash": "manual",
+                    "bindingId": bid,
+                    "actionType": "UNBIND",
+                    "operatorId": auth.user_id.to_string(),
+                    "reason": obj_str(body, &["reason"]).unwrap_or_else(|| "manual unbind".into())
+                }),
+            )
+            .await?;
+            let dev_id = binding.get("iot_device_id").and_then(util::value_as_i64);
+            if dev_id.is_some() && existing.get("iot_device_id").and_then(util::value_as_i64) == dev_id {
+                let _ = update_row(conn, auth, table, pk, &cols, id, &json!({ "iotDeviceId": null })).await?;
+            }
+            return Ok(Json(ApiEnvelope::ok(json!({ "binding": updated, "audit": audit }))));
+        }
+        if segs.len() == 3 && action == "incidents" && method == "GET" {
+            let icols = load_cols(conn, "eq_equipment_incident").await?;
+            let data = list_rows(
+                conn,
+                "eq_equipment_incident",
+                "incident_id",
+                &icols,
+                query,
+                &["incident_id", "alert_message", "work_order_state", "recovery_state"],
+                &[("__tenant__", auth.tenant_id.clone()), ("equipment_id", existing.get("equipment_id").and_then(util::value_as_i64).unwrap_or(0).to_string())],
+            )
+            .await?;
+            return Ok(Json(ApiEnvelope::ok(data)));
+        }
+    }
+    Err(util::not_found(Locale::Zh, "bill.not_found"))
+}
+
+async fn incident_audit(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    incident: &str,
+    action: &str,
+    evidence: &str,
+) -> Result<Value, ApiError> {
+    let cols = load_cols(conn, "eq_equipment_recovery_audit").await?;
+    insert_row(
+        conn,
+        auth,
+        "eq_equipment_recovery_audit",
+        "audit_id",
+        &cols,
+        &json!({
+            "auditId": format!("AUD-I-{}-{}", stamp(), &action.chars().take(4).collect::<String>()),
+            "incidentId": incident,
+            "requestId": format!("REQ-{}", stamp()),
+            "payloadHash": "manual",
+            "actionType": action,
+            "operatorId": auth.user_id.to_string(),
+            "evidence": evidence
+        }),
+    )
+    .await
+}
+
+async fn incident_handle(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    body: &Value,
+) -> Option<ApiResult<Value>> {
+    Some(incident_inner(conn, auth, method, segs, body).await)
+}
+
+async fn incident_inner(
+    conn: &mut sqlx::PgConnection,
+    auth: &AuthContext,
+    method: &str,
+    segs: &[&str],
+    body: &Value,
+) -> ApiResult<Value> {
+    let table = "eq_equipment_incident";
+    let pk = "incident_id";
+    let cols = load_cols(conn, table).await?;
+    let id = segs.get(1).copied().unwrap_or("");
+    if id.is_empty() {
+        return Err(util::bad(Locale::Zh, "sys.bad_request"));
+    }
+    let existing = fetch_pk(conn, table, pk, &cols, id, &auth.tenant_id)
+        .await?
+        .ok_or_else(|| util::not_found(Locale::Zh, "bill.not_found"))?;
+    let action = segs.get(2).copied().unwrap_or("");
+    if segs.len() == 2 && method == "GET" {
+        return Ok(Json(ApiEnvelope::ok(existing)));
+    }
+    if method != "POST" || segs.len() != 3 {
+        return Err(util::bad(Locale::Zh, "sys.bad_request"));
+    }
+    let version = existing.get("version").and_then(util::value_as_i64).unwrap_or(0) + 1;
+    match action {
+        "verify" => {
+            if existing.get("verification_passed").and_then(Value::as_str) == Some("1") {
+                return Ok(Json(ApiEnvelope::ok(existing)));
+            }
+            let evidence = obj_str(body, &["evidence", "verificationEvidence", "verification_evidence"])
+                .unwrap_or_else(|| "verified".into());
+            let row = update_row(
+                conn,
+                auth,
+                table,
+                pk,
+                &cols,
+                id,
+                &json!({
+                    "verificationPassed": "1",
+                    "verificationEvidence": evidence,
+                    "verifiedBy": auth.user_name,
+                    "resumedBy": null,
+                    "version": version
+                }),
+            )
+            .await?;
+            let audit = incident_audit(conn, auth, id, "VERIFY", &evidence).await?;
+            Ok(Json(ApiEnvelope::ok(json!({ "incident": row, "audit": audit }))))
+        }
+        "resume" => {
+            if existing.get("verification_passed").and_then(Value::as_str) != Some("1") {
+                return Err(util::bad_msg(Locale::Zh, "sys.bad_request", "incident not verified"));
+            }
+            let row = update_row(
+                conn,
+                auth,
+                table,
+                pk,
+                &cols,
+                id,
+                &json!({
+                    "recoveryState": "RESUMED",
+                    "resumedBy": auth.user_name,
+                    "version": version
+                }),
+            )
+            .await?;
+            if let Some(eq) = existing.get("equipment_id").and_then(util::value_as_i64) {
+                let ecols = load_cols(conn, "eq_equipment").await?;
+                let _ = update_row(conn, auth, "eq_equipment", "equipment_id", &ecols, &eq.to_string(), &json!({ "status": "ACTIVE" })).await?;
+            }
+            let audit = incident_audit(conn, auth, id, "RESUME", &obj_str(body, &["evidence"]).unwrap_or_else(|| "resumed".into())).await?;
+            Ok(Json(ApiEnvelope::ok(json!({ "incident": row, "audit": audit }))))
+        }
+        "work-order" => {
+            if let Some(wid) = existing.get("mes_wo_id").and_then(util::value_as_i64) {
+                if wid > 0 {
+                    let wcols = load_cols(conn, "pro_work_order").await?;
+                    let wo = fetch_pk(conn, "pro_work_order", "mes_wo_id", &wcols, &wid.to_string(), &auth.tenant_id).await?;
+                    return Ok(Json(ApiEnvelope::ok(json!({ "incident": existing, "workOrder": wo, "created": false }))));
+                }
+            }
+            let wcols = load_cols(conn, "pro_work_order").await?;
+            let wo_id = util::next_id(conn, "pro_work_order", "mes_wo_id").await?;
+            let wo_no = obj_str(body, &["woNo", "wo_no"]).unwrap_or_else(|| format!("WO-INC-{}", id));
+            let mut wo_body = Map::new();
+            wo_body.insert("mesWoId".into(), json!(wo_id));
+            wo_body.insert("woNo".into(), json!(wo_no));
+            wo_body.insert("equipmentId".into(), existing.get("equipment_id").cloned().unwrap_or(Value::Null));
+            wo_body.insert("woStatus".into(), json!("DRAFT"));
+            wo_body.insert("sourceType".into(), json!("EQ_INCIDENT"));
+            wo_body.insert("remark".into(), json!(format!("incident {}", id)));
+            for k in ["materialId", "materialCode", "materialName", "plannedQty"] {
+                if let Some(v) = body.get(k) {
+                    wo_body.insert(k.into(), v.clone());
+                }
+            }
+            let wo = insert_row(conn, auth, "pro_work_order", "mes_wo_id", &wcols, &Value::Object(wo_body)).await?;
+            let row = update_row(
+                conn,
+                auth,
+                table,
+                pk,
+                &cols,
+                id,
+                &json!({
+                    "mesWoId": wo_id,
+                    "workOrderState": "CREATED",
+                    "version": version
+                }),
+            )
+            .await?;
+            let audit = incident_audit(conn, auth, id, "WORK_ORDER", &wo_no).await?;
+            Ok(Json(ApiEnvelope::ok(json!({ "incident": row, "workOrder": wo, "created": true, "audit": audit }))))
+        }
+        _ => Err(util::not_found(Locale::Zh, "bill.not_found")),
+    }
+}

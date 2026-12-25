@@ -230,6 +230,14 @@ pub async fn maybe(
         ("DELETE", ["menu", "cascade", ids]) => menu_cascade_delete(&mut conn, auth, ids).await,
         ("DELETE", ["menu", ids]) => menu_delete(&mut conn, auth, ids).await,
         ("GET", ["menu", mid]) => menu_get(&mut conn, mid).await,
+        ("GET", ["dept", "list"]) => dept_list(&mut conn, auth, query).await,
+        ("GET", ["dept", "optionselect"]) => dept_optionselect(&mut conn, auth).await,
+        ("GET", ["dept", "parent-options"]) => dept_parent_options(&mut conn, auth).await,
+        ("GET", ["dept", did, "move-impact"]) => dept_move_impact(&mut conn, auth, did).await,
+        ("POST", ["dept"]) => dept_create(&mut conn, auth, body).await,
+        ("PUT", ["dept"]) => dept_update(&mut conn, auth, body).await,
+        ("DELETE", ["dept", ids]) => dept_delete(&mut conn, auth, ids).await,
+        ("GET", ["dept", did]) => dept_get(&mut conn, auth, did).await,
         _ => return None,
     };
     Some(res.map(|v| ok(v)).unwrap_or_else(|e| Err(e)))
@@ -1272,4 +1280,173 @@ async fn menu_cascade_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, 
     let n = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM sys_menu WHERE menu_id IN ({del_clause})"))).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
     let _ = auth;
     Ok(json!({"deleted": n, "menuIds": all_ids, "roleMenuCleared": true}))
+}
+
+
+fn dept_json(x: &Value) -> Value {
+    json!({
+        "deptId": x.get("dept_id"), "tenantId": x.get("tenant_id"), "parentId": x.get("parent_id"),
+        "ancestors": x.get("ancestors"), "deptName": x.get("dept_name"), "deptCategory": x.get("dept_category"),
+        "orderNum": x.get("order_num"), "leader": x.get("leader"), "phone": x.get("phone"),
+        "email": x.get("email"), "status": x.get("status"), "deptCode": x.get("dept_code"),
+        "deptType": x.get("dept_type"), "createTime": x.get("create_time")
+    })
+}
+
+async fn dept_row(conn: &mut sqlx::PgConnection, tenant: &str, did: i64) -> Result<Option<Value>, ApiError> {
+    let r = util::one(conn, "SELECT row_to_json(t)::text FROM (SELECT dept_id, tenant_id, parent_id, ancestors, dept_name, dept_category, order_num, leader, phone, email, status, dept_code, dept_type, create_time FROM sys_dept WHERE tenant_id=$1 AND dept_id=CAST($2 AS bigint) AND COALESCE(del_flag,'0')='0' LIMIT 1) t", &[util::opt(tenant), util::opt(did.to_string())]).await?;
+    Ok(r.map(|x| dept_json(&x)))
+}
+
+async fn dept_list(conn: &mut sqlx::PgConnection, auth: &AuthContext, query: &str) -> Result<Value, ApiError> {
+    let kw = qp(query, "deptName"); let status = qp(query, "status");
+    let mut w = format!("WHERE tenant_id='{}' AND COALESCE(del_flag,'0')='0'", auth.tenant_id.replace('\'', "''"));
+    if !kw.is_empty() { w.push_str(&format!(" AND dept_name ILIKE '%{}%'", kw.replace('\'', "''"))); }
+    if !status.is_empty() { w.push_str(&format!(" AND status='{}'", status.replace('\'', "''"))); }
+    let list = rows(conn, &format!("SELECT row_to_json(t)::text FROM (SELECT dept_id, tenant_id, parent_id, ancestors, dept_name, dept_category, order_num, leader, phone, email, status, dept_code, dept_type, create_time FROM sys_dept {} ORDER BY parent_id NULLS LAST, order_num NULLS LAST, dept_id) t", w), &[]).await?;
+    Ok(Value::Array(list.iter().map(dept_json).collect()))
+}
+
+async fn dept_optionselect(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let list = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT dept_id, parent_id, dept_name, order_num, status, leader, phone, email FROM sys_dept WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' ORDER BY parent_id NULLS LAST, order_num NULLS LAST, dept_id) t", &[util::opt(&auth.tenant_id)]).await?;
+    let out: Vec<Value> = list.into_iter().map(|x| json!({"deptId": x.get("dept_id"), "parentId": x.get("parent_id"), "deptName": x.get("dept_name"), "orderNum": x.get("order_num"), "status": x.get("status"), "leader": x.get("leader"), "phone": x.get("phone"), "email": x.get("email")})).collect();
+    Ok(Value::Array(out))
+}
+
+async fn dept_parent_options(conn: &mut sqlx::PgConnection, auth: &AuthContext) -> Result<Value, ApiError> {
+    let list = dept_optionselect(conn, auth).await?;
+    Ok(json!({"items": list, "total": list.as_array().map(|a| a.len()).unwrap_or(0)}))
+}
+
+async fn dept_get(conn: &mut sqlx::PgConnection, auth: &AuthContext, did: &str) -> Result<Value, ApiError> {
+    let id: i64 = did.parse().map_err(|_| not_found())?;
+    let Some(mut d) = dept_row(conn, &auth.tenant_id, id).await? else { return Err(not_found()); };
+    let pid = d.get("parentId").and_then(as_i64).unwrap_or(0);
+    let pname = if pid > 0 { dept_row(conn, &auth.tenant_id, pid).await?.and_then(|p| p.get("deptName").cloned()) } else { None };
+    d["parentName"] = pname.unwrap_or(Value::Null);
+    Ok(d)
+}
+
+async fn dept_validate(conn: &mut sqlx::PgConnection, auth: &AuthContext, name: &str, parent_id: i64, code: &str, exclude: i64) -> Result<(), ApiError> {
+    if name.is_empty() { return Err(bad("deptName 不能为空")); }
+    if name.chars().count() > 50 { return Err(bad("deptName 不能超过 50 个字符")); }
+    let tenant = auth.tenant_id.replace('\'', "''");
+    if count(conn, &format!("SELECT COUNT(*) FROM sys_dept WHERE tenant_id='{tenant}' AND dept_name='{}' AND COALESCE(parent_id,0)={parent_id} AND COALESCE(del_flag,'0')='0' AND dept_id<>{exclude}", name.replace('\'', "''")), &[]).await > 0 {
+        return Err(bad("同级下部门名称已存在"));
+    }
+    if !code.is_empty() {
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_dept WHERE tenant_id='{tenant}' AND dept_code='{}' AND COALESCE(del_flag,'0')='0' AND dept_id<>{exclude}", code.replace('\'', "''")), &[]).await > 0 {
+            return Err(bad("部门编码已存在"));
+        }
+    }
+    Ok(())
+}
+
+async fn dept_ancestors_for(conn: &mut sqlx::PgConnection, auth: &AuthContext, parent_id: i64, exclude: i64) -> Result<String, ApiError> {
+    if parent_id == 0 { return Ok("0".to_string()); }
+    if parent_id == exclude { return Err(bad("上级部门不能选择自己")); }
+    let Some(p) = dept_row(conn, &auth.tenant_id, parent_id).await? else { return Err(bad("上级部门不存在")); };
+    if exclude > 0 {
+        let mut cur = parent_id; let mut guard = 0;
+        while cur != 0 && guard < 200 {
+            if cur == exclude { return Err(bad("上级部门不能选择自己的下级部门")); }
+            cur = dept_row(conn, &auth.tenant_id, cur).await?.and_then(|x| x.get("parentId").and_then(as_i64)).unwrap_or(0);
+            guard += 1;
+        }
+    }
+    let pa = p.get("ancestors").and_then(Value::as_str).unwrap_or("0").trim_matches(',').to_string();
+    if pa.is_empty() { Ok(format!("0,{}", parent_id)) } else { Ok(format!("{},{}", pa, parent_id)) }
+}
+
+async fn dept_create(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let name = b_str(body, &["deptName", "dept_name"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    let parent_id = b_i64(body, &["parentId", "parent_id"]).unwrap_or(0);
+    let code = b_str(body, &["deptCode", "dept_code"]).map(|x| x.trim().to_string()).unwrap_or_default();
+    dept_validate(conn, auth, &name, parent_id, &code, 0).await?;
+    let ancestors = dept_ancestors_for(conn, auth, parent_id, 0).await?;
+    let email = b_str(body, &["email"]).unwrap_or_default();
+    if !email.is_empty() && !email.contains('@') { return Err(bad("邮箱格式不正确")); }
+    let order_num = b_i64(body, &["orderNum", "order_num"]).unwrap_or(0) as i32;
+    let status = b_flag(body, &["status"], "0");
+    if status != "0" && status != "1" { return Err(bad("部门状态仅支持 0 正常 / 1 停用")); }
+    let leader = b_i64(body, &["leader"]);
+    let phone = b_str(body, &["phone"]).unwrap_or_default();
+    let category = b_str(body, &["deptCategory", "dept_category"]);
+    let dtype = b_str(body, &["deptType", "dept_type"]);
+    let did: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(dept_id),0)+1 FROM sys_dept").fetch_one(&mut *conn).await.map_err(ApiError::from)?;
+    sqlx::query("INSERT INTO sys_dept(dept_id, tenant_id, parent_id, ancestors, dept_name, dept_category, order_num, leader, phone, email, status, del_flag, create_by, create_time, update_by, update_time, dept_code, dept_type) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'0',$12,now(),$12,now(),$13,$14)")
+        .bind(did).bind(&auth.tenant_id).bind(parent_id).bind(&ancestors).bind(&name).bind(&category).bind(order_num).bind(&leader).bind(&phone).bind(&email).bind(&status).bind(auth.user_id).bind(&code).bind(&dtype)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    Ok(json!({"deptId": did, "ancestors": ancestors}))
+}
+
+async fn dept_update(conn: &mut sqlx::PgConnection, auth: &AuthContext, body: &Value) -> Result<Value, ApiError> {
+    let did = b_i64(body, &["deptId", "dept_id"]).ok_or_else(|| bad("deptId 不能为空"))?;
+    let Some(cur) = dept_row(conn, &auth.tenant_id, did).await? else { return Err(not_found()); };
+    let name = b_str(body, &["deptName", "dept_name"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).unwrap_or_else(|| cur.get("deptName").and_then(Value::as_str).unwrap_or("").to_string());
+    let parent_id = b_i64(body, &["parentId", "parent_id"]).unwrap_or_else(|| cur.get("parentId").and_then(as_i64).unwrap_or(0));
+    let code = b_str(body, &["deptCode", "dept_code"]).map(|x| x.trim().to_string()).unwrap_or_else(|| cur.get("deptCode").and_then(Value::as_str).unwrap_or("").to_string());
+    dept_validate(conn, auth, &name, parent_id, &code, did).await?;
+    let old_anc = cur.get("ancestors").and_then(Value::as_str).unwrap_or("0").to_string();
+    let new_anc = dept_ancestors_for(conn, auth, parent_id, did).await?;
+    let email = b_str(body, &["email"]);
+    if let Some(e) = &email { if !e.is_empty() && !e.contains('@') { return Err(bad("邮箱格式不正确")); } }
+    let order = b_i64(body, &["orderNum", "order_num"]).map(|x| x as i32);
+    let status = if body.get("status").is_some() { let s = b_flag(body, &["status"], "0"); if s != "0" && s != "1" { return Err(bad("部门状态仅支持 0 正常 / 1 停用")); } Some(s) } else { None };
+    let leader = b_i64(body, &["leader"]); let phone = b_str(body, &["phone"]);
+    let category = b_str(body, &["deptCategory", "dept_category"]); let dtype = b_str(body, &["deptType", "dept_type"]);
+    sqlx::query("UPDATE sys_dept SET dept_name=$1, parent_id=$2, ancestors=$3, dept_category=COALESCE($4,dept_category), order_num=COALESCE($5,order_num), leader=COALESCE($6,leader), phone=COALESCE($7,phone), email=COALESCE($8,email), status=COALESCE($9,status), dept_code=$10, dept_type=COALESCE($11,dept_type), update_by=$12, update_time=now() WHERE tenant_id=$13 AND dept_id=$14")
+        .bind(&name).bind(parent_id).bind(&new_anc).bind(&category).bind(order).bind(&leader).bind(&phone).bind(&email).bind(&status).bind(&code).bind(&dtype).bind(auth.user_id).bind(&auth.tenant_id).bind(did)
+        .execute(&mut *conn).await.map_err(ApiError::from)?;
+    if new_anc != old_anc {
+        // 同步全部子孙部门 ancestors 前缀
+        let old_prefix = format!("{},{}", old_anc, did);
+        let new_prefix = format!("{},{}", new_anc, did);
+        let kids = rows(conn, "SELECT row_to_json(t)::text FROM (SELECT dept_id, ancestors FROM sys_dept WHERE tenant_id=$1 AND COALESCE(del_flag,'0')='0' AND dept_id<>CAST($2 AS bigint) AND (ancestors=$3 OR ancestors LIKE $4)) t", &[util::opt(&auth.tenant_id), util::opt(did.to_string()), util::opt(&old_prefix), util::opt(&format!("{}%", old_prefix))]).await?;
+        for k in kids {
+            let ka = k.get("ancestors").and_then(Value::as_str).unwrap_or("").to_string();
+            let na = ka.replacen(&old_prefix, &new_prefix, 1);
+            if let Some(kid) = k.get("dept_id").and_then(as_i64) {
+                sqlx::query("UPDATE sys_dept SET ancestors=$1, update_by=$2, update_time=now() WHERE tenant_id=$3 AND dept_id=$4").bind(&na).bind(auth.user_id).bind(&auth.tenant_id).bind(kid).execute(&mut *conn).await.map_err(ApiError::from)?;
+            }
+        }
+    }
+    Ok(Value::Null)
+}
+
+async fn dept_delete(conn: &mut sqlx::PgConnection, auth: &AuthContext, ids: &str) -> Result<Value, ApiError> {
+    let list: Vec<i64> = ids.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if list.is_empty() { return Err(bad("部门ID无效")); }
+    for did in &list {
+        let Some(_) = dept_row(conn, &auth.tenant_id, *did).await? else { continue; };
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_dept WHERE tenant_id='{}' AND COALESCE(parent_id,0)={did} AND COALESCE(del_flag,'0')='0'", auth.tenant_id.replace('\'', "''")), &[]).await > 0 {
+            return Err(bad(&format!("存在下级部门不允许删除: {did}")));
+        }
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_user WHERE tenant_id='{}' AND dept_id={did} AND COALESCE(del_flag,'0')='0'", auth.tenant_id.replace('\'', "''")), &[]).await > 0 {
+            return Err(bad(&format!("部门存在用户不允许删除: {did}")));
+        }
+        if count(conn, &format!("SELECT COUNT(*) FROM sys_role_dept WHERE dept_id={did}"), &[]).await > 0 {
+            return Err(bad(&format!("部门已分配给角色不允许删除: {did}")));
+        }
+    }
+    let mut deleted = 0i64;
+    for did in &list {
+        let n = sqlx::query("UPDATE sys_dept SET del_flag='2', status='1', update_by=$1, update_time=now() WHERE tenant_id=$2 AND dept_id=$3 AND COALESCE(del_flag,'0')='0'")
+            .bind(auth.user_id).bind(&auth.tenant_id).bind(*did).execute(&mut *conn).await.map_err(ApiError::from)?.rows_affected();
+        deleted += n as i64;
+    }
+    Ok(json!({"deleted": deleted}))
+}
+
+async fn dept_move_impact(conn: &mut sqlx::PgConnection, auth: &AuthContext, did: &str) -> Result<Value, ApiError> {
+    let id: i64 = did.parse().map_err(|_| not_found())?;
+    let Some(d) = dept_row(conn, &auth.tenant_id, id).await? else { return Err(not_found()); };
+    let prefix = format!("{},{}", d.get("ancestors").and_then(Value::as_str).unwrap_or("0").trim_matches(','), id);
+    let exact = format!("{},{}", d.get("ancestors").and_then(Value::as_str).unwrap_or("0").trim_matches(','), id);
+    let mut w = format!("tenant_id='{}' AND COALESCE(del_flag,'0')='0' AND dept_id<>{id} AND (ancestors='{exact}' OR ancestors LIKE '{prefix},%')", auth.tenant_id.replace('\'', "''"));
+    let descendants = count(conn, &format!("SELECT COUNT(*) FROM sys_dept WHERE {}", w), &[]).await;
+    let users = count(conn, &format!("SELECT COUNT(*) FROM sys_user u WHERE u.tenant_id='{}' AND COALESCE(u.del_flag,'0')='0' AND (u.dept_id={id} OR EXISTS (SELECT 1 FROM sys_dept x WHERE x.tenant_id=u.tenant_id AND x.dept_id=u.dept_id AND (x.dept_id={id} OR x.ancestors='{exact}' OR x.ancestors LIKE '{prefix},%')))", auth.tenant_id.replace('\'', "''")), &[]).await;
+    let roles = count(conn, &format!("SELECT COUNT(*) FROM sys_role_dept rd JOIN sys_dept x ON x.dept_id=rd.dept_id WHERE x.tenant_id='{}' AND COALESCE(x.del_flag,'0')='0' AND (x.dept_id={id} OR x.ancestors='{exact}' OR x.ancestors LIKE '{prefix},%')", auth.tenant_id.replace('\'', "''")), &[]).await;
+    let _ = &mut w;
+    Ok(json!({"deptId": id, "descendantCount": descendants, "userCount": users, "roleCount": roles, "canMove": true, "childrenCount": descendants}))
 }
